@@ -279,8 +279,8 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     CGFloat w = self.bounds.size.width;
     CGFloat cy = h / 2.0f;
 
-    // Play/pause glyph.
-    CGFloat gx = 0.0f;
+    // Play/pause glyph, anchored to the far left of the bar.
+    CGFloat gx = 5.0f;
     CGFloat gs = MIN(11.0f, h - 8.0f);
     if (gs < 4.0f) gs = 4.0f;
     // Slate rather than white: the bar behind these glyphs is now a pale
@@ -300,10 +300,13 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
         [tri fill];
     }
 
-    // Battery: outline + nub + fill.
+    // Battery, anchored to the far right of the bar. The view now spans the
+    // full bar width, so `w` is the bar's right edge.
     CGFloat bw = 18.0f, bh = 9.0f;
-    CGFloat bx = w - bw - 3.0f;
+    CGFloat bx = w - bw - 5.0f;
     CGFloat by = cy - bh / 2.0f;
+    // Only draw it if it would not collide with the play glyph (very narrow
+    // bars, e.g. in a split layout).
     if (bx < gx + gs + 6.0f) return;
 
     UIBezierPath *shell = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(bx, by, bw, bh)
@@ -474,7 +477,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     [self.view addSubview:self.wheelView];
 
     [self buildTitleBarInHost];
-    [[UIDevice currentDevice] setBatteryMonitoringEnabled:YES];
+    [self startBatteryMonitoring];
     self.paneStack = [NSMutableArray array];
     [self pushRootPane];
 
@@ -489,6 +492,25 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     self.wheelView.showsPauseIcon = player.isPlaying;
     [self.wheelView setNeedsDisplay];
     self.titleStatusView.playing = player.isPlaying;
+}
+
+// Battery level is only reported by UIDevice when monitoring is enabled; without
+// this, -batteryLevel stays at its initial value and the icon never moves.
+- (void)startBatteryMonitoring {
+    [UIDevice currentDevice].batteryMonitoringEnabled = YES;
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(batteryLevelDidChange:)
+                                                 name:UIDeviceBatteryLevelDidChangeNotification
+                                               object:nil];
+    [self refreshBatteryIndicator];
+}
+
+- (void)batteryLevelDidChange:(NSNotification *)note {
+    [self refreshBatteryIndicator];
+}
+
+- (void)refreshBatteryIndicator {
+    [self.titleStatusView setNeedsDisplay];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -570,7 +592,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     // Slate, to stay legible on the pale gradient.
     self.titleLabel.textColor = LTiPodBarInkColor();
     self.titleLabel.font = [UIFont boldSystemFontOfSize:12.0f];
-    self.titleLabel.textAlignment = NSTextAlignmentLeft;
+    self.titleLabel.textAlignment = NSTextAlignmentCenter;
     [self.listHost addSubview:self.titleLabel];
 
     self.titleStatusView = [[LTiPodTitleStatusView alloc] initWithFrame:CGRectZero];
@@ -581,13 +603,18 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
 
 - (void)layoutTitleBarInHost {
     CGRect host = self.listHost.bounds;
-    CGFloat statusW = 40.0f;
-    self.titleBarView.frame = CGRectMake(0.0f, 0.0f, host.size.width, LTiPodTitleBarHeight);
-    self.titleStatusView.frame = CGRectMake(host.size.width - statusW, 0.0f, statusW - 4.0f, LTiPodTitleBarHeight);
-    self.titleLabel.frame = CGRectMake(6.0f, 0.0f, host.size.width - statusW - 10.0f, LTiPodTitleBarHeight);
-    // Pans and lists are added as siblings after the bar is created, so keep the
-    // bar (and its overlays) on top no matter what else was added since. This is
-    // a belt-and-braces guard on top of laying content out below the bar.
+    CGFloat h = LTiPodTitleBarHeight;
+    self.titleBarView.frame = CGRectMake(0.0f, 0.0f, host.size.width, h);
+    // The status view spans the full bar so it can anchor the play/pause glyph
+    // to the far left and the battery to the far right.
+    self.titleStatusView.frame = CGRectMake(0.0f, 0.0f, host.size.width, h);
+    // The title is centred, but inset far enough on both sides that a long
+    // title cannot run under either glyph. Symmetric insets keep it truly
+    // centred rather than merely looking centred.
+    CGFloat inset = 26.0f;
+    self.titleLabel.frame = CGRectMake(inset, 0.0f, host.size.width - inset * 2.0f, h);
+    // Re-assert the bar's z-order: panes are added as siblings after it, and
+    // this is what keeps the bar visible across screen changes.
     [self.listHost bringSubviewToFront:self.titleBarView];
     [self.listHost bringSubviewToFront:self.titleLabel];
     [self.listHost bringSubviewToFront:self.titleStatusView];
