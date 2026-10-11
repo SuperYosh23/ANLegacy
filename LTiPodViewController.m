@@ -1370,8 +1370,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
         AudioServicesDisposeSystemSoundID(self.scrollClickID);
         self.scrollClickID = 0;
     }
-    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"scrollclick.wav"];
-    LTWriteToneWAV(path, 2400.0, 0.65, 3300.0, 0.35, 90.0, 0.045);
+    NSString *path = @"/home/superyosh23/Documents/click.wav";
     if (AudioServicesCreateSystemSoundID((__bridge CFURLRef)[NSURL fileURLWithPath:path], &_scrollClickID) == kAudioServicesNoError) {
         AudioServicesPlaySystemSound(self.scrollClickID); // warm up lazy audio stack
     }
@@ -1444,7 +1443,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
         NSInteger r = from + (i + 1) * ((to > from) ? 1 : -1);
         self.lastClickRow = r;
         if ([self clickSoundEnabled]) AudioServicesPlaySystemSound(self.scrollClickID);
-        if ([self vibesEnabled]) [LTHaptics pulse];
+        // Vibration removed for scrolling; kept for button presses only
     }
     self.lastClickRow = row;
 }
