@@ -61,6 +61,16 @@ static NSString *LTLucideNameForFAGlyph(unichar glyph) {
 }
 
 + (UIFont *)fontAwesomeFontWithSize:(CGFloat)size {
+    // Cache by size. This walks up to five CoreText font lookups and allocates
+    // an array on every call, and the iPod list view calls it twice per visible
+    // row from inside -drawRect:, which re-runs on every wheel tick.
+    static NSMutableDictionary *cache = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [[NSMutableDictionary alloc] init]; });
+    NSNumber *key = [NSNumber numberWithFloat:(float)size];
+    UIFont *hit = [cache objectForKey:key];
+    if (hit) return hit;
+
     NSArray *names = @[
         @"FontAwesome6Free-Solid",
         @"Font Awesome 6 Free",
@@ -70,7 +80,10 @@ static NSString *LTLucideNameForFAGlyph(unichar glyph) {
     ];
     for (NSString *name in names) {
         UIFont *font = [UIFont fontWithName:name size:size];
-        if (font) return font;
+        if (font) {
+            [cache setObject:font forKey:key];
+            return font;
+        }
     }
     return nil;
 }

@@ -1,3 +1,6 @@
+#import "LTPeekCoordinator.h"
+#import "LTPlaylistPeekViewController.h"
+#import "LTArtworkPeekViewController.h"
 #import "LTLibraryViewController.h"
 #import "LTLibrarySongsViewController.h"
 #import "LTPlaylistStore.h"
@@ -21,6 +24,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 
 @interface LTLibraryViewController () <UITableViewDataSource, UITableViewDelegate, UIAlertViewDelegate>
 @property (nonatomic, strong) UISegmentedControl *segControl;
+@property (nonatomic, strong) LTPeekCoordinator *peekCoordinator;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UILabel *emptyLabel;
 @property (nonatomic, assign) NSInteger currentSegment;
@@ -28,8 +32,14 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 @property (nonatomic, strong) NSMutableArray *songs;
 @property (nonatomic, strong) NSArray *artists;
 @property (nonatomic, strong) NSArray *albums;
+// Sorted once per -reloadModels rather than per row; see -currentItems.
+@property (nonatomic, strong) NSArray *sortedArtists;
+@property (nonatomic, strong) NSArray *sortedAlbums;
 @property (nonatomic, strong) LTTrack *pendingRemoveTrack;
 @property (nonatomic, assign) BOOL ignorePlaylistChanges;
+// Tracks whether this tab has been shown before, so the first appearance does
+// not repeat the model rebuild -viewDidLoad just did. See -viewWillAppear:.
+@property (nonatomic, assign) BOOL hasAppearedOnce;
 @property (nonatomic, strong) NSMutableSet *attemptedArtistAvatars;
 @end
 
@@ -54,6 +64,8 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 }
 
 - (void)viewDidLoad {
+    // TEMP instrumentation: see LTTabBarController -snapshotContentOfView.
+    CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
     [super viewDidLoad];
     if ([self respondsToSelector:@selector(setEdgesForExtendedLayout:)]) {
         self.edgesForExtendedLayout = UIRectEdgeNone;
@@ -92,16 +104,41 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 
     [self reloadModels];
     [self reloadForSegment];
+    // 3D Touch peek on playlist rows; a no-op below iOS 9.
+    __weak LTLibraryViewController *peekSelf = self;
+    self.peekCoordinator = [[LTPeekCoordinator alloc] initWithOwner:self
+                                                      sourceView:self.tableView
+                                                   peekProvider:^UIViewController *(CGPoint point) {
+        return [peekSelf peekViewControllerAtPoint:point];
+    } commit:^(UIViewController *peek) {
+        [peekSelf handlePeekCommit:peek];
+    }];
+    [self.peekCoordinator registerPreview];
+    LTLog(@"TABPROF library viewDidLoad=%.0fms", (CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
 }
 
 - (void)viewWillAppear:(BOOL)animated {
+    // TEMP instrumentation: see LTTabBarController -snapshotContentOfView.
+    CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
     [super viewWillAppear:animated];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(storeDidChange:)
                                                  name:LTPlaylistsDidChangeNotification
                                                object:nil];
-    [self reloadModels];
+    // -viewDidLoad has already built the models and reloaded on the very first
+    // appearance, and UIKit calls it immediately before this. Re-running the
+    // full disk scan here meant the first visit to this tab did the work twice,
+    // back to back, with nothing able to have changed in between.
+    if (_hasAppearedOnce) {
+        [self reloadModels];
+    }
+    _hasAppearedOnce = YES;
+    CFAbsoluteTime t1 = CFAbsoluteTimeGetCurrent();
     [self reloadForSegment];
+    LTLog(@"TABPROF library viewWillAppear models=%.0fms reloadData=%.0fms total=%.0fms",
+          (t1 - t0) * 1000.0,
+          (CFAbsoluteTimeGetCurrent() - t1) * 1000.0,
+          (CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
@@ -120,8 +157,12 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 #pragma mark - Data
 
 - (void)reloadModels {
+    // TEMP instrumentation: see LTTabBarController -snapshotContentOfView.
+    CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
     self.playlists = [[[LTPlaylistStore sharedStore] playlists] mutableCopy] ?: [NSMutableArray array];
+    CFAbsoluteTime t1 = CFAbsoluteTimeGetCurrent();
     self.songs = [[[LTPlaylistStore sharedStore] downloadedTracks] mutableCopy] ?: [NSMutableArray array];
+    CFAbsoluteTime t2 = CFAbsoluteTimeGetCurrent();
 
     NSMutableDictionary *artistMap = [NSMutableDictionary dictionary];
     for (LTTrack *track in self.songs) {
@@ -136,6 +177,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
         [[bucket objectForKey:@"tracks"] addObject:track];
     }
     self.artists = [artistMap allValues];
+    CFAbsoluteTime t3 = CFAbsoluteTimeGetCurrent();
 
     NSMutableDictionary *albumMap = [NSMutableDictionary dictionary];
     for (LTTrack *track in self.songs) {
@@ -153,6 +195,10 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
         [[bucket objectForKey:@"tracks"] addObject:track];
     }
     self.albums = [albumMap allValues];
+    [self rebuildSortedCache];
+    LTLog(@"TABPROF reloadModels playlists=%.0fms downloaded=%.0fms(%d) artists=%.0fms",
+          (t1 - t0) * 1000.0, (t2 - t1) * 1000.0, (int)self.songs.count,
+          (t3 - t2) * 1000.0);
 }
 
 - (NSArray *)sortedByName:(NSArray *)buckets {
@@ -161,12 +207,23 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     }];
 }
 
+// Sorting is done once per model rebuild and cached, rather than inside
+// -currentItems. -currentItems is called from -numberOfRowsInSection AND from
+// every -cellForRowAtIndexPath:, so the old arrangement re-sorted the entire
+// artist or album list once per visible row on every reload: O(rows * n log n)
+// of case-insensitive string compares just to draw a list. Switching to the
+// Artists or Albums subtab paid the full N+1 sorts before the first cell drew.
+- (void)rebuildSortedCache {
+    _sortedArtists = self.artists.count ? [self sortedByName:self.artists] : @[];
+    _sortedAlbums = self.albums.count ? [self sortedByName:self.albums] : @[];
+}
+
 - (NSArray *)currentItems {
     switch (self.currentSegment) {
         case LTLibrarySegmentPlaylists: return self.playlists;
         case LTLibrarySegmentSongs: return self.songs;
-        case LTLibrarySegmentArtists: return [self sortedByName:self.artists];
-        case LTLibrarySegmentAlbums: return [self sortedByName:self.albums];
+        case LTLibrarySegmentArtists: return self.sortedArtists;
+        case LTLibrarySegmentAlbums: return self.sortedAlbums;
     }
     return nil;
 }
@@ -328,6 +385,8 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     static NSString *TrackCellId = @"LTLibraryTrackCell";
     static NSString *BucketCellId = @"LTLibraryBucketCell";
+    // TEMP instrumentation: see LTTabBarController -snapshotContentOfView.
+    CFAbsoluteTime tRow = CFAbsoluteTimeGetCurrent();
     NSArray *items = [self currentItems];
     id item = [items objectAtIndex:(NSUInteger)indexPath.row];
 
@@ -421,6 +480,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
             }
         }
     }
+    LTLog(@"TABPROF cell row=%d %.0fms", (int)indexPath.row, (CFAbsoluteTimeGetCurrent() - tRow) * 1000.0);
     return cell;
 }
 
@@ -539,7 +599,55 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
         NSString *name = [bucket objectForKey:@"name"];
         LTLibrarySongsViewController *detail = [[LTLibrarySongsViewController alloc] initWithTracks:tracks title:name];
         [self.navigationController pushViewController:detail animated:YES];
+    }}
+#pragma mark - 3D Touch peek
+
+// Only meaningful on the Playlists segment, so the segment is checked at peek
+// time rather than when the coordinator is registered.
+- (LTLocalPlaylist *)peekPlaylistAtIndexPath:(NSIndexPath *)indexPath {
+    if (self.currentSegment != LTLibrarySegmentPlaylists) return nil;
+    if ((NSUInteger)indexPath.row >= self.playlists.count) return nil;
+    return [self.playlists objectAtIndex:(NSUInteger)indexPath.row];
+}
+
+- (void)peekCommitPlaylist:(LTLocalPlaylist *)playlist {
+    if (!playlist.identifier.length) return;
+    LTLocalPlaylistDetailViewController *detail = [[LTLocalPlaylistDetailViewController alloc] initWithPlaylist:playlist];
+    [self.navigationController pushViewController:detail animated:YES];
+}
+- (void)showPlaylistsSegment {
+    self.segControl.selectedSegmentIndex = LTLibrarySegmentPlaylists;
+    self.currentSegment = LTLibrarySegmentPlaylists;
+    [self reloadForSegment];
+}
+- (LTTrack *)peekSongAtIndexPath:(NSIndexPath *)indexPath {
+    NSArray *rows = self.songs;
+    if ((NSUInteger)indexPath.row >= rows.count) return nil;
+    id item = [rows objectAtIndex:(NSUInteger)indexPath.row];
+    return [item isKindOfClass:[LTTrack class]] ? (LTTrack *)item : nil;
+}
+// A table can show playlists (Playlists segment) and songs (Songs segment), so
+// one preview serves both: playlist rows peek the playlist, everything else
+// falls through to the artwork peek. Two coordinators on one table view would
+// leave UIKit to choose between them.
+- (UIViewController *)peekViewControllerAtPoint:(CGPoint)point {
+    NSIndexPath *indexPath = [self.tableView indexPathForRowAtPoint:point];
+    if (!indexPath) return nil;
+
+    LTLocalPlaylist *playlist = [self peekPlaylistAtIndexPath:indexPath];
+    if (playlist) return [[LTPlaylistPeekViewController alloc] initWithPlaylist:playlist];
+
+    LTTrack *track = [self peekSongAtIndexPath:indexPath];
+    if (track) {
+        UIImage *art = [LTPeekCoordinator artworkForRowAtIndexPath:indexPath inTableView:self.tableView];
+        return [[LTArtworkPeekViewController alloc] initWithTrack:track image:art];
     }
+    return nil;
+}
+
+- (void)handlePeekCommit:(UIViewController *)peek {
+    if (![peek isKindOfClass:[LTPlaylistPeekViewController class]]) return;
+    [self peekCommitPlaylist:[(LTPlaylistPeekViewController *)peek playlist]];
 }
 
 @end

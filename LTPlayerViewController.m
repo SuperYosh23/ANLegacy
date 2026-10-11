@@ -1,11 +1,14 @@
 #import <QuartzCore/QuartzCore.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <MediaPlayer/MediaPlayer.h>
 #import <sys/utsname.h>
 #import "LTPlayerViewController.h"
 #import "LTPlayerController.h"
 #import "LTQueueViewController.h"
 #import "LTYouTubeClient.h"
 #import "LTPlaylistStore.h"
+#import "LTLucideIcons.h"
+#import "LTTransitionSettings.h"
 #import "LTGraphics.h"
 #import "LTDebugSettings.h"
 #import "LTOneHandedMode.h"
@@ -13,6 +16,11 @@
 #import "LTSafeArea.h"
 #import "LTSimpleCell.h"
 #import "LTHaptics.h"
+#import "LTPeekCoordinator.h"
+#import "LTArtworkPeekViewController.h"
+#import "LTLyricsSettings.h"
+#import "LTPlaylistPicker.h"
+#import "LTPlaylistStore.h"
 
 static BOOL sHasShownSwipeHint = NO;
 
@@ -28,7 +36,39 @@ static BOOL sHasShownSwipeHint = NO;
 @property (nonatomic, strong) UIView *statsHandle;
 @property (nonatomic, strong) UILabel *queueHeader;
 @property (nonatomic, strong) UITableView *queueTable;
-@property (nonatomic, strong) UILabel *lyricsTitle;
+// The lyrics drawer is now the "info" drawer and carries more than one page, so
+// the old static title is replaced by a segmented control that switches between
+// them. Both pages are plain views laid out with frames, matching the rest of
+// this controller, rather than child view controllers.
+@property (nonatomic, strong) UISegmentedControl *infoPageControl;
+@property (nonatomic, strong) UIScrollView *generalScroll;
+// A pan rather than a swipe recogniser, so the pages can track the finger
+// instead of cutting once the gesture completes.
+@property (nonatomic, strong) UIPanGestureRecognizer *infoPagePan;
+// Every page-pan instance. One per page scroll view plus one on the pane, because a
+// touch over text is offered to the scroll view first. The delegate compares
+// against this set rather than the single pane instance.
+@property (nonatomic, strong) NSMutableSet *infoPagePans;
+@property (nonatomic, assign) CGRect infoPageBaseFrame;
+// Video page
+@property (nonatomic, assign) NSInteger infoPageDragFrom;
+@property (nonatomic, assign) NSInteger infoPageNeighbor;
+@property (nonatomic, assign) BOOL infoPageSettling;
+// The page actually being displayed. Deliberately NOT read back from
+// infoPageControl.selectedSegmentIndex: UIControl has already updated that by the
+// time UIControlEventValueChanged is delivered, so treating it as the source of
+// truth made every tap compare equal to the current page and return early -- which
+// silently skipped the refresh and left the Comments page empty forever.
+@property (nonatomic, assign) NSInteger infoPageCurrent;
+// Rows held back because the scroll view had no width yet when they arrived.
+@property (nonatomic, strong) NSDictionary *generalPending;
+// YES once a YouTube fetch has completed for the current track, successfully or
+// not. Tracked separately from generalInfo so a page showing only local metadata is
+// not mistaken for a page still waiting to load.
+@property (nonatomic, assign) BOOL generalFetched;
+@property (nonatomic, strong) UIImageView *generalAvatar;
+@property (nonatomic, copy) NSString *generalVideoId;
+@property (nonatomic, strong) NSDictionary *generalInfo;
 @property (nonatomic, strong) UIScrollView *lyricsScroll;
 @property (nonatomic, strong) NSMutableArray *lyricLabelViews;
 @property (nonatomic, copy) NSArray *lyricLines;
@@ -52,9 +92,17 @@ static BOOL sHasShownSwipeHint = NO;
 // sibling view rather than a layer shadow because the keys clip to bounds for
 // their rounded backgrounds, which would cut a shadow off at the edge.
 @property (nonatomic, strong) UIView *pressGlow;
+// Top-right utility row: AirPlay route picker and add-to-playlist.
+@property (nonatomic, strong) UIButton *airPlayButton;
+@property (nonatomic, strong) UIButton *playlistButton;
+@property (nonatomic, strong) MPVolumeView *routeVolumeView;
+// Separate small pill behind the two utility keys in landscape, where they sit
+// apart from the transport row.
+@property (nonatomic, strong) UIView *utilityBar;
 @property (nonatomic, strong) NSCache *blurCache;
 @property (nonatomic, strong) NSCache *paletteCache;
 @property (nonatomic, strong) UIImageView *artworkView;
+@property (nonatomic, strong) LTPeekCoordinator *artworkPeek;
 @property (nonatomic, strong) UIImageView *incomingArtworkView;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *artistLabel;
@@ -69,6 +117,14 @@ static BOOL sHasShownSwipeHint = NO;
 @property (nonatomic, strong) UIButton *shuffleButton;
 @property (nonatomic, strong) UIButton *repeatButton;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
+// Track currently on screen, so the artwork slide only plays when the cover
+// actually changes and not when the high-res replaces the thumbnail.
+@property (nonatomic, copy) NSString *artworkVideoId;
+@property (nonatomic, assign) NSInteger artworkTrackIndex;
+// refreshTrack blanks the cover so a stale one is never shown while the next
+// track loads. Kept aside so the arriving cover can slide it out instead of
+// fading up from blank.
+@property (nonatomic, strong) UIImage *outgoingArtworkImage;
 @property (nonatomic, strong) NSTimer *timer;
 @property (nonatomic, strong) NSTimer *lyricsTimer;
 @property (nonatomic, strong) NSTimer *swipeHintTimer;
@@ -133,6 +189,9 @@ static BOOL sHasShownSwipeHint = NO;
     self.incomingArtworkView.backgroundColor = [UIColor colorWithWhite:0.25f alpha:1.0f];
     self.incomingArtworkView.contentMode = UIViewContentModeScaleAspectFill;
     self.incomingArtworkView.clipsToBounds = YES;
+    // Matches the resting artwork's rounding, so the slide in does not change
+    // the corner shape mid-animation.
+    self.incomingArtworkView.layer.cornerRadius = 8.0f;
     self.incomingArtworkView.alpha = 0.0f;
     [self.mainPane addSubview:self.incomingArtworkView];
 
@@ -140,8 +199,24 @@ static BOOL sHasShownSwipeHint = NO;
     self.artworkView.backgroundColor = [UIColor colorWithWhite:0.25f alpha:1.0f];
     self.artworkView.contentMode = UIViewContentModeScaleAspectFill;
     self.artworkView.clipsToBounds = YES;
-    self.artworkView.userInteractionEnabled = NO;
+    self.artworkView.layer.cornerRadius = 8.0f;
+    // Needed so the peek gesture can start on the artwork. The pan gestures
+    // live on mainPane, an ancestor, so they still receive these touches.
+    self.artworkView.userInteractionEnabled = YES;
     [self.mainPane addSubview:self.artworkView];
+
+    // Peek the artwork: a large, high-resolution copy of the current cover.
+    // The track is read at peek time so it always matches what is playing.
+    __weak LTPlayerViewController *peekSelf = self;
+    self.artworkPeek = [[LTPeekCoordinator alloc] initWithOwner:self
+                                                    sourceView:self.artworkView
+                                                 peekProvider:^UIViewController *(CGPoint location) {
+        LTTrack *track = [LTPlayerController sharedController].currentTrack;
+        if (!track) return nil;
+        return [[LTArtworkPeekViewController alloc] initWithTrack:track
+                                                           image:peekSelf.artworkView.image];
+    } commit:nil];
+    [self.artworkPeek registerPreview];
 
     self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhiteLarge];
     [self.mainPane addSubview:self.spinner];
@@ -233,13 +308,37 @@ static BOOL sHasShownSwipeHint = NO;
     self.pressGlow.hidden = YES;
     [self.mainPane insertSubview:self.pressGlow belowSubview:self.prevButton];
 
+    // Black to match the transport glyphs: they sit on the same white pill, so a
+    // white icon here would be invisible.
+    self.airPlayButton = [self makeUtilityButtonWithImage:[LTLucideIcons iconNamed:@"airplay" size:20.0f color:[UIColor blackColor]]
+                                                   action:@selector(airPlayTapped)];
+    self.playlistButton = [self makeUtilityButtonWithImage:[LTLucideIcons iconNamed:@"list-music" size:20.0f color:[UIColor blackColor]]
+                                                    action:@selector(addToPlaylistTapped)];
+    [self.mainPane addSubview:self.airPlayButton];
+    [self.mainPane addSubview:self.playlistButton];
+
+    // Must run after every key exists: adding a target to a nil button is a
+    // silent no-op, which is why the utility keys had no press feedback.
     for (UIButton *key in [NSArray arrayWithObjects:self.shuffleButton, self.prevButton,
-                           self.playButton, self.nextButton, self.repeatButton, nil]) {
+                           self.playButton, self.nextButton, self.repeatButton,
+                           self.airPlayButton, self.playlistButton, nil]) {
         [self addPressFeedbackToButton:key];
     }
 
+    self.utilityBar = [[UIView alloc] initWithFrame:CGRectZero];
+    self.utilityBar.backgroundColor = [UIColor whiteColor];
+    self.utilityBar.userInteractionEnabled = NO;
+    self.utilityBar.hidden = YES;
+    [self.mainPane insertSubview:self.utilityBar belowSubview:self.airPlayButton];
+
+    // MPVolumeView has no public "route button" accessor, so the documented
+    // workaround is to keep the view in the hierarchy and send actions to the
+    // UIButton inside it. Parked off-screen so it never draws.
+    self.routeVolumeView = [[MPVolumeView alloc] initWithFrame:CGRectMake(-2000.0f, -2000.0f, 1.0f, 1.0f)];
+    [self.mainPane addSubview:self.routeVolumeView];
+
     self.pagesHint = [[UILabel alloc] init];
-    self.pagesHint.text = @"Swipe down for queue   \u00B7   Swipe up for lyrics";
+    self.pagesHint.text = @"Swipe down for queue   \u00B7   Swipe up for info";
     self.pagesHint.textAlignment = NSTextAlignmentCenter;
     self.pagesHint.font = [UIFont boldSystemFontOfSize:12];
     self.pagesHint.textColor = [UIColor colorWithWhite:0.85f alpha:0.85f];
@@ -275,11 +374,23 @@ static BOOL sHasShownSwipeHint = NO;
 
     self.statsDrag = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drawerDragged:)];
     self.statsDrag.delegate = self;
+    // A pan defaults to cancelsTouchesInView = YES, which meant that as soon as the
+    // drawer drag recognised it tore the touch out of the drawer's scroll views and
+    // cancelled the page pan underneath. Without this the page swipe could be
+    // recognised and then immediately killed by the drawer.
+    self.statsDrag.cancelsTouchesInView = NO;
     [self.statsPane addGestureRecognizer:self.statsDrag];
 }
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
     BOOL dock = [self isDockMode];
+    if ([self.infoPagePans containsObject:(id)gestureRecognizer]) {
+        // Only claim the touch for paging when the movement is genuinely sideways,
+        // so a vertical pull on the drawer is not stolen mid-gesture.
+        CGPoint v = [(UIPanGestureRecognizer *)gestureRecognizer velocityInView:self.statsPane];
+        if (fabs(v.x) <= fabs(v.y)) return NO;
+        return fabs(v.x) > 120.0f;
+    }
     if (gestureRecognizer == self.swipePan) {
         // In dock mode the horizontal axis belongs to the side drawers; the
         // artwork swipe (track-changing) switches off in favour of the buttons.
@@ -293,6 +404,11 @@ static BOOL sHasShownSwipeHint = NO;
         return fabs(v.y) > fabs(v.x);
     }
     if (gestureRecognizer == self.queueDrag || gestureRecognizer == self.statsDrag) {
+        // The info drawer is not offered in dock mode. Its pages are laid out for a
+        // full-width stacked panel, and the horizontal axis already belongs to the
+        // side drawers, so paging it there fought the drawer drag for the same touch.
+        // Rather than ship something half-working, the drawer is unavailable.
+        if (gestureRecognizer == self.statsDrag && dock) return NO;
         CGPoint v = [(UIPanGestureRecognizer *)gestureRecognizer velocityInView:self.view];
         if (dock) return fabs(v.x) >= fabs(v.y);
         return fabs(v.y) >= fabs(v.x);
@@ -300,19 +416,82 @@ static BOOL sHasShownSwipeHint = NO;
     return YES;
 }
 
+// The drawer drag and the page pan must never both be live: one moves the pane,
+// the other moves the pages, and running together is what made the drawer appear
+// to slide around in every direction.
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    // The drawer drags must never overlap the page pan: one moves the pane, the
+    // other moves the pages, and together they read as the drawer sliding freely.
+    if (gestureRecognizer == self.statsDrag || gestureRecognizer == self.queueDrag) return NO;
+    if (other == self.statsDrag || other == self.queueDrag) return NO;
+
+    // The page pan and a scroll view's own pan DO need to run together. The page
+    // pan takes horizontal drags, the scroll view keeps vertical ones, and neither
+    // has to yield. contentSize.width always equals the page width, so the scroll
+    // view has nothing to scroll horizontally even while both are tracking.
+    BOOL pagePanInvolved = [self.infoPagePans containsObject:(id)gestureRecognizer] ||
+                           [gestureRecognizer.view isKindOfClass:[UIScrollView class]];
+    BOOL otherInvolved = [self.infoPagePans containsObject:(id)other] ||
+                         [other.view isKindOfClass:[UIScrollView class]];
+    if (pagePanInvolved && otherInvolved) return YES;
+
+    return YES;
+}
+
 // Drawer drags must only start outside the scrollable middle region, so the
 // queue table / lyrics scroll keep their normal scrolling. Touches on the handle
 // strips and empty drawer margins move the drawer instead.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+    // A page swipe must not begin on the drawer handle, in either layout. In dock
+    // mode the handle is the vertical strip on the drawer's inner edge; in the
+    // stacked layout it is the bar across the top. Either way that area belongs to
+    // the drawer drag alone.
+    if ([self.infoPagePans containsObject:(id)gestureRecognizer] && self.statsHandle) {
+        CGPoint p = [touch locationInView:self.statsHandle];
+        return !CGRectContainsPoint(self.statsHandle.bounds, p);
+    }
     if (gestureRecognizer == self.queueDrag && self.queueTable) {
         CGPoint p = [touch locationInView:self.queueTable];
         return !CGRectContainsPoint(self.queueTable.bounds, p);
     }
-    if (gestureRecognizer == self.statsDrag && self.lyricsScroll) {
-        CGPoint p = [touch locationInView:self.lyricsScroll];
-        return !CGRectContainsPoint(self.lyricsScroll.bounds, p);
+    if (gestureRecognizer == self.statsDrag) {
+        if ([self isDockMode]) {
+            // In dock mode the drawer slides sideways, which is the same axis the
+            // page pan uses. Letting the whole drawer body start a drawer drag made
+            // both gestures run at once -- the pane and the pages moved together and
+            // it read as the drawer sliding around freely. So the handle strip owns
+            // the drag outright and everything else belongs to paging.
+            CGPoint p = [touch locationInView:self.statsHandle];
+            return CGRectContainsPoint(self.statsHandle.bounds, p);
+        }
+        // Stacked layout: the drawer slides vertically, so only the top handle
+        // strip drags it. Whichever info page is on top keeps its own scrolling.
+        CGPoint p = [touch locationInView:self.statsHandle];
+        return CGRectContainsPoint(self.statsHandle.bounds, p);
     }
     return YES;
+}
+
+// Make a page swipe beat the drawer drag, so a horizontal swipe inside the drawer
+// changes page instead of sliding the drawer shut. Because touches starting on
+// the handle never reach the swipe at all, this does not make the handle feel
+// sluggish: there the drag is the only contender and runs immediately.
+// The drawer drags wait for the page pan rather than the other way round.
+//
+// This is asked of gestureRecognizer as "must this fail before other recognises?",
+// so returning YES for the drag recognisers is what gives the page pan priority.
+// The previous version returned YES for the swipe, which asked the opposite
+// question and handed the drag the win -- which is why paging never worked in dock
+// mode, where the drag is horizontal and genuinely competes.
+//
+// Nothing is made sluggish by this: touches starting on the handle never reach
+// the page pan at all, and a vertical drag fails the pan's horizontal test within a
+// frame or two, releasing the drawer.
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+    shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
+    if (![self.infoPagePans containsObject:(id)other]) return NO;
+    return (gestureRecognizer == self.statsDrag) || (gestureRecognizer == self.queueDrag);
 }
 
 - (CGFloat)drawerHeight {
@@ -336,6 +515,7 @@ static BOOL sHasShownSwipeHint = NO;
 }
 
 - (void)statsHandleTapped:(UITapGestureRecognizer *)tap {
+    if ([self isDockMode]) return;   // info drawer unavailable in dock mode
     [self setStatsDrawerOpen:NO animated:YES];
 }
 
@@ -382,6 +562,11 @@ static BOOL sHasShownSwipeHint = NO;
 }
 
 - (void)setStatsDrawerOpen:(BOOL)open animated:(BOOL)animated {
+    // The info drawer is not offered in dock mode. Guarded here because this setter
+    // is the one place every path -- taps, drags, layout and the page switcher --
+    // funnels through, so the drawer cannot be left open there.
+    if (open && [self isDockMode]) open = NO;
+    LTLog(@"DRAWER setOpen=%d dock=%d current=%d", open, [self isDockMode] ? 1 : 0, _statsDrawerOpen);
     if (open && self.queueDrawerOpen) {
         [self setQueueDrawerOpen:NO animated:animated];
     }
@@ -591,17 +776,29 @@ static BOOL sHasShownSwipeHint = NO;
                     self.incomingArtworkView.center = CGPointMake(self.panBaseX, self.artworkView.center.y);
                     self.incomingArtworkView.alpha = 1.0f;
                 } completion:^(BOOL finished){
-                    if (self.panSwipeDir > 0) {
+                    NSInteger dir = self.panSwipeDir;
+                    // refreshTrack runs synchronously inside the skip below (the
+                    // queue-change notification posts inline), and it resets the
+                    // artwork presentation. Hold on to the cover that was sliding
+                    // in so it can be restored afterwards.
+                    UIImage *preview = self.incomingArtworkView.image;
+
+                    // Claim the incoming track's identity BEFORE skipping. Any
+                    // refresh the skip triggers then sees the cover as already
+                    // current and swaps it in place, rather than replaying the
+                    // slide the drag just played.
+                    LTTrack *adjacent = [[LTPlayerController sharedController] peekTrackOffset:(dir > 0) ? -1 : 1];
+                    if (adjacent) self.artworkVideoId = adjacent.videoId;
+
+                    if (dir > 0) {
                         [[LTPlayerController sharedController] previousTrack];
                     } else {
                         [[LTPlayerController sharedController] nextTrack];
                     }
-                    // refreshTrack cleared the art while it starts loading the
-                    // new track; hand the preview that was sliding in back over
-                    // so the area is never blank while the high-res loads.
-                    if (self.incomingArtworkView.image) {
-                        self.artworkView.image = self.incomingArtworkView.image;
-                    }
+                    // refreshTrack blanked the artwork while it loads the new
+                    // track's high-res copy; put the preview back so the area is
+                    // never empty in the meantime.
+                    if (preview) self.artworkView.image = preview;
                     [self resetArtworkPresentation];
                 }];
             } else {
@@ -711,10 +908,78 @@ static BOOL sHasShownSwipeHint = NO;
 // The iPad and notched-phone layouts keep their per-key discs.
 - (void)useTransportCircles {
     if (self.transportBar) self.transportBar.hidden = YES;
+    // The utility keys only exist in the pill layouts; the enlarged and iPad
+    // rows have no room for them and keep their own arrangement.
+    if (self.airPlayButton) self.airPlayButton.hidden = YES;
+    if (self.playlistButton) self.playlistButton.hidden = YES;
+    if (self.utilityBar) self.utilityBar.hidden = YES;
 }
+
+// Base key size for the pill row; the fit calculation shrinks it if seven
+// controls will not fit the screen.
+static const CGFloat transportRowButtonSize = 36.0f;
 
 // A short motor pulse plus a soft halo while a transport key is held, so the
 // press is confirmed under the thumb before anything actually happens.
+// Lays a row of buttons out left to right. Shared by the legacy portrait row and
+// the landscape dock so the spacing rules stay identical.
+- (void)layoutRowOfButtons:(NSArray *)buttons startX:(CGFloat)startX y:(CGFloat)y
+                      size:(CGFloat)size spacing:(CGFloat)spacing {
+    for (NSUInteger i = 0; i < buttons.count; i++) {
+        UIButton *button = [buttons objectAtIndex:i];
+        button.frame = CGRectMake(startX + (size + spacing) * (CGFloat)i, y, size, size);
+    }
+}
+
+// The five playback keys, shared by every row layout.
+- (NSArray *)playbackRowButtons {
+    return [NSArray arrayWithObjects:self.shuffleButton, self.prevButton, self.playButton,
+            self.nextButton, self.repeatButton, nil];
+}
+
+// The full pill: AirPlay on the far left, add-to-playlist on the far right.
+- (NSArray *)barRowButtons {
+    return [NSArray arrayWithObjects:self.airPlayButton, self.shuffleButton, self.prevButton,
+            self.playButton, self.nextButton, self.repeatButton, self.playlistButton, nil];
+}
+
+// Utility keys parked in the top-right corner, used by the landscape dock where
+// the pill has no room for them.
+- (void)layoutUtilityButtonsTopRight {
+    CGFloat width = self.view.bounds.size.width;
+    CGFloat size = 30.0f;
+    CGFloat y = LTSafeAreaTop(self.view) + 2.0f;
+    CGFloat right = width - 6.0f;
+    CGFloat left = right - size * 2.0f - 4.0f;
+    self.airPlayButton.frame = CGRectMake(left, y, size, size);
+    self.playlistButton.frame = CGRectMake(right - size, y, size, size);
+
+    // A small pill just behind the pair, matching the transport bar's treatment.
+    const CGFloat pad = 5.0f;
+    CGFloat barW = size * 2.0f + 4.0f + pad * 2.0f;
+    self.utilityBar.frame = CGRectMake(left - pad, y, barW, size);
+    self.utilityBar.layer.cornerRadius = size / 2.0f;
+    self.utilityBar.hidden = NO;
+}
+
+// Picks a size and gap for `count` buttons that fit inside `available`, keeping
+// the tap targets as large as the row allows.
+- (BOOL)fitRowOfCount:(NSInteger)count available:(CGFloat)available
+                 size:(CGFloat *)outSize spacing:(CGFloat *)outSpacing {
+    CGFloat size = MIN(transportRowButtonSize, available / (CGFloat)count);
+    CGFloat spacing = (available - size * (CGFloat)count) / (CGFloat)(count - 1);
+    // Below ~4pt the pill starts reading as a solid block, so shrink the buttons
+    // instead of collapsing the gaps.
+    if (spacing < 4.0f) {
+        spacing = 4.0f;
+        size = (available - spacing * (CGFloat)(count - 1)) / (CGFloat)count;
+    }
+    if (size < 24.0f) return NO;
+    if (outSize) *outSize = size;
+    if (outSpacing) *outSpacing = spacing;
+    return YES;
+}
+
 - (void)addPressFeedbackToButton:(UIButton *)button {
     [button addTarget:self action:@selector(transportKeyDown:)
      forControlEvents:UIControlEventTouchDown];
@@ -724,6 +989,63 @@ static BOOL sHasShownSwipeHint = NO;
      forControlEvents:UIControlEventTouchUpOutside];
     [button addTarget:self action:@selector(transportKeyUp:)
      forControlEvents:UIControlEventTouchCancel];
+}
+
+- (UIButton *)makeUtilityButtonWithImage:(UIImage *)image action:(SEL)action {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    [button setImage:image forState:UIControlStateNormal];
+    button.contentMode = UIViewContentModeCenter;
+    button.backgroundColor = [UIColor clearColor];
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    button.userInteractionEnabled = YES;
+    return button;
+}
+
+- (void)airPlayTapped {
+    // Forward the tap to the route button MPVolumeView keeps inside itself.
+    for (UIView *view in self.routeVolumeView.subviews) {
+        if ([view isKindOfClass:[UIButton class]]) {
+            [(UIButton *)view sendActionsForControlEvents:UIControlEventTouchUpInside];
+            return;
+        }
+    }
+    LTLog(@"PLAYER airplay tapped but no route button found");
+}
+
+// Restored: this used to live in a section that was removed along with the
+// visualizer, but the utility buttons need to confirm an action.
+- (void)showToast:(NSString *)text {
+    UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 220, 36)];
+    label.center = CGPointMake(self.view.bounds.size.width / 2.0f, self.view.bounds.size.height - 80.0f);
+    label.backgroundColor = [UIColor colorWithWhite:0.0f alpha:0.75f];
+    label.textColor = [UIColor whiteColor];
+    label.textAlignment = NSTextAlignmentCenter;
+    label.font = [UIFont systemFontOfSize:13];
+    label.layer.cornerRadius = 6.0f;
+    label.clipsToBounds = YES;
+    label.text = text;
+    [self.view addSubview:label];
+    [UIView animateWithDuration:1.4f delay:1.0f options:UIViewAnimationOptionCurveEaseIn
+                     animations:^{ label.alpha = 0.0f; }
+                     completion:^(BOOL finished) { [label removeFromSuperview]; }];
+}
+
+- (void)addToPlaylistTapped {
+    LTTrack *track = [[LTPlayerController sharedController] currentTrack];
+    if (!track) return;
+    __weak LTPlayerViewController *weakSelf = self;
+    [LTPlaylistPicker presentFromViewController:self
+                                   panelTitle:track.title
+                                    onPicked:^(LTLocalPlaylist *playlist) {
+        [[LTPlaylistStore sharedStore] addTrack:track toPlaylist:playlist];
+        [weakSelf showToast:[NSString stringWithFormat:@"Added to %@", playlist.name]];
+    } onCreateNew:^(NSString *name) {
+        LTLocalPlaylist *playlist = [[LTPlaylistStore sharedStore] createPlaylistWithName:name];
+        if (playlist) {
+            [[LTPlaylistStore sharedStore] addTrack:track toPlaylist:playlist];
+            [weakSelf showToast:[NSString stringWithFormat:@"Added to %@", playlist.name]];
+        }
+    }];
 }
 
 - (void)transportKeyDown:(UIButton *)button {
@@ -989,29 +1311,40 @@ static BOOL sHasShownSwipeHint = NO;
     } else {
         // Shuffle and loop get the same size as the transport keys, so all five
         // glyphs line up on the one white pill below them.
-        CGFloat buttonSize = transportH;
-        CGFloat spacing = 12.0f;
-        CGFloat totalWidth = buttonSize * 5.0f + spacing * 4.0f;
-        if (totalWidth > width - 16.0f) {
-            spacing = MAX(6.0f, (width - 16.0f - buttonSize * 5.0f) / 4.0f);
-            totalWidth = buttonSize * 5.0f + spacing * 4.0f;
-        }
-        CGFloat start = (width - totalWidth) / 2.0f;
+        NSArray *row = [self barRowButtons];
+        // The pill is lined up with the progress slider, which sits at a 16pt
+        // margin on each side.
+        CGFloat barWidth = width - 32.0f;
+        CGFloat barX = 16.0f;
+        const CGFloat barPad = 10.0f;
+        CGFloat buttonSize = 0.0f, spacing = 0.0f;
+        BOOL fits = [self fitRowOfCount:(NSInteger)row.count available:barWidth - barPad * 2.0f
+                                    size:&buttonSize spacing:&spacing];
         CGFloat rowY = transportY + (transportH - buttonSize) / 2.0f;
-
-        self.shuffleButton.frame = CGRectMake(start, rowY, buttonSize, buttonSize);
-        self.prevButton.frame = CGRectMake(start + (buttonSize + spacing), rowY, buttonSize, buttonSize);
-        self.playButton.frame = CGRectMake(start + (buttonSize + spacing) * 2.0f, rowY, buttonSize, buttonSize);
-        self.nextButton.frame = CGRectMake(start + (buttonSize + spacing) * 3.0f, rowY, buttonSize, buttonSize);
-        self.repeatButton.frame = CGRectMake(start + (buttonSize + spacing) * 4.0f, rowY, buttonSize, buttonSize);
-
-        // One white pill behind all five keys, rather than a disc behind each.
-        // The pill keeps the width it had at the original 18pt spacing, so the
-        // tightened row is centred inside a bar that has not changed size.
-        CGFloat barSpacing = 18.0f;
-        CGFloat barWidth = buttonSize * 5.0f + barSpacing * 4.0f;
-        if (barWidth > width - 16.0f) barWidth = width - 16.0f;
-        [self useTransportBarInRect:CGRectMake((width - barWidth) / 2.0f, rowY, barWidth, buttonSize)];
+        if (fits) {
+            CGFloat rowWidth = buttonSize * (CGFloat)row.count + spacing * (CGFloat)(row.count - 1);
+            CGFloat start = barX + (barWidth - rowWidth) / 2.0f;
+            [self layoutRowOfButtons:row startX:start y:rowY size:buttonSize spacing:spacing];
+            // Only the portrait pill carries the utility keys; landscape parks
+            // them in the top-right corner instead.
+            self.airPlayButton.hidden = NO;
+            self.playlistButton.hidden = NO;
+            self.utilityBar.hidden = YES; // the main pill covers them here
+            [self useTransportBarInRect:CGRectMake(barX, rowY, barWidth, buttonSize)];
+        } else {
+            // Cannot fit seven controls: fall back to the playback keys alone.
+            self.airPlayButton.hidden = YES;
+            self.playlistButton.hidden = YES;
+            NSArray *keys = [row subarrayWithRange:NSMakeRange(0, 5)];
+            CGFloat keyAvailable = width - 16.0f;
+            if ([self fitRowOfCount:5 available:keyAvailable size:&buttonSize spacing:&spacing]) {
+                CGFloat rowWidth = buttonSize * 5.0f + spacing * 4.0f;
+                [self layoutRowOfButtons:keys startX:(width - rowWidth) / 2.0f y:rowY
+                                    size:buttonSize spacing:spacing];
+                [self useTransportBarInRect:CGRectMake((width - rowWidth - 10.0f) / 2.0f, rowY,
+                                                       rowWidth + 10.0f, buttonSize)];
+            }
+        }
     }
     self.artworkRestingCenter = self.artworkView.center;
 }
@@ -1158,27 +1491,22 @@ static BOOL sHasShownSwipeHint = NO;
     // Compact prev–play–next flanked by shuffle/loop, with the spacing adapting
     // to the control column width (tightest on the 480pt landscape 3GS). All
     // five keys are the same size.
-    CGFloat buttonSize = transportH;
-    CGFloat spacing = (ctrlW - (buttonSize * 5.0f)) / 4.0f;
-    if (spacing > 12.0f) spacing = 12.0f;
-    if (spacing < 6.0f) spacing = 6.0f;
-    CGFloat totalW = buttonSize * 5.0f + spacing * 4.0f;
-    CGFloat start = ctrlX + (ctrlW - totalW) / 2.0f;
-    CGFloat rowY = transportY + (transportH - buttonSize) / 2.0f;
-
-    self.shuffleButton.frame = CGRectMake(start, rowY, buttonSize, buttonSize);
-    self.prevButton.frame = CGRectMake(start + (buttonSize + spacing), rowY, buttonSize, buttonSize);
-    self.playButton.frame = CGRectMake(start + (buttonSize + spacing) * 2.0f, rowY, buttonSize, buttonSize);
-    self.nextButton.frame = CGRectMake(start + (buttonSize + spacing) * 3.0f, rowY, buttonSize, buttonSize);
-    self.repeatButton.frame = CGRectMake(start + (buttonSize + spacing) * 4.0f, rowY, buttonSize, buttonSize);
-
-    // Same single pill as the portrait row. Its width still comes from the
-    // original 24pt cap, independent of the tighter glyph spacing above.
-    CGFloat barSpacing = (ctrlW - (buttonSize * 5.0f)) / 4.0f;
-    if (barSpacing > 24.0f) barSpacing = 24.0f;
-    if (barSpacing < 6.0f) barSpacing = 6.0f;
-    CGFloat barW = buttonSize * 5.0f + barSpacing * 4.0f;
-    [self useTransportBarInRect:CGRectMake(ctrlX + (ctrlW - barW) / 2.0f, rowY, barW, buttonSize)];
+    // Landscape has no room for seven controls, so the pill keeps the five
+    // playback keys and the utility buttons move to the top-right corner.
+    self.airPlayButton.hidden = NO;
+    self.playlistButton.hidden = NO;
+    [self layoutUtilityButtonsTopRight];
+    NSArray *row = [self playbackRowButtons];
+    const CGFloat barPad = 10.0f;
+    CGFloat buttonSize = 0.0f, spacing = 0.0f;
+    if ([self fitRowOfCount:(NSInteger)row.count available:ctrlW - barPad * 2.0f
+                       size:&buttonSize spacing:&spacing]) {
+        CGFloat rowWidth = buttonSize * 5.0f + spacing * 4.0f;
+        CGFloat rowY = transportY + (transportH - buttonSize) / 2.0f;
+        [self layoutRowOfButtons:row startX:ctrlX + (ctrlW - rowWidth) / 2.0f y:rowY
+                            size:buttonSize spacing:spacing];
+        [self useTransportBarInRect:CGRectMake(ctrlX, rowY, ctrlW, buttonSize)];
+    }
 }
 
 #pragma mark - Pages layout
@@ -1270,20 +1598,68 @@ static BOOL sHasShownSwipeHint = NO;
 }
 
 - (void)buildStatsPane {
-    self.lyricsTitle = [[UILabel alloc] initWithFrame:CGRectZero];
-    self.lyricsTitle.text = @"Lyrics";
-    self.lyricsTitle.font = [UIFont boldSystemFontOfSize:14];
-    self.lyricsTitle.textColor = [UIColor colorWithRed:0.35f green:0.68f blue:1.0f alpha:1.0f];
-    self.lyricsTitle.textAlignment = NSTextAlignmentCenter;
-    self.lyricsTitle.backgroundColor = [UIColor clearColor];
-    [self.statsPane addSubview:self.lyricsTitle];
+    // Lyrics, General and the original video.
+    self.infoPageControl = [[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"Lyrics", @"General", nil]];
+    self.infoPageControl.selectedSegmentIndex = 0;
+    self.infoPageControl.backgroundColor = [UIColor clearColor];
+    [self.infoPageControl setTitleTextAttributes:[NSDictionary dictionaryWithObjectsAndKeys:
+        [UIFont boldSystemFontOfSize:13], NSFontAttributeName,
+        [UIColor colorWithWhite:0.55f alpha:1.0f], NSForegroundColorAttributeName, nil]
+                                       forState:UIControlStateNormal];
+    [self.infoPageControl setTitleTextAttributes:[NSDictionary dictionaryWithObjectsAndKeys:
+        [UIColor colorWithWhite:0.95f alpha:1.0f], NSForegroundColorAttributeName, nil]
+                                       forState:UIControlStateSelected];
+    [self.infoPageControl addTarget:self action:@selector(infoPageChanged:) forControlEvents:UIControlEventValueChanged];
+    [self.statsPane addSubview:self.infoPageControl];
 
     self.lyricsScroll = [[UIScrollView alloc] initWithFrame:CGRectZero];
     self.lyricsScroll.backgroundColor = [UIColor clearColor];
     self.lyricsScroll.alwaysBounceVertical = YES;
     self.lyricsScroll.clipsToBounds = YES;
     self.lyricsScroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.lyricsScroll.directionalLockEnabled = YES;
+    self.lyricsScroll.showsHorizontalScrollIndicator = NO;
     [self.statsPane addSubview:self.lyricsScroll];
+
+    self.generalScroll = [[UIScrollView alloc] initWithFrame:CGRectZero];
+    self.generalScroll.backgroundColor = [UIColor clearColor];
+    self.generalScroll.alwaysBounceVertical = YES;
+    self.generalScroll.clipsToBounds = YES;
+    self.generalScroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.generalScroll.directionalLockEnabled = YES;
+    self.generalScroll.showsHorizontalScrollIndicator = NO;
+    self.generalScroll.hidden = YES;
+    [self.statsPane addSubview:self.generalScroll];
+
+
+    // A horizontal pan drives the page change, so the pages slide with the finger
+    // and settle based on distance or flick speed when it lifts.
+    //
+    // In dock mode the drawer itself is dragged sideways, so the two compete. The
+    // split is by where the touch starts, not by disabling paging: the delegate
+    // refuses the page pan for touches inside the drawer handle, so the handle
+    // stays purely for dragging, and makes the drawer drag wait for the page pan
+    // everywhere else. See -gestureRecognizer:shouldReceiveTouch: and
+    // -gestureRecognizer:shouldBeRequiredToFailByGestureRecognizer:.
+    // The page pans live on the page scroll views only -- deliberately NOT on the
+    // drawer pane.
+    //
+    // A pan attached to the pane spans the entire drawer, including the band where
+    // the segmented control sits, and it competes with the control's own touch
+    // tracking. That left the Lyrics / General bar completely dead: taps
+    // never reached it, so no page could be selected at all. Keeping the recognisers
+    // strictly inside the page area means the control keeps the whole strip above it
+    // to itself.
+    self.infoPagePans = [NSMutableSet set];
+    for (UIScrollView *scroll in @[self.lyricsScroll, self.generalScroll]) {
+        if (!scroll) continue;
+        UIPanGestureRecognizer *pagePan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(infoPagePanned:)];
+        pagePan.delegate = self;
+        pagePan.cancelsTouchesInView = NO;
+        [self.infoPagePans addObject:pagePan];
+        [scroll addGestureRecognizer:pagePan];
+    }
+    self.infoPagePan = nil;
 
     self.statsHandle = [self makeHandleView];
     [self.statsHandle addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(statsHandleTapped:)]];
@@ -1315,10 +1691,17 @@ static BOOL sHasShownSwipeHint = NO;
         self.queueTable.frame = CGRectMake(0, 36 + topPad, dw - strip, h - 36 - topPad);
 
         self.statsHandle.frame = CGRectMake(0, 0, strip, h);
-        self.lyricsTitle.frame = CGRectMake(16, 10 + topPad, dw - strip - 16, 22);
+        self.infoPageControl.frame = CGRectMake(16, 8 + topPad, dw - strip - 32, 26);
         self.lyricsScroll.frame = CGRectMake(16, 36 + topPad, dw - strip - 32, h - 36 - topPad);
+        self.generalScroll.frame = self.lyricsScroll.frame;
+        if (!self.infoPageSettling && ![self anyInfoPagePanActive]) {
+            self.infoPageBaseFrame = self.lyricsScroll.frame;
+            self.infoPageDragFrom = self.infoPageCurrent;
+            self.infoPageNeighbor = self.infoPageDragFrom;
+            [self resetInfoPageFramesKeepingPage:self.infoPageCurrent];
+        }
 
-        [self layoutDockHandleGrip:self.queueHandle];
+            [self layoutDockHandleGrip:self.queueHandle];
         [self layoutDockHandleGrip:self.statsHandle];
         return;
     }
@@ -1332,11 +1715,34 @@ static BOOL sHasShownSwipeHint = NO;
     self.queueTable.frame = CGRectMake(0, 36 + topPad, w, drawerH - 36 - topPad - handleH);
 
     self.statsHandle.frame = CGRectMake(0, 0, w, handleH);
-    self.lyricsTitle.frame = CGRectMake(16, handleH + 2, w - 32, 22);
-    self.lyricsScroll.frame = CGRectMake(16, handleH + 26, w - 32, drawerH - handleH - 34);
+    self.infoPageControl.frame = CGRectMake(16, handleH + 2, w - 32, 26);
+    self.lyricsScroll.frame = CGRectMake(16, handleH + 32, w - 32, drawerH - handleH - 40);
+    self.generalScroll.frame = self.lyricsScroll.frame;
+    // The page pan slides frames relative to this, so a layout during a drag would
+    // otherwise be fought by the pan and leave pages stranded off screen.
+    if (!self.infoPageSettling && ![self anyInfoPagePanActive]) {
+        self.infoPageBaseFrame = self.lyricsScroll.frame;
+        self.infoPageDragFrom = self.infoPageCurrent;
+        self.infoPageNeighbor = self.infoPageDragFrom;
+        [self resetInfoPageFramesKeepingPage:self.infoPageCurrent];
+    }
 
     [self centerGripInHandle:self.queueHandle];
     [self centerGripInHandle:self.statsHandle];
+
+    LTLog(@"DRAWER layout pages L=%.0fx%.0f/h%d G=%.0fx%.0f/h%d C=%.0fx%.0f/h%d seg=%.0fx%.0f@%.0f",
+          (double)self.lyricsScroll.bounds.size.width, (double)self.lyricsScroll.bounds.size.height, self.lyricsScroll.hidden,
+          (double)self.generalScroll.bounds.size.width, (double)self.generalScroll.bounds.size.height, self.generalScroll.hidden,
+          (double)0, (double)0, 1,
+          (double)self.infoPageControl.bounds.size.width, (double)self.infoPageControl.bounds.size.height,
+          (double)self.infoPageControl.frame.origin.y);
+
+    // Flush any rows that arrived before the drawer had a usable width.
+    if (self.generalPending && self.generalScroll.bounds.size.width >= 1.0f) {
+        NSDictionary *pending = self.generalPending;
+        self.generalPending = nil;
+        [self renderGeneralInfo:pending];
+    }
 }
 
 // Vertical handle strip on a dock side-drawer: the grip becomes a vertical bar
@@ -1409,7 +1815,11 @@ static BOOL sHasShownSwipeHint = NO;
 
 - (void)refreshTrack {
     [self resetArtworkPresentation];
+    self.generalPending = nil;
+    self.generalFetched = NO;
+    self.generalInfo = nil;
     [self refreshLyricsForCurrentTrack];
+    [self refreshGeneralInfoForCurrentTrack];
     LTTrack *track = [[LTPlayerController sharedController] currentTrack];
     if (!track) {
         self.titleLabel.text = @"Nothing playing";
@@ -1428,6 +1838,7 @@ static BOOL sHasShownSwipeHint = NO;
     self.artistLabel.text = artist;
     [self refreshSourceLabel];
 
+    self.outgoingArtworkImage = self.artworkView.image;
     self.artworkView.image = nil;
     LTLog(@"PLAYER refresh track=%@ url=%@", track.title, track.thumbnailURL.length ? track.thumbnailURL : @"(none)");
     if (track.thumbnailURL.length) {
@@ -1454,6 +1865,7 @@ static BOOL sHasShownSwipeHint = NO;
     [self refreshControls];
     [self reloadQueue];
     [self refreshLyricsForCurrentTrack];
+    [self refreshGeneralInfoForCurrentTrack];
     [self maybeShowSwipeHint];
 }
 
@@ -1556,14 +1968,93 @@ static BOOL sHasShownSwipeHint = NO;
 }
 
 // Shows a blurred backdrop and tints the ambient pulse to match it.
+// Short cross dissolve on a new image. Skipping with the transport keys used to
+// hard-cut both the artwork and the backdrop, which was jarring on the 3GS where
+// the change is instant and unmissable.
+//
+// Only crossfades when there is something already on screen; the very first
+// image for a view is set outright so launch does not fade in from nothing.
+- (void)crossfadeImageView:(UIImageView *)imageView toImage:(UIImage *)image {
+    if (!imageView || !image) return;
+    if (!imageView.image) {
+        imageView.image = image;
+        return;
+    }
+    if (![LTTransitionSettings animationsEnabled]) {
+        imageView.image = image;
+        return;
+    }
+    CGFloat duration = [LTTransitionSettings durationFor:0.28f];
+    [UIView transitionWithView:imageView
+                      duration:duration
+                       options:UIViewAnimationOptionTransitionCrossDissolve
+                    animations:^{ imageView.image = image; }
+                    completion:nil];
+}
+
 - (void)applyBackdropImage:(UIImage *)blurred palette:(NSArray *)palette {
     if (!blurred) return;
-    self.backgroundImageView.image = blurred;
+    [self crossfadeImageView:self.backgroundImageView toImage:blurred];
+}
+
+// Swapping the cover uses the same slide as the swipe gesture rather than a
+// cross dissolve: the outgoing cover leaves one side while the incoming one
+// arrives from the other, with the same scale-down and alpha ramp.
+- (void)applyArtwork:(UIImage *)image forVideoId:(NSString *)videoId {
+    if (!image) return;
+
+    BOOL sameTrack = videoId.length && [videoId isEqualToString:self.artworkVideoId];
+    NSInteger newIndex = [[LTPlayerController sharedController] currentIndex];
+    NSInteger direction = (newIndex >= self.artworkTrackIndex) ? -1 : 1; // -1 = next
+    self.artworkTrackIndex = newIndex;
+    self.artworkVideoId = videoId;
+
+    // The cover we are sliding out of, if refreshTrack blanked one.
+    UIImage *outgoing = self.outgoingArtworkImage;
+    self.outgoingArtworkImage = nil;
+
+    // First cover for this view: nothing to slide away from.
+    if (!outgoing && (!self.artworkView.image || !self.artworkView.superview)) {
+        self.artworkView.image = image;
+        return;
+    }
+    // The high-res replaces the thumbnail for the same track, and a disabled
+    // animation setting both mean: swap it straight in rather than replaying
+    // the slide for the same cover.
+    if (sameTrack || ![LTTransitionSettings animationsEnabled]) {
+        self.artworkView.image = image;
+        return;
+    }
+
+    // Put the outgoing cover back for the duration of the slide.
+    if (outgoing && !self.artworkView.image) {
+        self.artworkView.image = outgoing;
+    }
+
+    CGFloat duration = [LTTransitionSettings durationFor:0.18f];
+    CGFloat restX = self.panBaseX;
+    CGFloat width = self.artworkView.bounds.size.width;
+    CGFloat offX = restX + direction * width;
+
+    self.incomingArtworkView.image = image;
+    self.incomingArtworkView.center = CGPointMake(restX + direction * width, self.artworkView.center.y);
+    self.incomingArtworkView.alpha = 0.0f;
+
+    [UIView animateWithDuration:duration animations:^{
+        self.artworkView.center = CGPointMake(offX, self.artworkView.center.y);
+        self.artworkView.alpha = 0.0f;
+        self.artworkView.transform = CGAffineTransformMakeScale(0.9f, 0.9f);
+        self.incomingArtworkView.center = CGPointMake(restX, self.artworkView.center.y);
+        self.incomingArtworkView.alpha = 1.0f;
+    } completion:^(BOOL finished) {
+        self.artworkView.image = image;
+        [self resetArtworkPresentation];
+    }];
 }
 
 - (void)setArtworkImage:(UIImage *)image forVideoId:(NSString *)videoId {
     if (!image) return;
-    self.artworkView.image = image;
+    [self applyArtwork:image forVideoId:videoId];
     if (![self artworkBackgroundEnabled]) return;
     UIImage *blurred = [self.blurCache objectForKey:videoId];
     if (blurred) {
@@ -1796,6 +2287,361 @@ static BOOL sHasShownSwipeHint = NO;
     [self refreshLyricsForCurrentTrack];
 }
 
+#pragma mark - Finger-tracked page sliding
+
+// The page views. Lyrics and General are scroll views; Video is a fixed surface, so
+// this is typed as UIView and only frames and visibility are touched here.
+- (UIView *)infoPageViewAtIndex:(NSInteger)index {
+    if (index == 0) return self.lyricsScroll;
+    if (index == 1) return self.generalScroll;
+    return nil;
+}
+
+// YES while any page pan is tracking. Checked across the set because the
+// recognisers live on the individual page views, so there is no single instance to
+// ask.
+- (BOOL)anyInfoPagePanActive {
+    for (UIPanGestureRecognizer *pan in self.infoPagePans) {
+        if (pan.state == UIGestureRecognizerStateBegan || pan.state == UIGestureRecognizerStateChanged) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+// Puts every page back at the base frame and shows only the selected one.
+- (void)resetInfoPageFramesKeepingPage:(NSInteger)page {
+    for (NSInteger i = 0; i < 2; i++) {
+        UIView *view = [self infoPageViewAtIndex:i];
+        if (!view) continue;
+        view.frame = self.infoPageBaseFrame;
+        view.hidden = (i != page);
+    }
+}
+
+- (void)showInfoPage:(NSInteger)index {
+    [self showInfoPage:index animated:YES];
+}
+
+- (void)showInfoPage:(NSInteger)index animated:(BOOL)animated {
+    NSInteger page = MAX(0, MIN(index, 1));
+    NSInteger previous = self.infoPageCurrent;
+    LTLog(@"DRAWER show page=%d from=%d animated=%d settling=%d base=%.0fx%.0f seg=%ld",
+          (int)page, (int)previous, animated, self.infoPageSettling ? 1 : 0,
+          (double)self.infoPageBaseFrame.size.width, (double)self.infoPageBaseFrame.size.height,
+          (long)self.infoPageControl.selectedSegmentIndex);
+    if (page == previous) {
+        [self resetInfoPageFramesKeepingPage:page];
+        return;
+    }
+    if (page == 1) [self refreshGeneralInfoForCurrentTrack];
+
+    CGFloat w = self.infoPageBaseFrame.size.width;
+    if (!animated || self.infoPageSettling || w < 1.0f) {
+        self.infoPageCurrent = page;
+        self.infoPageControl.selectedSegmentIndex = page;
+        [self resetInfoPageFramesKeepingPage:page];
+        return;
+    }
+
+    // Slide in from the side the page sits on, so tapping the segment control reads
+    // the same way as dragging.
+    CGFloat from = (page > previous) ? w : -w;
+    UIView *incoming = [self infoPageViewAtIndex:page];
+    UIView *outgoing = [self infoPageViewAtIndex:previous];
+    incoming.frame = CGRectOffset(self.infoPageBaseFrame, from, 0);
+    incoming.hidden = NO;
+    self.infoPageSettling = YES;
+    [UIView animateWithDuration:0.24
+                          delay:0.0
+                        options:UIViewAnimationOptionCurveEaseOut
+                     animations:^{
+        incoming.frame = self.infoPageBaseFrame;
+        outgoing.frame = CGRectOffset(self.infoPageBaseFrame, -from, 0);
+    } completion:^(BOOL finished) {
+        self.infoPageSettling = NO;
+        self.infoPageCurrent = page;
+        self.infoPageControl.selectedSegmentIndex = page;
+        [self resetInfoPageFramesKeepingPage:page];
+    }];
+}
+
+- (void)infoPageChanged:(UISegmentedControl *)control {
+    LTLog(@"DRAWER segment changed to %d", (int)control.selectedSegmentIndex);
+    [self showInfoPage:control.selectedSegmentIndex animated:YES];
+}
+
+- (void)infoPagePanned:(UIPanGestureRecognizer *)pan {
+    if (self.infoPageSettling) return;
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        self.infoPageBaseFrame = self.lyricsScroll.frame;
+    }
+    CGRect base = self.infoPageBaseFrame;
+    CGFloat w = base.size.width;
+    if (w < 1.0f) return;
+
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        NSInteger current = self.infoPageCurrent;
+        self.infoPageDragFrom = current;
+        CGPoint v = [pan velocityInView:self.statsPane];
+        NSInteger neighbor = (v.x < 0) ? current + 1 : current - 1;
+        if (neighbor < 0 || neighbor > 1) neighbor = current;
+        self.infoPageNeighbor = neighbor;
+        if (neighbor != current) {
+            UIView *page = [self infoPageViewAtIndex:current];
+            if ([page isKindOfClass:[UIScrollView class]]) {
+                [(UIScrollView *)page setContentOffset:CGPointZero animated:NO];
+            }
+        }
+        return;
+    }
+
+    NSInteger from = self.infoPageDragFrom;
+    NSInteger to = self.infoPageNeighbor;
+    CGFloat dx = [pan translationInView:self.statsPane].x;
+    if (dx > w) dx = w;
+    if (dx < -w) dx = -w;
+    UIView *a = [self infoPageViewAtIndex:from];
+    UIView *b = [self infoPageViewAtIndex:to];
+    BOOL sliding = (b && b != a);
+
+    if (pan.state == UIGestureRecognizerStateChanged) {
+        LTLog(@"DRAWER pan x=%.0f from=%ld to=%ld", (double)dx, (long)from, (long)to);
+        if (sliding) {
+            a.frame = CGRectOffset(base, dx, 0);
+            b.frame = CGRectOffset(base, dx + ((dx < 0) ? w : -w), 0);
+        }
+        return;
+    }
+
+    // Settle on release: past a third of the width, or a flick.
+    BOOL commit = NO;
+    if (sliding) {
+        CGPoint v = [pan velocityInView:self.statsPane];
+        if (dx < -w / 3.0f || v.x < -600.0f) commit = YES;
+        if (dx > w / 3.0f || v.x > 600.0f) commit = YES;
+    }
+    NSInteger target = commit ? to : from;
+    self.infoPageSettling = YES;
+    [UIView animateWithDuration:0.20
+                          delay:0.0
+                        options:UIViewAnimationOptionCurveEaseOut
+                     animations:^{
+        if (sliding) {
+            a.frame = CGRectMake(base.origin.x + (commit ? (dx < 0 ? -w : w) : dx), base.origin.y, base.size.width, base.size.height);
+            b.frame = commit ? base : CGRectOffset(base, dx, 0);
+        }
+    } completion:^(BOOL finished) {
+        self.infoPageSettling = NO;
+        self.infoPageCurrent = target;
+        self.infoPageControl.selectedSegmentIndex = target;
+        [self resetInfoPageFramesKeepingPage:target];
+    }];
+    self.infoPageDragFrom = target;
+    self.infoPageNeighbor = target;
+    self.infoPageCurrent = target;
+}
+
+#pragma mark - Info drawer pages
+
+- (void)refreshGeneralInfoForCurrentTrack {
+    if (!self.generalScroll) return;
+    LTTrack *track = [[LTPlayerController sharedController] currentTrack];
+    if (!track) {
+        self.generalVideoId = nil;
+        self.generalInfo = nil;
+        [self showGeneralMessage:@"Nothing playing.\n\nSwipe up for info\nonce a song starts."];
+        return;
+    }
+    // Show what the app already knows straight away. The YouTube extras are a bonus
+    // layered on top, so a blocked or unavailable video leaves a populated page
+    // rather than an error.
+    if (!self.generalFetched) {
+        // Render the local metadata immediately, before any network work, so the
+        // page always has content. The YouTube fields are merged in on top of this
+        // when a fetch succeeds; if it fails, this stays on screen instead of an
+        // error message.
+        NSMutableDictionary *local = [NSMutableDictionary dictionary];
+        if (track.title.length) local[@"title"] = track.title;
+        if (track.artist.length) local[@"uploader"] = track.artist;
+        local[@"localOnly"] = @"1";
+        [self renderGeneralInfo:local];
+    }
+    if (!track.videoId.length) {
+        self.generalVideoId = nil;
+        return;
+    }
+    if ([self.generalVideoId isEqualToString:track.videoId] && self.generalFetched) {
+        return;
+    }
+    // Reset the cached id so a failed fetch is retried on the next track rather
+    // than being remembered as "already loaded".
+    self.generalVideoId = track.videoId;
+    [self showGeneralMessage:@"Loading\u2026"];
+    __weak LTPlayerViewController *weakSelf = self;
+    [[LTYouTubeClient sharedClient] fetchVideoGeneralInfoForVideoId:track.videoId
+                                                          completion:^(NSDictionary *info, NSError *error) {
+        LTPlayerViewController *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        if (![[[LTPlayerController sharedController] currentTrack].videoId isEqualToString:track.videoId]) {
+            return;
+        }
+        if (error || !info.count) {
+            LTLog(@"GENERAL failed videoId=%@ error=%@", track.videoId, error);
+            strongSelf.generalFetched = YES;
+            strongSelf.generalVideoId = nil;
+            return;   // keep whatever local metadata is already on screen
+        }
+        {
+        }
+        strongSelf.generalInfo = info;
+        strongSelf.generalFetched = YES;
+        LTLog(@"GENERAL result videoId=%@ fields=%@",
+              track.videoId, [[info allKeys] componentsJoinedByString:@","]);
+        [strongSelf renderGeneralInfo:info];
+    }];
+}
+
+- (void)showGeneralMessage:(NSString *)message {
+    for (UIView *sub in self.generalScroll.subviews) [sub removeFromSuperview];
+    CGRect gbox = self.generalScroll.bounds;
+    if (gbox.size.width < 1.0f || gbox.size.height < 1.0f) {
+        gbox = self.infoPageBaseFrame;
+        if (gbox.size.width < 1.0f) gbox = CGRectMake(0, 0, 200, 100);
+    }
+    UILabel *label = [[UILabel alloc] initWithFrame:gbox];
+    label.tag = 88;
+    label.text = message;
+    label.numberOfLines = 0;
+    label.textAlignment = NSTextAlignmentCenter;
+    label.font = [UIFont systemFontOfSize:15];
+    label.textColor = [UIColor colorWithWhite:0.75f alpha:1.0f];
+    label.backgroundColor = [UIColor clearColor];
+    label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.generalScroll addSubview:label];
+    self.generalScroll.contentSize = CGSizeMake(gbox.size.width, gbox.size.height);
+}
+
+- (NSString *)generalDurationText:(NSString *)seconds {
+    NSInteger total = seconds.integerValue;
+    if (total <= 0) return nil;
+    NSInteger h = total / 3600;
+    NSInteger m = (total % 3600) / 60;
+    NSInteger s = total % 60;
+    if (h > 0) return [NSString stringWithFormat:@"%ld:%02ld:%02ld", (long)h, (long)m, (long)s];
+    return [NSString stringWithFormat:@"%ld:%02ld", (long)m, (long)s];
+}
+
+- (void)renderGeneralInfo:(NSDictionary *)info {
+    if (!self.generalScroll) return;
+    for (UIView *sub in self.generalScroll.subviews) [sub removeFromSuperview];
+
+    CGFloat w = self.generalScroll.bounds.size.width;
+    if (w < 1.0f) {
+        self.generalPending = info;
+        LTLog(@"GENERAL defer render, scroll width=0");
+        return;
+    }
+    CGFloat inset = 16.0f;
+    CGFloat inner = w - inset * 2.0f;
+    CGFloat y = 16.0f;
+
+    NSString *uploader = [info objectForKey:@"uploader"];
+    NSString *avatarURL = [info objectForKey:@"avatarURL"];
+    if (avatarURL.length) {
+        self.generalAvatar = [[UIImageView alloc] initWithFrame:CGRectMake(0, y, 64, 64)];
+        self.generalAvatar.backgroundColor = [UIColor colorWithWhite:0.16f alpha:1.0f];
+        self.generalAvatar.contentMode = UIViewContentModeScaleAspectFill;
+        self.generalAvatar.clipsToBounds = YES;
+        self.generalAvatar.layer.cornerRadius = 32.0f;
+        [self.generalScroll addSubview:self.generalAvatar];
+        __weak LTPlayerViewController *weakSelf = self;
+        [[LTYouTubeClient sharedClient] loadImageWithURL:avatarURL completion:^(UIImage *image) {
+            if (image) weakSelf.generalAvatar.image = image;
+        }];
+    }
+
+    // The heading is the video's own title, not the uploader. Titles are long and
+    // wrap, so its height is measured rather than fixed, and the uploader still
+    // appears in the rows below.
+    NSString *title = [info objectForKey:@"title"];
+    UIFont *titleFont = [UIFont boldSystemFontOfSize:17];
+    CGFloat titleH = 0.0f;
+    if (title.length) {
+        CGSize titleSize = [title sizeWithFont:titleFont
+                           constrainedToSize:CGSizeMake(inner, CGFLOAT_MAX)
+                                lineBreakMode:NSLineBreakByWordWrapping];
+        titleH = MAX(22.0f, ceilf(titleSize.height));
+    }
+    UILabel *name = [[UILabel alloc] initWithFrame:CGRectMake(inset, y, inner, titleH)];
+    name.text = title.length ? title : @"";
+    name.numberOfLines = 0;
+    name.lineBreakMode = NSLineBreakByWordWrapping;
+    name.font = titleFont;
+    name.textColor = [UIColor colorWithWhite:0.97f alpha:1.0f];
+    name.backgroundColor = [UIColor clearColor];
+    [self.generalScroll addSubview:name];
+    y += titleH + 8.0f;
+
+    NSString *duration = [self generalDurationText:[info objectForKey:@"durationSeconds"]];
+    if (duration.length) {
+        UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(inset, y, inner, 18)];
+        sub.text = duration;
+        sub.font = [UIFont systemFontOfSize:13];
+        sub.textColor = [UIColor colorWithWhite:0.60f alpha:1.0f];
+        sub.backgroundColor = [UIColor clearColor];
+        [self.generalScroll addSubview:sub];
+        y += 24.0f;
+    }
+
+    y += 6.0f;
+    NSMutableArray *rows = [NSMutableArray array];
+    if (uploader.length) [rows addObject:[NSArray arrayWithObjects:@"Uploaded by", uploader, nil]];
+    LTTrack *current = [[LTPlayerController sharedController] currentTrack];
+    if (current.album.length && ![current.album isEqualToString:uploader]) {
+        [rows addObject:[NSArray arrayWithObjects:@"Album", current.album, nil]];
+    }
+    if ([info objectForKey:@"localOnly"] && ![info objectForKey:@"viewCount"]) {
+        [rows addObject:[NSArray arrayWithObjects:@"YouTube info",
+                         @"Unavailable for this track", nil]];
+    }
+    NSString *views = [info objectForKey:@"viewCount"];
+    if (views.length) [rows addObject:[NSArray arrayWithObjects:@"Views", views, nil]];
+    NSString *likes = [info objectForKey:@"likeCount"];
+    if (likes.length) [rows addObject:[NSArray arrayWithObjects:@"Likes", likes, nil]];
+    if (duration.length) [rows addObject:[NSArray arrayWithObjects:@"Duration", duration, nil]];
+
+    for (NSArray *row in rows) {
+        NSString *key = [row objectAtIndex:0];
+        NSString *value = [row objectAtIndex:1];
+
+        UILabel *k = [[UILabel alloc] initWithFrame:CGRectMake(inset, y, 104, 20)];
+        k.text = key;
+        k.font = [UIFont systemFontOfSize:13];
+        k.textColor = [UIColor colorWithWhite:0.58f alpha:1.0f];
+        k.backgroundColor = [UIColor clearColor];
+        [self.generalScroll addSubview:k];
+
+        UIFont *vFont = [UIFont systemFontOfSize:15];
+        CGSize measured = [value sizeWithFont:vFont
+                           constrainedToSize:CGSizeMake(inner - 110.0f, CGFLOAT_MAX)
+                                lineBreakMode:NSLineBreakByWordWrapping];
+        CGFloat vh = MAX(20.0f, ceilf(measured.height));
+        UILabel *v = [[UILabel alloc] initWithFrame:CGRectMake(inset + 110.0f, y, inner - 110.0f, vh)];
+        v.text = value;
+        v.font = vFont;
+        v.numberOfLines = 0;
+        v.textColor = [UIColor colorWithWhite:0.93f alpha:1.0f];
+        v.backgroundColor = [UIColor clearColor];
+        [self.generalScroll addSubview:v];
+
+        y += MAX(26.0f, vh + 6.0f);
+    }
+
+    self.generalScroll.contentSize = CGSizeMake(w, y + 16.0f);
+    LTLog(@"GENERAL rendered width=%.0f height=%.0f subviews=%d", w, y + 16.0f, (int)self.generalScroll.subviews.count);
+}
+
 #pragma mark - Lyrics
 
 - (void)refreshLyricsForCurrentTrack {
@@ -1804,7 +2650,7 @@ static BOOL sHasShownSwipeHint = NO;
     if (!track || !track.videoId.length) {
         self.lyricsVideoId = nil;
         self.lyricLines = nil;
-        [self showLyricsMessage:@"Nothing playing.\n\nSwipe up for lyrics\nonce a song starts."];
+        [self showLyricsMessage:@"Nothing playing.\n\nSwipe up for info\nonce a song starts."];
         return;
     }
     if ([self.lyricsVideoId isEqualToString:track.videoId]) {
@@ -1950,7 +2796,8 @@ static BOOL sHasShownSwipeHint = NO;
 
 - (void)updateLyricHighlightForTime:(NSTimeInterval)time {
     if (!self.lyricLines.count || !self.lyricLabelViews.count) return;
-    NSTimeInterval ms = time * 1000.0;
+    // User calibration: YouTube's LRC timestamps are often a few hundred ms out.
+    NSTimeInterval ms = (time + LTLyricsOffset()) * 1000.0;
     NSInteger index = -1;
     for (NSInteger i = 0; i < (NSInteger)self.lyricLines.count; i++) {
         NSDictionary *line = [self.lyricLines objectAtIndex:(NSUInteger)i];

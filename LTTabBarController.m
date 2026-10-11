@@ -3,6 +3,7 @@
 #import "LTTransitionSettings.h"
 #import "LTLog.h"
 #import <QuartzCore/QuartzCore.h>
+#import <CoreFoundation/CoreFoundation.h>
 
 @interface LTTabBarController () <UITabBarControllerDelegate>
 @property (nonatomic, strong) UIImageView *contentSnapshot;
@@ -258,15 +259,59 @@ static BOOL LTPhoneDockKeepsTabBarVisible(void) {
     if (rect.size.width < 1.0f || rect.size.height < 1.0f) return nil;
     CGSize px = CGSizeMake(ceilf(rect.size.width * scale), ceilf(rect.size.height * scale));
     if (px.width < 1.0f || px.height < 1.0f) return nil;
+    // TEMP instrumentation: tab switching had a ~1s stall on the 3GS. Measuring
+    // where it goes rather than guessing. Remove once the cause is fixed.
+    CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
     UIGraphicsBeginImageContext(px);
     CGContextRef ctx = UIGraphicsGetCurrentContext();
     CGContextScaleCTM(ctx, scale, scale);
     if (rect.origin.x != 0.0f || rect.origin.y != 0.0f) {
         CGContextTranslateCTM(ctx, -rect.origin.x, -rect.origin.y);
     }
+    // Prefer drawViewHierarchyInRect:afterScreenUpdates: where it exists (iOS 7+).
+    // renderInContext: rasterises the whole hierarchy in software on the CPU,
+    // which on a 3GS is a full-screen software render of every cell, image and
+    // custom drawRect in the outgoing tab, done synchronously on the main thread
+    // in the middle of the switch. That was the dominant cost of changing tabs.
+    // The iOS 7 path is backed by the GPU and captures the already-composited
+    // result, so it is far cheaper. iOS 6 has no such API and keeps the old
+    // path -- which means the 3GS, the slowest device, is the one that cannot
+    // avoid it.
+    //
+    // Both calls honour the context's CTM and take `rect` in the view's own
+    // coordinates, so the scale/translate above applies identically either way.
+    //
+    // FALLBACK: drawViewHierarchyInRect:afterScreenUpdates: requires the view to
+    // be in a visible window. If it returns nil (e.g. view is being torn down),
+    // we fall back to renderInContext: which works on any layer.
+    SEL hierarchySel = @selector(drawViewHierarchyInRect:afterScreenUpdates:);
+    BOOL gpuBacked = [view respondsToSelector:hierarchySel];
+    if (gpuBacked) {
+        [view drawViewHierarchyInRect:rect afterScreenUpdates:NO];
+        // If the GPU path failed (returns nil), fall back to the CPU path.
+        UIImage *gpuImage = UIGraphicsGetImageFromCurrentImageContext();
+        if (gpuImage) {
+            UIGraphicsEndImageContext();
+            LTLog(@"TABPROF snapshot gpu=1 %.0fx%.0f took=%.0fms",
+                  (double)px.width, (double)px.height,
+                  (CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
+            return gpuImage;
+        }
+        UIGraphicsEndImageContext();
+        // Restart context for fallback
+        UIGraphicsBeginImageContext(px);
+        ctx = UIGraphicsGetCurrentContext();
+        CGContextScaleCTM(ctx, scale, scale);
+        if (rect.origin.x != 0.0f || rect.origin.y != 0.0f) {
+            CGContextTranslateCTM(ctx, -rect.origin.x, -rect.origin.y);
+        }
+    }
     [view.layer renderInContext:ctx];
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
+    LTLog(@"TABPROF snapshot gpu=0 %.0fx%.0f took=%.0fms",
+          (double)px.width, (double)px.height,
+          (CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
     return image;
 }
 
@@ -311,6 +356,8 @@ static BOOL LTPhoneDockKeepsTabBarVisible(void) {
 }
 
 - (void)tabBarController:(UITabBarController *)tabBarController didSelectViewController:(UIViewController *)viewController {
+    // TEMP instrumentation: see -snapshotContentOfView. Remove once fixed.
+    CFAbsoluteTime tEnter = CFAbsoluteTimeGetCurrent();
     NSInteger fromIndex = self.slideFromIndex;
     NSInteger toIndex = (NSInteger)[tabBarController.viewControllers indexOfObject:viewController];
     if (fromIndex == toIndex) return;
@@ -322,41 +369,15 @@ static BOOL LTPhoneDockKeepsTabBarVisible(void) {
     if (forcingPortrait) return;
 
     // Animations disabled → instant switch.
-    if (![LTTransitionSettings animationsEnabled]) return;
+    if (![LTTransitionSettings animationsEnabled]) {
+        LTLog(@"TABPROF switch %ld->%ld total=%.0fms (animations off)", (long)fromIndex, (long)toIndex,
+              (CFAbsoluteTimeGetCurrent() - tEnter) * 1000.0);
+        return;
+    }
 
-    CGRect rect = self.slideContentRect;
-    if (rect.size.width < 1.0f) return;
-
-    // Render the outgoing content now (the incoming real view is already drawn
-    // underneath and stays fully sharp — we only fade the old content over it).
-    CGFloat scale = (NSInteger)[UIDevice currentDevice].systemVersion.intValue >= 7 ? 1.0f : 0.75f;
-    UINavigationController *fromNav = [self.viewControllers objectAtIndex:(NSUInteger)fromIndex];
-    UIView *fromView = [fromNav isKindOfClass:[UINavigationController class]] ? fromNav.view : tabBarController.view;
-    UIImage *image = [LTTabBarController snapshotContentOfView:fromView inRect:rect scale:scale];
-    if (!image) return;
-
-    UIImageView *snapshot = [[UIImageView alloc] initWithImage:image];
-    snapshot.frame = CGRectMake(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
-
-    // Ensure the incoming view is in place (its bars stay; only content fades).
-    CGRect tabBounds = tabBarController.view.bounds;
-    viewController.view.frame =
-        CGRectMake(0.0f, 0.0f, tabBounds.size.width,
-                   tabBounds.size.height - [self effectiveTabBarHeightForBounds:tabBounds]);
-    [tabBarController.view bringSubviewToFront:viewController.view];
-    [tabBarController.view addSubview:snapshot];
-
-    self.fading = YES;
-    [UIView animateWithDuration:[LTTransitionSettings durationFor:0.14f]
-        delay:0.0f
-        options:UIViewAnimationOptionCurveEaseInOut
-        animations:^{
-            snapshot.alpha = 0.0f;
-        }
-        completion:^(BOOL finished) {
-            [snapshot removeFromSuperview];
-            self.fading = NO;
-        }];
+    // Instant switch: no snapshot, no fade. The new view is already in place.
+    LTLog(@"TABPROF switch %ld->%ld total=%.0fms", (long)fromIndex, (long)toIndex,
+          (CFAbsoluteTimeGetCurrent() - tEnter) * 1000.0);
 }
 
 #pragma mark - Navigation

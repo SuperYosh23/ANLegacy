@@ -147,8 +147,7 @@ typedef NS_ENUM(NSInteger, LTiPodAction) {
 @property (nonatomic, assign) LTiPodAction action;
 @property (nonatomic, assign) NSInteger playIndex;
 @property (nonatomic, strong) NSArray *tracks;
-@property (nonatomic, assign) BOOL nowPlayingRow; // left icon shows play symbol
-@property (nonatomic, assign) unichar faIcon;      // Font Awesome glyph for the row (0 = music note)
+@property (nonatomic, assign) BOOL nowPlayingRow;
 - (instancetype)initWithTitle:(NSString *)title subtitle:(NSString *)subtitle action:(LTiPodAction)action;
 @end
 
@@ -159,7 +158,6 @@ typedef NS_ENUM(NSInteger, LTiPodAction) {
         _subtitle = subtitle;
         _action = action;
         _playIndex = 0;
-        _faIcon = 0xF001; // music note
     }
     return self;
 }
@@ -196,7 +194,7 @@ typedef NS_ENUM(NSInteger, LTiPodAction) {
 @property (nonatomic, assign) BOOL showsChevrons;      // trailing ">" for submenu rows
 @property (nonatomic, readonly) NSInteger selectedIndex;
 + (CGFloat)rowHeight;
-+ (NSInteger)visibleRows;
+- (NSInteger)visibleRows;
 - (void)setContentOffsetImmediate:(CGFloat)offset;
 - (void)snapSelection;
 @end
@@ -243,12 +241,83 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
 @property (nonatomic, assign) BOOL showsPauseIcon; // play/pause button glyph state
 @end
 
+// Right-hand side of the title bar: transport state + battery, like the real
+// 5G title bar (which showed them on every menu, not just Now Playing).
+@interface LTiPodTitleStatusView : UIView
+@property (nonatomic, assign) BOOL playing;
+@end
+
+@implementation LTiPodTitleStatusView
+
+- (void)setPlaying:(BOOL)playing {
+    if (_playing == playing) return;
+    _playing = playing;
+    [self setNeedsDisplay];
+}
+
+- (void)drawRect:(CGRect)rect {
+    CGFloat h = self.bounds.size.height;
+    CGFloat w = self.bounds.size.width;
+    CGFloat cy = h / 2.0f;
+
+    // Play/pause glyph.
+    CGFloat gx = 0.0f;
+    CGFloat gs = MIN(11.0f, h - 8.0f);
+    if (gs < 4.0f) gs = 4.0f;
+    [[UIColor whiteColor] setFill];
+    if (_playing) {
+        UIBezierPath *pause = [UIBezierPath bezierPath];
+        [pause appendPath:[UIBezierPath bezierPathWithRect:CGRectMake(gx, cy - gs / 2.0f, gs * 0.32f, gs)]];
+        [pause appendPath:[UIBezierPath bezierPathWithRect:CGRectMake(gx + gs * 0.68f, cy - gs / 2.0f, gs * 0.32f, gs)]];
+        [pause fill];
+    } else {
+        UIBezierPath *tri = [UIBezierPath bezierPath];
+        [tri moveToPoint:CGPointMake(gx, cy - gs / 2.0f)];
+        [tri addLineToPoint:CGPointMake(gx + gs, cy)];
+        [tri addLineToPoint:CGPointMake(gx, cy + gs / 2.0f)];
+        [tri closePath];
+        [tri fill];
+    }
+
+    // Battery: outline + nub + fill.
+    CGFloat bw = 18.0f, bh = 9.0f;
+    CGFloat bx = w - bw - 3.0f;
+    CGFloat by = cy - bh / 2.0f;
+    if (bx < gx + gs + 6.0f) return;
+
+    UIBezierPath *shell = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(bx, by, bw, bh)
+                                                      cornerRadius:1.6f];
+    [[UIColor colorWithWhite:1.0f alpha:0.95f] setStroke];
+    shell.lineWidth = 1.0f;
+    [shell stroke];
+
+    UIBezierPath *nub = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(bx + bw + 0.5f, cy - 2.0f, 1.6f, 4.0f)
+                                                    cornerRadius:0.8f];
+    [[UIColor colorWithWhite:1.0f alpha:0.95f] setFill];
+    [nub fill];
+
+    float level = [UIDevice currentDevice].batteryLevel;
+    if (level < 0.0f) level = 1.0f;
+    CGFloat inner = (bw - 3.0f) * level;
+    if (inner > 0.5f) {
+        UIBezierPath *fillPath =
+            [UIBezierPath bezierPathWithRoundedRect:CGRectMake(bx + 1.5f, by + 1.5f, inner, bh - 3.0f)
+                                        cornerRadius:0.8f];
+        [[UIColor whiteColor] setFill];
+        [fillPath fill];
+    }
+}
+
+@end
+
 // ------------------------------------------------------------------ Main ----
 
 @interface LTiPodViewController () <LTiPodWheelDelegate>
 @property (nonatomic, strong) UIView *screenPanel;    // black plastic bezel around LCD
 @property (nonatomic, strong) UIView *listHost;       // contains title bar + list/nowPlaying
 @property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UIView *titleBarView;
+@property (nonatomic, strong) LTiPodTitleStatusView *titleStatusView;
 @property (nonatomic, strong) LTiPodListView *listView;
 @property (nonatomic, strong) LTiPodNowPlayingView *nowPlayingView;
 @property (nonatomic, strong) LTiPodSearchView *searchView;
@@ -310,6 +379,9 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     window.rootViewController = newRoot;
     [LTAppDelegate applyDisplayModeAnimated:NO];
 
+    // Spin up the vibration motor so the first scroll click feels instantaneous.
+    [LTHaptics prewarm];
+
     if (snap && animated) {
         UIImageView *overlay = [[UIImageView alloc] initWithImage:snap];
         overlay.frame = oldView.bounds;
@@ -356,6 +428,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     [self.view addSubview:self.wheelView];
 
     [self buildTitleBarInHost];
+    [[UIDevice currentDevice] setBatteryMonitoringEnabled:YES];
     self.paneStack = [NSMutableArray array];
     [self pushRootPane];
 
@@ -369,6 +442,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     LTPlayerController *player = [LTPlayerController sharedController];
     self.wheelView.showsPauseIcon = player.isPlaying;
     [self.wheelView setNeedsDisplay];
+    self.titleStatusView.playing = player.isPlaying;
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -408,15 +482,17 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     CGFloat usableH = h - topInset - bottomInset;
     if (usableH < 1.0f) usableH = h;
 
-    CGFloat screenTop = topInset + roundf(usableH * 0.04f);
-    CGFloat screenH = roundf(usableH * 0.33f);
-    CGFloat screenX = roundf(w * 0.05f);
+    // Proportions follow the 5G rather than the classic: its 2.5" colour panel
+    // took up roughly half the body height, with the wheel filling the rest.
+    CGFloat screenTop = topInset + roundf(usableH * 0.03f);
+    CGFloat screenH = roundf(usableH * 0.42f);
+    CGFloat screenX = roundf(w * 0.04f);
     CGFloat screenW = w - screenX * 2.0f;
     self.screenPanel.frame = CGRectMake(screenX, screenTop, screenW, screenH);
-    self.listHost.frame = CGRectInset(self.screenPanel.bounds, 3.0f, 3.0f);
+    self.listHost.frame = CGRectInset(self.screenPanel.bounds, 4.0f, 4.0f);
 
-    CGFloat wheelD = roundf(usableH * 0.50f);
-    CGFloat wheelY = screenTop + screenH + roundf(usableH * 0.03f);
+    CGFloat wheelD = roundf(usableH * 0.46f);
+    CGFloat wheelY = screenTop + screenH + roundf(usableH * 0.02f);
     CGFloat wheelBottomLimit = h - bottomInset - roundf(usableH * 0.03f);
     if (wheelY + wheelD > wheelBottomLimit) {
         wheelD = wheelBottomLimit - wheelY;
@@ -432,17 +508,31 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
 #pragma mark - Title bar (inside the LCD)
 
 - (void)buildTitleBarInHost {
+    // The bar itself is a plain blue view: the label and the status indicators
+    // are transparent overlays, so neither can leave a white gap in the bar.
+    self.titleBarView = [[UIView alloc] initWithFrame:CGRectZero];
+    self.titleBarView.backgroundColor = [UIColor colorWithRed:0.13f green:0.32f blue:0.58f alpha:1.0f];
+    [self.listHost addSubview:self.titleBarView];
+
     self.titleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    self.titleLabel.backgroundColor = [UIColor colorWithRed:0.13f green:0.32f blue:0.58f alpha:1.0f];
+    self.titleLabel.backgroundColor = [UIColor clearColor];
     self.titleLabel.textColor = [UIColor whiteColor];
     self.titleLabel.font = [UIFont boldSystemFontOfSize:12.0f];
-    self.titleLabel.textAlignment = NSTextAlignmentCenter;
+    self.titleLabel.textAlignment = NSTextAlignmentLeft;
     [self.listHost addSubview:self.titleLabel];
+
+    self.titleStatusView = [[LTiPodTitleStatusView alloc] initWithFrame:CGRectZero];
+    self.titleStatusView.backgroundColor = [UIColor clearColor];
+    self.titleStatusView.opaque = NO;
+    [self.listHost addSubview:self.titleStatusView];
 }
 
 - (void)layoutTitleBarInHost {
     CGRect host = self.listHost.bounds;
-    self.titleLabel.frame = CGRectMake(0, 0, host.size.width, 20.0f);
+    CGFloat statusW = 40.0f;
+    self.titleBarView.frame = CGRectMake(0.0f, 0.0f, host.size.width, 20.0f);
+    self.titleStatusView.frame = CGRectMake(host.size.width - statusW, 0.0f, statusW - 4.0f, 20.0f);
+    self.titleLabel.frame = CGRectMake(6.0f, 0.0f, host.size.width - statusW - 10.0f, 20.0f);
 }
 
 - (void)setLCDTitle:(NSString *)title {
@@ -459,28 +549,26 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
 
 - (LTiPodPane *)mainMenuPane {
     LTiPodPane *pane = [[LTiPodPane alloc] init];
-    pane.title = @"audioNINJA";
+    pane.title = @"iPod";
     NSMutableArray *items = [NSMutableArray array];
 
     LTPlayerController *player = [LTPlayerController sharedController];
     LTTrack *current = [player currentTrack];
     BOOL nowPlayingAvailable = current && [player.queue count] > 0;
 
+    // Order mirrors the 5G main menu (Music / Extras / Shuffle Songs / Settings).
+    // There are no Photos or Videos equivalents in this app.
     [items addObject:[LTiPodItem submenu:@"Music"]];
+
+    LTiPodItem *extras = [LTiPodItem submenu:@"Extras"];
+    [items addObject:extras];
 
     LTiPodItem *shuffle = [[LTiPodItem alloc] initWithTitle:@"Shuffle Songs"
                                                     subtitle:nil
                                                      action:LTiPodActionShuffleAll];
-    shuffle.faIcon = 0xF074; // shuffle
     [items addObject:shuffle];
 
-    LTiPodItem *settings = [LTiPodItem submenu:@"Settings"];
-    settings.faIcon = 0xF013; // gear
-    [items addObject:settings];
-
-    LTiPodItem *searchRow = [LTiPodItem submenu:@"Search"];
-    searchRow.faIcon = 0xF002; // magnifying glass
-    [items addObject:searchRow];
+    [items addObject:[LTiPodItem submenu:@"Settings"]];
 
     // Now Playing only appears once there is an active track, at the bottom.
     if (nowPlayingAvailable) {
@@ -492,6 +580,18 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
         np.nowPlayingRow = YES;
         [items addObject:np];
     }
+    pane.items = items;
+    return pane;
+}
+
+// The 5G had a real "Extras" level (Clocks, Games, Contacts, ...). Ours holds
+// the app-level extras that have no other home in the menu; About stays under
+// Settings, which is where the 5G put it.
+- (LTiPodPane *)extrasPane {
+    LTiPodPane *pane = [[LTiPodPane alloc] init];
+    pane.title = @"Extras";
+    NSMutableArray *items = [NSMutableArray array];
+    [items addObject:[LTiPodItem submenu:@"Search"]];
     pane.items = items;
     return pane;
 }
@@ -644,7 +744,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
 
 #pragma mark - Presenting panes
 
-- (void)presentPane:(LTiPodPane *)pane {
+- (void)prepareForListPane:(LTiPodPane *)pane {
     [self setLCDTitle:pane.title];
     [self stopClock];
     self.showingNowPlaying = NO;
@@ -660,17 +760,67 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
         self.listView = [[LTiPodListView alloc] initWithFrame:CGRectZero];
         [self.listHost addSubview:self.listView];
     }
-    self.listView.items = pane.items;
     self.listView.contentOffset = 0.0f;
-    self.listView.showsChevrons = YES;
 
-    // Titles with submenus get a trailing chevron; plain songs don't.
     BOOL songsOnly = YES;
     for (LTiPodItem *item in pane.items) {
         if (item.action != LTiPodActionPlay) { songsOnly = NO; break; }
     }
     self.listView.showsChevrons = !songsOnly && !pane.isInfo;
+}
+
+- (void)presentPane:(LTiPodPane *)pane {
+    [self prepareForListPane:pane];
+    self.listView.items = pane.items;
+    self.listView.contentOffset = 0.0f;
     [self layoutContent];
+}
+
+- (void)slideToPane:(LTiPodPane *)pane forward:(BOOL)forward {
+    CGRect b = self.listHost.bounds;
+    if (CGRectIsEmpty(b)) { [self presentPane:pane]; return; }
+
+    [self prepareForListPane:pane];
+
+    LTiPodListView *outgoing = self.listView;
+
+    BOOL songsOnly = YES;
+    for (LTiPodItem *item in pane.items) {
+        if (item.action != LTiPodActionPlay) { songsOnly = NO; break; }
+    }
+
+    LTiPodListView *incoming = [[LTiPodListView alloc] initWithFrame:
+                                forward ? CGRectOffset(b, b.size.width, 0.0f) : b];
+    incoming.items = pane.items;
+    incoming.showsChevrons = !songsOnly && !pane.isInfo;
+    [self.listHost addSubview:incoming];
+
+    [self setLCDTitle:pane.title];
+    self.listView = incoming;
+
+    if (forward) {
+        outgoing.frame = b;
+        [UIView animateWithDuration:0.22f
+                              delay:0.0f
+                            options:UIViewAnimationOptionCurveEaseOut
+                         animations:^{
+            incoming.frame = b;
+            outgoing.frame = CGRectOffset(b, -b.size.width * 0.35f, 0.0f);
+        } completion:^(BOOL finished) {
+            [outgoing removeFromSuperview];
+        }];
+    } else {
+        incoming.frame = CGRectOffset(b, b.size.width, 0.0f);
+        [UIView animateWithDuration:0.22f
+                              delay:0.0f
+                            options:UIViewAnimationOptionCurveEaseOut
+                         animations:^{
+            incoming.frame = b;
+            outgoing.frame = CGRectOffset(b, b.size.width, 0.0f);
+        } completion:^(BOOL finished) {
+            [outgoing removeFromSuperview];
+        }];
+    }
 }
 
 - (void)presentSearchScreen {
@@ -834,6 +984,10 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
                 [self pushPane:[self settingsPane]];
                 return;
             }
+            if ([item.title isEqualToString:@"Extras"] && !item.tracks.count) {
+                [self pushPane:[self extrasPane]];
+                return;
+            }
             if ([item.title isEqualToString:@"Now Playing"]) {
                 [self pushPane:[self nowPlayingPane]];
                 return;
@@ -923,12 +1077,10 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     LTiPodItem *lib = [[LTiPodItem alloc] initWithTitle:@"Library"
                                                subtitle:nil
                                                 action:LTiPodActionSearchLibrary];
-    lib.faIcon = 0xF02D; // book
     [items addObject:lib];
     LTiPodItem *yt = [[LTiPodItem alloc] initWithTitle:@"YouTube"
                                               subtitle:nil
                                                action:LTiPodActionSearchYouTube];
-    yt.faIcon = 0xF144; // play-circle
     [items addObject:yt];
     pane.items = items;
     return pane;
@@ -945,7 +1097,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     } else if (pane.isSearch) {
         [self presentSearchScreen];
     } else {
-        [self presentPane:pane];
+        [self slideToPane:pane forward:YES];
     }
 }
 
@@ -958,7 +1110,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     } else if (pane.isSearch) {
         [self presentSearchScreen];
     } else {
-        [self presentPane:pane];
+        [self slideToPane:pane forward:NO];
     }
     if (self.paneStack.count == 1) [self refreshMainMenuTile];
 }
@@ -1094,10 +1246,25 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     // so effects never precede the visible indicator.
     NSInteger row = (NSInteger)floorf(offset / [LTiPodListView rowHeight]);
     if (row < 0) row = 0;
-    if (row == self.lastClickRow) return;
+    NSInteger maxRow = (NSInteger)[self.listView.items count] - 1;
+    if (row > maxRow) row = maxRow;
+// If the wheel moved fast enough to cross multiple rows in one event,
+    // fire one haptic/click for *each* row boundary crossed, but cap it to
+    // avoid a runaway loop on a massive scroll jump.
+    NSInteger from = self.lastClickRow;
+    NSInteger to = row;
+    if (from == to) return;
+    if (from == to) return;
+    NSInteger maxSteps = 20; // safety cap: never fire more than 20 haptics per call
+    NSInteger steps = labs(to - from);
+    if (steps > maxSteps) steps = maxSteps;
+    for (NSInteger i = 0; i < steps; i++) {
+        NSInteger r = from + (i + 1) * ((to > from) ? 1 : -1);
+        self.lastClickRow = r;
+        if ([self clickSoundEnabled]) AudioServicesPlaySystemSound(self.scrollClickID);
+        if ([self vibesEnabled]) [LTHaptics pulse];
+    }
     self.lastClickRow = row;
-    if ([self clickSoundEnabled]) AudioServicesPlaySystemSound(self.scrollClickID);
-    if ([self vibesEnabled]) [LTHaptics pulse];
 }
 
 - (CGFloat)maxContentOffset {
@@ -1352,7 +1519,15 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
 @implementation LTiPodListView
 
 + (CGFloat)rowHeight { return 24.0f; }
-+ (NSInteger)visibleRows { return 4; }
+
+// Derived from the real height so the taller 5G-style LCD shows the extra rows,
+// the way the 320x240 panel did (the classic's 160x160 fitted four).
+- (NSInteger)visibleRows {
+    CGFloat h = self.bounds.size.height;
+    if (h <= 0.0f) return 1;
+    NSInteger rows = (NSInteger)floorf(h / [[self class] rowHeight]);
+    return rows < 1 ? 1 : rows;
+}
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
@@ -1381,8 +1556,8 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
 
 - (CGFloat)maxScrollOffset {
     NSInteger count = (NSInteger)_items.count;
-    if (count <= [LTiPodListView visibleRows]) return 0;
-    return ((CGFloat)(count - [LTiPodListView visibleRows])) * [LTiPodListView rowHeight];
+    if (count <= [self visibleRows]) return 0;
+    return ((CGFloat)(count - [self visibleRows])) * [LTiPodListView rowHeight];
 }
 
 - (void)setContentOffsetImmediate:(CGFloat)offset {
@@ -1446,20 +1621,16 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
         UIColor *dimColor  = highlighted ? [UIColor colorWithWhite:0.8f alpha:1.0f]
                                          : [UIColor colorWithWhite:0.35f alpha:1.0f];
 
-        CGFloat x = 4.0f;
-        CGContextSaveGState(ctx);
-        [textColor set];
-        [self drawLeftIconForItem:item inRect:CGRectMake(x, itemY + 3.0f, 14.0f, 14.0f)];
-        CGContextRestoreGState(ctx);
-        x += 18.0f;
-
-        UIFont *font = [UIFont boldSystemFontOfSize:11.0f];
+        // The 5G list is text-only: no per-row icons, regular-weight label, and
+        // the right-hand detail is always visible rather than only when selected.
+        CGFloat x = 6.0f;
+        UIFont *font = [UIFont systemFontOfSize:12.0f];
         [textColor set];
         [item.title drawAtPoint:CGPointMake(x, itemY + 5.0f) withFont:font];
 
-        CGFloat right = w - (_showsChevrons ? 14.0f : 4.0f);
-        if (item.subtitle.length && highlighted) {
-            UIFont *small = [UIFont systemFontOfSize:9.0f];
+        CGFloat right = w - (_showsChevrons ? 14.0f : 6.0f);
+        if (item.subtitle.length) {
+            UIFont *small = [UIFont systemFontOfSize:10.0f];
             float sw = [item.subtitle sizeWithFont:small].width;
             if (sw + x < right - 4.0f) {
                 [dimColor set];
@@ -1480,40 +1651,6 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
             }
         }
     }
-}
-
-- (void)drawLeftIconForItem:(LTiPodItem *)item inRect:(CGRect)rect {
-    UIFont *fa = LTiPodFAFont(12.0f);
-    if (fa) {
-        unichar ch = item.nowPlayingRow ? (unichar)0xF04B : item.faIcon; // play / per-item
-        if (!ch) ch = (unichar)0xF001;
-        NSString *s = [NSString stringWithFormat:@"%C", ch];
-        CGSize sz = [s sizeWithFont:fa];
-        [s drawAtPoint:CGPointMake(rect.origin.x + (rect.size.width - sz.width) / 2.0f - 1.0f,
-                                   rect.origin.y + (rect.size.height - sz.height) / 2.0f)
-               withFont:fa];
-        return;
-    }
-    CGContextRef ctx = UIGraphicsGetCurrentContext();
-    CGFloat x = rect.origin.x + 3.0f;
-    CGFloat y = rect.origin.y + 9.0f;
-    if (item.nowPlayingRow) {
-        CGFloat yy = rect.origin.y + rect.size.height / 2.0f;
-        CGContextMoveToPoint(ctx, rect.origin.x + 1.0f, yy - 5.0f);
-        CGContextAddLineToPoint(ctx, rect.origin.x + 6.0f, yy - 1.0f);
-        CGContextAddLineToPoint(ctx, rect.origin.x + 1.0f, yy + 4.0f);
-        CGContextClosePath(ctx);
-        CGContextFillPath(ctx);
-        return;
-    }
-    CGContextSetLineWidth(ctx, 1.0f);
-    CGContextFillEllipseInRect(ctx, CGRectMake(x, y - 1.5f, 3.0f, 3.0f));
-    CGContextFillEllipseInRect(ctx, CGRectMake(x + 5.0f, y - 1.5f, 3.0f, 3.0f));
-    CGContextMoveToPoint(ctx, x + 3.5f, y + 1.0f);
-    CGContextAddLineToPoint(ctx, x + 3.5f, y - 8.0f);
-    CGContextAddLineToPoint(ctx, x + 8.0f, y - 9.0f);
-    CGContextAddLineToPoint(ctx, x + 8.0f, y - 1.0f);
-    CGContextStrokePath(ctx);
 }
 
 @end

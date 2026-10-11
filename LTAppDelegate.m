@@ -5,6 +5,7 @@
 #import "LTSettingsViewController.h"
 #import "LTPlayerViewController.h"
 #import "LTPlayerController.h"
+#import "LTPlaylistStore.h"
 #import "LTTabBarController.h"
 #import "LTSplitContainerViewController.h"
 #import "LTGraphics.h"
@@ -13,11 +14,20 @@
 #import "LTOneHandedMode.h"
 #import "LTAppIcon.h"
 #import "LTLog.h"
+#import "LTDohResolver.h"
+#import "LTLocalSocksProxy.h"
+// For LTTempDirectory(), used by the crash handler below. LTLog.h no longer
+// re-exports this: it was only ever reaching here by accident.
+#import "LTFilePaths.h"
+// For LTTheme refreshAppearance, which invalidates the cached appearance probe.
+#import "LTTheme.h"
 #import <AVFoundation/AVFoundation.h>
 #import <MediaPlayer/MediaPlayer.h>
 
 @interface LTAppDelegate ()
 @property (nonatomic, assign) BOOL remoteCommandsEnabled;
+@property (nonatomic, strong) NSTimer *mainThreadHeartbeat;
+@property (nonatomic, assign) CFAbsoluteTime lastHeartbeat;
 @end
 
 @implementation LTAppDelegate
@@ -36,6 +46,29 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     [session setCategory:AVAudioSessionCategoryPlayback error:NULL];
     [session setActive:YES error:NULL];
     LTLog(@"APP didFinishLaunching");
+    // Start the loopback SOCKS relay if the user enabled it. It is harmless when
+    // off and idle (one listening socket on 127.0.0.1) when on.
+    [LTLocalSocksProxy startIfEnabled];
+    LTLog(@"DoH enabled=%d socks running=%d", [LTDohResolver isEnabled], [LTLocalSocksProxy isRunning]);
+    // LTTheme caches its appearance probe (see LTTheme). One observer here covers
+    // every view controller, rather than each of them having to invalidate. By
+    // string so this compiles against the old SDKs the app builds with.
+    [[NSNotificationCenter defaultCenter] addObserverForName:@"UITraitCollectionDidChangeNotification"
+                                                      object:nil
+                                                       queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(NSNotification *note) {
+        [LTTheme refreshAppearance];
+    }];
+    // TEMP instrumentation: a main-thread heartbeat. The point is to catch the
+    // gap between "user taps a tab" and "-didSelectViewController: is entered" —
+    // if the main thread is busy, the touch event just waits in the queue and
+    // none of the timing probes inside the tab controller can see it.
+    self.mainThreadHeartbeat = [NSTimer scheduledTimerWithTimeInterval:0.05
+                                                              target:self
+                                                            selector:@selector(mainThreadHeartbeatTick:)
+                                                            userInfo:nil
+                                                             repeats:YES];
+    self.lastHeartbeat = CFAbsoluteTimeGetCurrent();
     [[UIApplication sharedApplication] beginReceivingRemoteControlEvents];
     [self setupRemoteCommandCenter];
     [self becomeFirstResponder];
@@ -49,6 +82,7 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     }
     [self.window makeKeyAndVisible];
     [LTAppDelegate applyDisplayModeAnimated:NO];
+    [LTAppDelegate installQuickActions];
     return YES;
 }
 
@@ -158,13 +192,24 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     }
 }
 
+- (void)mainThreadHeartbeatTick:(NSTimer *)timer {
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    double gap = now - self.lastHeartbeat;
+    self.lastHeartbeat = now;
+    if (gap > 0.15) LTLog(@"TABPROF MAINBLOCK %.0fms", gap * 1000.0);
+}
+
 - (void)applicationWillResignActive:(UIApplication *)application {
     LTLog(@"APP willResignActive");
+    // Stats writes are debounced; make sure nothing pending is lost when the app
+    // leaves the foreground (backgrounded, or killed while backgrounded).
+    [[LTPlaylistStore sharedStore] flushListeningStats];
     [[AVAudioSession sharedInstance] setActive:YES error:NULL];
 }
 
 - (void)applicationDidEnterBackground:(UIApplication *)application {
     LTLog(@"APP didEnterBackground");
+    [[LTPlaylistStore sharedStore] flushListeningStats];
     AVAudioSession *session = [AVAudioSession sharedInstance];
     [session setActive:YES error:NULL];
 }
@@ -192,14 +237,13 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     [center.nextTrackCommand addTarget:self action:@selector(remoteNextCommand:)];
     [center.previousTrackCommand addTarget:self action:@selector(remotePreviousCommand:)];
 
-    // Only expose the 15s fwd/bwd buttons alongside the scrubber (iOS 9.1+).
-    // On earlier versions (7.1-9.0) they replace the track skip/back buttons
-    // on the lock screen, which is undesired.
+    // The lock screen shows back / play-pause / forward plus the scrubber. The
+    // 15-second skip commands ship enabled by default, and on iOS 7.1-9.0 they
+    // take the places of the track skip buttons, so they are turned off
+    // explicitly rather than merely left unregistered.
+    center.skipForwardCommand.enabled = NO;
+    center.skipBackwardCommand.enabled = NO;
     if ([center respondsToSelector:@selector(changePlaybackPositionCommand)]) {
-        center.skipForwardCommand.preferredIntervals = @[ @(15) ];
-        [center.skipForwardCommand addTarget:self action:@selector(remoteSkipForwardCommand:)];
-        center.skipBackwardCommand.preferredIntervals = @[ @(15) ];
-        [center.skipBackwardCommand addTarget:self action:@selector(remoteSkipBackwardCommand:)];
         [center.changePlaybackPositionCommand addTarget:self action:@selector(remoteChangePlaybackPositionCommand:)];
     }
 }
@@ -229,20 +273,7 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     return MPRemoteCommandHandlerStatusSuccess;
 }
 
-- (MPRemoteCommandHandlerStatus)remoteSkipForwardCommand:(MPSkipIntervalCommandEvent *)event {
-    LTPlayerController *controller = [LTPlayerController sharedController];
-    double interval = event.interval > 0 ? event.interval : 15.0;
-    [controller seekToTime:[controller currentTime] + interval];
-    return MPRemoteCommandHandlerStatusSuccess;
-}
 
-- (MPRemoteCommandHandlerStatus)remoteSkipBackwardCommand:(MPSkipIntervalCommandEvent *)event {
-    LTPlayerController *controller = [LTPlayerController sharedController];
-    double interval = event.interval > 0 ? event.interval : 15.0;
-    NSTimeInterval target = [controller currentTime] - interval;
-    [controller seekToTime:target < 0 ? 0.0 : target];
-    return MPRemoteCommandHandlerStatusSuccess;
-}
 
 - (MPRemoteCommandHandlerStatus)remoteChangePlaybackPositionCommand:(MPChangePlaybackPositionCommandEvent *)event {
     [[LTPlayerController sharedController] seekToTime:event.positionTime];
@@ -277,6 +308,107 @@ static void LTUncaughtExceptionHandler(NSException *e) {
         default:
             break;
     }
+}
+#pragma mark - Home screen quick actions
+
+// Quick actions are a home screen feature of iOS 9+, so nothing here may touch
+// UIApplicationShortcutItem unguarded. setApplicationShortcutItems: is also the
+// only supported way to install them dynamically; declaring them in the plist
+// would freeze the list at build time.
++ (void)installQuickActions {
+    // shortcutItems arrived in iOS 9; the property is the only way in.
+    if (![UIApplication instancesRespondToSelector:@selector(setShortcutItems:)]) {
+        LTLog(@"QA unavailable on this OS");
+        return;
+    }
+
+    // Only icon types that existed in iOS 9.0 are used, so an iOS 9.0 device
+    // does not get a blank icon for the ones added in 9.1.
+    NSMutableArray *items = [NSMutableArray array];
+    NSArray *specs = @[@[@"search",     @"Search",      @(UIApplicationShortcutIconTypeSearch)],
+                       @[@"playlists",  @"Playlists",   @(UIApplicationShortcutIconTypeCompose)],
+                       @[@"nowplaying", @"Now Playing", @(UIApplicationShortcutIconTypePlay)],
+                       // Shuffle arrived as an icon type in iOS 9.1; 9.0 devices
+                       // would draw it blank, which no 3D Touch iPhone shipped with.
+                       @[@"shuffleall", @"Shuffle All",  @(UIApplicationShortcutIconTypeShuffle)]];
+    for (NSArray *spec in specs) {
+        UIApplicationShortcutIcon *icon =
+            [UIApplicationShortcutIcon iconWithType:(UIApplicationShortcutIconType)[[spec objectAtIndex:2] integerValue]];
+        if (!icon) continue;
+        UIApplicationShortcutItem *item =
+            [[UIApplicationShortcutItem alloc] initWithType:[spec objectAtIndex:0]
+                                             localizedTitle:[spec objectAtIndex:1]
+                                          localizedSubtitle:nil
+                                                      icon:icon
+                                                  userInfo:nil];
+        if (item) [items addObject:item];
+    }
+    [UIApplication sharedApplication].shortcutItems = items;
+    LTLog(@"QA installed %lu item(s)", (unsigned long)items.count);
+}
+
+// UIKit only sends this on iOS 9+, so the unguarded method body is fine.
+- (void)application:(UIApplication *)application
+    performActionForShortcutItem:(UIApplicationShortcutItem *)shortcutItem
+                 completionHandler:(void (^)(BOOL success))completionHandler {
+    NSString *type = shortcutItem.type;
+    [LTAppDelegate handleQuickActionType:type];
+    if (completionHandler) completionHandler(YES);
+}
+
++ (void)handleQuickActionType:(NSString *)type {
+    LTTabBarController *tabs = [LTAppDelegate activeTabBarController];
+
+    // Starts playing, so it works even in iPod mode where there are no tabs.
+    if ([type isEqualToString:@"shuffleall"]) {
+        NSArray *songs = [[LTPlaylistStore sharedStore] downloadedTracks];
+        if (!songs.count) return;
+        LTPlayerController *player = [LTPlayerController sharedController];
+        player.repeatMode = LTRepeatModeAll;
+        player.queueSourceName = @"Library";
+        [player playQueue:songs shuffle:YES];
+        if (tabs) [tabs showNowPlaying];
+        return;
+    }
+
+    if (!tabs) return;
+
+    if ([type isEqualToString:@"search"]) {
+        [tabs setSelectedIndex:1];
+        UIViewController *root = [LTAppDelegate rootOfTab:1 inTabs:tabs];
+        if ([root isKindOfClass:[LTSearchViewController class]]) {
+            [(LTSearchViewController *)root focusSearchField];
+        }
+    } else if ([type isEqualToString:@"playlists"]) {
+        [tabs setSelectedIndex:2];
+        UIViewController *root = [LTAppDelegate rootOfTab:2 inTabs:tabs];
+        if ([root isKindOfClass:[LTLibraryViewController class]]) {
+            [(LTLibraryViewController *)root showPlaylistsSegment];
+        }
+    } else if ([type isEqualToString:@"nowplaying"]) {
+        [tabs showNowPlaying];
+    }
+}
+
+// The root controller of the navigation stack sitting at the given tab index.
++ (UIViewController *)rootOfTab:(NSInteger)index inTabs:(LTTabBarController *)tabs {
+    if (index < 0 || index >= (NSInteger)tabs.viewControllers.count) return nil;
+    UIViewController *controller = [tabs.viewControllers objectAtIndex:(NSUInteger)index];
+    if (![controller isKindOfClass:[UINavigationController class]]) return nil;
+    return [(UINavigationController *)controller viewControllers].firstObject;
+}
+
+// The root is the tab bar controller normally, the split container on iPad, and
+// the iPod controller when that mode is on.
++ (LTTabBarController *)activeTabBarController {
+    UIViewController *root = ((LTAppDelegate *)[[UIApplication sharedApplication] delegate]).window.rootViewController;
+    if ([root isKindOfClass:[LTSplitContainerViewController class]]) {
+        return [(LTSplitContainerViewController *)root tabController];
+    }
+    if ([root isKindOfClass:[LTTabBarController class]]) {
+        return (LTTabBarController *)root;
+    }
+    return nil;
 }
 
 @end

@@ -1,4 +1,5 @@
 #import "LTLocalPlaylistDetailViewController.h"
+#import "LTPeekCoordinator.h"
 #import "LTPlaylistStore.h"
 #import "LTPlayerController.h"
 #import "LTTabBarController.h"
@@ -17,6 +18,7 @@
 @interface LTLocalPlaylistDetailViewController () <UITableViewDataSource, UITableViewDelegate, UIAlertViewDelegate, LTCustomActionSheetDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 @property (nonatomic, strong) LTLocalPlaylist *playlist;
 @property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, strong) LTPeekCoordinator *playlistDetailPeek;
 @property (nonatomic, strong) UIImageView *artworkImageView;
 @property (nonatomic, strong) UILabel *playlistNameLabel;
 @property (nonatomic, strong) UILabel *trackCountLabel;
@@ -62,6 +64,13 @@
     [self buildHeaderView];
     [self refreshHeader];
     [self loadArtwork];
+    // Peek any song row's artwork large; nothing opens on a full press.
+    __weak LTLocalPlaylistDetailViewController *peekSelf = self;
+    self.playlistDetailPeek = [LTPeekCoordinator songArtworkPeekForTableView:self.tableView
+                                                      owner:self
+                                            songAtIndexPath:^LTTrack *(NSIndexPath *indexPath) {
+        return [peekSelf peekSongAtIndexPath:indexPath];
+    }];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -577,6 +586,12 @@
         LTLog(@"PLAYLIST remove track %@ title=%@", track.videoId, track.title);
         [[LTPlaylistStore sharedStore] removeTrackAtIndex:indexPath.row fromPlaylist:self.playlist];
     }
+}
+- (LTTrack *)peekSongAtIndexPath:(NSIndexPath *)indexPath {
+    NSArray *rows = self.playlist.tracks;
+    if ((NSUInteger)indexPath.row >= rows.count) return nil;
+    id item = [rows objectAtIndex:(NSUInteger)indexPath.row];
+    return [item isKindOfClass:[LTTrack class]] ? (LTTrack *)item : nil;
 }
 
 @end

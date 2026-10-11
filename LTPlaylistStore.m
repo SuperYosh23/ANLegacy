@@ -1,6 +1,8 @@
 #import "LTPlaylistStore.h"
 #import "LTYouTubeClient.h"
 #import "LTLog.h"
+// For LTDataDirectory(), the root of all app storage.
+#import "LTFilePaths.h"
 
 #define kLTListenedSongIDsKey @"LTListenedSongIDs2"
 
@@ -49,6 +51,15 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
 @property (nonatomic, assign) BOOL downloadCancelling;
 @property (nonatomic, strong) NSMutableArray *libraryTracks;
 @property (nonatomic, strong) NSMutableDictionary *artistAvatarURLs;
+// Listening-stats ledger held in memory so the 5-second playback commit does not
+// re-parse and re-serialise a file that grows with every track ever played.
+// See -statsFileDict and -writeStatsFileDict:.
+@property (nonatomic, strong) NSMutableDictionary *statsCache;
+@property (nonatomic, assign) BOOL statsDirty;
+@property (nonatomic, assign) BOOL statsFlushScheduled;
+// Recently played, parsed once. Invalidated wherever recents.plist is written;
+// see -recentTracks.
+@property (nonatomic, strong) NSArray *recentsCache;
 @end
 
 @implementation LTStatsEntry
@@ -386,7 +397,16 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     return [[self baseDirectory] stringByAppendingPathComponent:@"recents.plist"];
 }
 
+// Recently played, newest first, capped at 20.
+//
+// Cached in memory. This re-read and re-parsed recents.plist and rebuilt 20
+// LTTrack objects on every call, and it is called on every Home tab switch, on
+// every recents-changed notification, and twice per track change (once here to
+// rewrite the file, once via the notification). There are only two writers of
+// the file in this class, -recordRecentTrack: and -mergeSyncPayload:, and both
+// now drop the cache, so a stale recents list is not possible.
 - (NSArray *)recentTracks {
+    if (_recentsCache) return _recentsCache;
     NSArray *plist = [NSArray arrayWithContentsOfFile:[self recentsFilePath]];
     NSMutableArray *tracks = [NSMutableArray array];
     if ([plist isKindOfClass:[NSArray class]]) {
@@ -395,7 +415,8 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
             if (track.videoId.length) [tracks addObject:track];
         }
     }
-    return tracks;
+    _recentsCache = tracks;
+    return _recentsCache;
 }
 
 - (void)recordRecentTrack:(LTTrack *)track {
@@ -415,6 +436,8 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
         if (count >= 20) break;
     }
     [plist writeToFile:[self recentsFilePath] atomically:YES];
+    // Drop the cached list; the next -recentTracks re-reads what was just written.
+    _recentsCache = nil;
     [[NSNotificationCenter defaultCenter] postNotificationName:LTRecentsDidChangeNotification object:self];
 }
 
@@ -471,18 +494,82 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     return [[self baseDirectory] stringByAppendingPathComponent:@"stats.plist"];
 }
 
+// The stats ledger, cached in memory.
+//
+// WHY: playback commits listening time on a 5-second timer, and each commit used
+// to re-read and re-parse the entire plist, mutate it, then serialise and write
+// it back atomically (temp file + rename). The file grows by one entry per track
+// ever played, so that got steadily more expensive and ran on the main thread
+// during playback: a visible hitch every five seconds on a 3GS.
+//
+// Every read and every write in this file already goes through these two
+// methods, so holding the dictionary here keeps them consistent, including the
+// P2P sync merge paths further down.
+//
+// DURABILITY: writes are debounced rather than deferred indefinitely. The ledger
+// is small and this is a local file, so a short coalescing window plus a flush on
+// background is indistinguishable in practice from writing every time, and
+// -flushStatsNow is also called from the app delegate on the way out.
 - (NSMutableDictionary *)statsFileDict {
-    NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:[self statsFilePath]];
-    if ([dict isKindOfClass:[NSDictionary class]]) {
-        return [NSMutableDictionary dictionaryWithDictionary:dict];
+    @synchronized (self) {
+        if (!_statsCache) {
+            NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:[self statsFilePath]];
+            _statsCache = ([dict isKindOfClass:[NSDictionary class]]
+                           ? [NSMutableDictionary dictionaryWithDictionary:dict]
+                           : [NSMutableDictionary dictionary]);
+        }
+        return _statsCache;
     }
-    return [NSMutableDictionary dictionary];
 }
 
 - (void)writeStatsFileDict:(NSDictionary *)dict {
-    if (![dict writeToFile:[self statsFilePath] atomically:YES]) {
-        LTLog(@"STATS write failed");
+    @synchronized (self) {
+        // Most callers pass back the very object -statsFileDict handed them and
+        // mutated in place, which is the common case now. Copy it only when it
+        // is genuinely a different dictionary: copying on every 5-second commit
+        // would deep-copy the whole ledger, which is the cost being removed here.
+        if (dict == _statsCache) {
+            // already the live cache
+        } else if ([dict isKindOfClass:[NSDictionary class]]) {
+            _statsCache = [dict mutableCopy];
+        } else {
+            _statsCache = [NSMutableDictionary dictionary];
+        }
+        _statsDirty = YES;
     }
+    [self scheduleStatsFlush];
+}
+
+// Coalesces bursts of writes into one. A pending flush is rescheduled rather
+// than stacked, so a track change followed by three commits still writes once.
+- (void)scheduleStatsFlush {
+    @synchronized (self) {
+        if (!_statsFlushScheduled) {
+            _statsFlushScheduled = YES;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                [self flushStatsNow];
+            });
+        }
+    }
+}
+
+- (void)flushStatsNow {
+    NSDictionary *snapshot = nil;
+    @synchronized (self) {
+        _statsFlushScheduled = NO;
+        if (!_statsDirty || !_statsCache) return;
+        _statsDirty = NO;
+        snapshot = [_statsCache copy];
+    }
+    // Serialise off the main thread. `snapshot` is an immutable copy, so the
+    // write cannot race a later mutation of the live cache.
+    NSString *path = [self statsFilePath];
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+        if (![snapshot writeToFile:path atomically:YES]) {
+            LTLog(@"STATS write failed");
+        }
+    });
 }
 
 - (NSMutableDictionary *)statsEntryForVideoId:(NSString *)videoId inDict:(NSMutableDictionary *)dict {
@@ -526,8 +613,20 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     [self writeStatsFileDict:dict];
 }
 
+- (void)flushListeningStats {
+    [self flushStatsNow];
+}
+
 - (void)clearListeningStats {
     [[NSFileManager defaultManager] removeItemAtPath:[self statsFilePath] error:nil];
+    @synchronized (self) {
+        // Drop the in-memory ledger too, and cancel any pending flush: otherwise
+        // the next read repopulates the cache from the deleted data and a
+        // scheduled flush writes it straight back.
+        _statsCache = nil;
+        _statsDirty = NO;
+        _statsFlushScheduled = NO;
+    }
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:kLTListenedSongIDsKey];
     [[NSNotificationCenter defaultCenter] postNotificationName:LTRecentsDidChangeNotification object:self];
 }
@@ -1374,6 +1473,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
             [merged removeObjectsInRange:NSMakeRange(20, merged.count - 20)];
         }
         [merged writeToFile:[self recentsFilePath] atomically:YES];
+        _recentsCache = nil;
         changed = YES;
     }
 

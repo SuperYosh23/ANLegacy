@@ -1,3 +1,6 @@
+#import "LTPeekCoordinator.h"
+#import "LTPlaylistPeekViewController.h"
+#import "LTArtworkPeekViewController.h"
 #import "LTSearchViewController.h"
 #import "LTYouTubeClient.h"
 #import "LTModel.h"
@@ -20,6 +23,7 @@
                                        UIActionSheetDelegate, UIAlertViewDelegate>
 @property (nonatomic, strong) UISearchBar *searchBar;
 @property (nonatomic, strong) UISegmentedControl *segControl;
+@property (nonatomic, strong) LTPeekCoordinator *peekCoordinator;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) NSMutableArray *results;
 @property (nonatomic, strong) NSArray *localResults;
@@ -96,6 +100,16 @@
     self.emptyLabel.numberOfLines = 0;
     self.emptyLabel.hidden = YES;
     [self.view addSubview:self.emptyLabel];
+    // 3D Touch peek on playlist rows; a no-op below iOS 9.
+    __weak LTSearchViewController *peekSelf = self;
+    self.peekCoordinator = [[LTPeekCoordinator alloc] initWithOwner:self
+                                                      sourceView:self.tableView
+                                                   peekProvider:^UIViewController *(CGPoint point) {
+        return [peekSelf peekViewControllerAtPoint:point];
+    } commit:^(UIViewController *peek) {
+        [peekSelf handlePeekCommit:peek];
+    }];
+    [self.peekCoordinator registerPreview];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -729,6 +743,47 @@
         }
     }
     return tracks;
+}
+#pragma mark - 3D Touch peek
+
+// Only local playlists are peekable; browse results are pushed by tap and have
+// nothing to preview, so they simply return nil.
+- (LTLocalPlaylist *)peekPlaylistAtIndexPath:(NSIndexPath *)indexPath {
+    if (self.showingHistory) return nil;
+    id item = [self itemAtIndexPath:indexPath];
+    if (![item isKindOfClass:[LTLocalPlaylist class]]) return nil;
+    return (LTLocalPlaylist *)item;
+}
+
+- (void)peekCommitPlaylist:(LTLocalPlaylist *)playlist {
+    if (!playlist.identifier.length) return;
+    LTLocalPlaylistDetailViewController *detail = [[LTLocalPlaylistDetailViewController alloc] initWithPlaylist:playlist];
+    [self.navigationController pushViewController:detail animated:YES];
+}
+
+// Results mix songs and playlists in one table, so a single preview covers
+// both: playlist rows peek the playlist, song rows peek their artwork.
+- (UIViewController *)peekViewControllerAtPoint:(CGPoint)point {
+    NSIndexPath *indexPath = [self.tableView indexPathForRowAtPoint:point];
+    if (!indexPath) return nil;
+
+    LTLocalPlaylist *playlist = [self peekPlaylistAtIndexPath:indexPath];
+    if (playlist) return [[LTPlaylistPeekViewController alloc] initWithPlaylist:playlist];
+
+    if (self.showingHistory) return nil;
+    id item = [self itemAtIndexPath:indexPath];
+    if (![item isKindOfClass:[LTTrack class]]) return nil;
+    UIImage *art = [LTPeekCoordinator artworkForRowAtIndexPath:indexPath inTableView:self.tableView];
+    return [[LTArtworkPeekViewController alloc] initWithTrack:(LTTrack *)item image:art];
+}
+
+- (void)handlePeekCommit:(UIViewController *)peek {
+    if (![peek isKindOfClass:[LTPlaylistPeekViewController class]]) return;
+    [self peekCommitPlaylist:[(LTPlaylistPeekViewController *)peek playlist]];
+}
+- (void)focusSearchField {
+    [self.view layoutIfNeeded];
+    [self.searchBar becomeFirstResponder];
 }
 
 @end

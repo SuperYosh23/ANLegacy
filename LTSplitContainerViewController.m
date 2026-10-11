@@ -1,3 +1,5 @@
+#import "LTPeekCoordinator.h"
+#import "LTPlaylistPeekViewController.h"
 #import "LTSplitContainerViewController.h"
 #import "LTTabBarController.h"
 #import "LTGraphics.h"
@@ -26,6 +28,7 @@ typedef NS_ENUM(NSInteger, LTSidebarMode) {
 @property (nonatomic, strong) NSMutableArray *sidebarItemTitles;
 @property (nonatomic, strong) NSMutableArray *sidebarPlaylistButtons;
 @property (nonatomic, strong) UILabel *sidebarPlaylistsHeaderLabel;
+@property (nonatomic, strong) LTPeekCoordinator *peekCoordinator;
 @property (nonatomic, strong) UIScrollView *sidebarPlaylistsScrollView;
 @property (nonatomic, assign) BOOL landscape;
 @property (nonatomic, assign) LTSidebarMode currentMode;
@@ -168,6 +171,19 @@ typedef NS_ENUM(NSInteger, LTSidebarMode) {
 
     [self layoutChildrenAnimated:NO];
     [self setSidebarSelection:(NSInteger)self.tabController.selectedIndex];
+    // 3D Touch peek on the sidebar playlist buttons; a no-op below iOS 9.
+    __weak LTSplitContainerViewController *peekSelf = self;
+    self.peekCoordinator = [[LTPeekCoordinator alloc] initWithOwner:self
+                                                      sourceView:self.sidebarPlaylistsScrollView
+                                                   peekProvider:^UIViewController *(CGPoint point) {
+        LTLocalPlaylist *playlist = [peekSelf peekPlaylistAtPoint:point];
+        if (!playlist) return nil;
+        return [[LTPlaylistPeekViewController alloc] initWithPlaylist:playlist];
+    } commit:^(UIViewController *peek) {
+        if (![peek isKindOfClass:[LTPlaylistPeekViewController class]]) return;
+        [peekSelf peekCommitPlaylist:[(LTPlaylistPeekViewController *)peek playlist]];
+    }];
+    [self.peekCoordinator registerPreview];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -527,6 +543,30 @@ typedef NS_ENUM(NSInteger, LTSidebarMode) {
         button.imageEdgeInsets = UIEdgeInsetsMake(0.0f, 18.0f, 0.0f, 0.0f);
         button.titleEdgeInsets = UIEdgeInsetsMake(0.0f, 24.0f, 0.0f, 0.0f);
         [button setBackgroundImage:[self selectedPillImage] forState:UIControlStateSelected];
+    }
+}
+#pragma mark - 3D Touch peek
+
+// The sidebar is a scroll view of tagged buttons rather than a table, so the
+// pressed button is found by hit-testing instead of by index path.
+- (LTLocalPlaylist *)peekPlaylistAtPoint:(CGPoint)point {
+    UIView *hit = [self.sidebarPlaylistsScrollView hitTest:point withEvent:nil];
+    while (hit && ![hit isKindOfClass:[UIButton class]]) hit = hit.superview;
+    if (!hit) return nil;
+    NSUInteger tag = ((UIButton *)hit).tag;
+    if (tag < kSidebarPlaylistsTagBase) return nil;
+    NSUInteger playlistIndex = tag - kSidebarPlaylistsTagBase;
+    NSArray *playlists = [[LTPlaylistStore sharedStore] playlists];
+    if (playlistIndex >= playlists.count) return nil;
+    return [playlists objectAtIndex:playlistIndex];
+}
+
+- (void)peekCommitPlaylist:(LTLocalPlaylist *)playlist {
+    if (!playlist.identifier.length) return;
+    LTLocalPlaylistDetailViewController *detail = [[LTLocalPlaylistDetailViewController alloc] initWithPlaylist:playlist];
+    UINavigationController *nav = (UINavigationController *)self.tabController.selectedViewController;
+    if ([nav isKindOfClass:[UINavigationController class]]) {
+        [nav pushViewController:detail animated:YES];
     }
 }
 

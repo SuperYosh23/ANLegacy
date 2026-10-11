@@ -68,6 +68,8 @@ static NSDictionary *LTLucideIconDefinitions(void) {
         d[@"list-music"] = @[@{@"t": @"path", @"d": @"M16 5H3"}, @{@"t": @"path", @"d": @"M11 12H3"},
                              @{@"t": @"path", @"d": @"M11 19H3"}, @{@"t": @"path", @"d": @"M21 16V5"},
                              @{@"t": @"circle", @"cx": @18, @"cy": @16, @"r": @3}];
+        d[@"airplay"] = @[@{@"t": @"path", @"d": @"M5 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1"},
+                        @{@"t": @"path", @"d": @"M12 15L17 21L7 21z"}];
         d[@"sliders-horizontal"] = @[@{@"t": @"path", @"d": @"M21 4h-7"}, @{@"t": @"path", @"d": @"M10 4H3"},
                                       @{@"t": @"path", @"d": @"M21 12h-9"}, @{@"t": @"path", @"d": @"M8 12H3"},
                                       @{@"t": @"path", @"d": @"M21 20h-5"}, @{@"t": @"path", @"d": @"M12 20H3"},
@@ -294,6 +296,35 @@ static UIBezierPath *LTPathFromSVGPathData(NSString *d) {
     if (!elements.count) return nil;
     UIColor *tint = color ?: [UIColor whiteColor];
 
+    // Rendering is expensive: a fresh bitmap context plus an SVG path string
+    // re-parsed character by character into a bezier path. Transport controls
+    // redraw 6-9 icons on every state change and cells draw one or two on every
+    // dequeue, so without a cache this is pure repeated work.
+    //
+    // Keyed on the full parameter set because the same glyph is asked for at
+    // several sizes and in both light and dark themes. The components come from
+    // getRed:green:blue:alpha: rather than the .red/.green/... properties,
+    // which do not exist in the iOS 9 SDK the armv7 slice builds against.
+    // Cost is bounded so the cache cannot grow into the memory problem it is
+    // fixing on a 256MB device: an icon is size*size*4 bytes, so 120 entries is
+    // only a few MB even at the largest size actually requested.
+    static NSCache *cache = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cache = [[NSCache alloc] init];
+        cache.countLimit = 120;
+    });
+    CGFloat r = 0, g = 0, b = 0, a = 1;
+    if (![tint getRed:&r green:&g blue:&b alpha:&a]) {
+        [tint getWhite:&r alpha:&a];
+        g = r;
+        b = r;
+    }
+    NSString *cacheKey = [NSString stringWithFormat:@"%@|%.1f|%.3f|%.3f|%.3f|%.3f",
+                          name, (double)size, (double)r, (double)g, (double)b, (double)a];
+    UIImage *cached = [cache objectForKey:cacheKey];
+    if (cached) return cached;
+
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), NO, 0.0);
     CGContextRef ctx = UIGraphicsGetCurrentContext();
     if (ctx) {
@@ -324,6 +355,7 @@ static UIBezierPath *LTPathFromSVGPathData(NSString *d) {
     }
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
+    if (image) [cache setObject:image forKey:cacheKey];
     return image;
 }
 

@@ -8,6 +8,11 @@
 
 + (BOOL)isDark;
 
+// Drops the cached appearance probe. Call from any trait-collection change
+// callback; +isDark is otherwise cached because it was doing a window walk and
+// runtime selector lookup on every single colour access.
++ (void)refreshAppearance;
+
 + (UIColor *)background;         // page / table background
 + (UIColor *)groupedBackground;  // behind grouped (settings-style) content
 + (UIColor *)cellBackground;     // raised surface inside grouped content

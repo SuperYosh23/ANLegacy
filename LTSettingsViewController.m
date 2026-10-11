@@ -1,4 +1,9 @@
 #import "LTSettingsViewController.h"
+#import "LTDohResolver.h"
+#import "LTLocalSocksProxy.h"
+#import "LTWarpRegister.h"
+#import "LTWarpProbe.h"
+#import "LTLog.h"
 #import "LTPlaylistStore.h"
 #import "LTPlayerController.h"
 #import "LTP2PSync.h"
@@ -8,19 +13,25 @@
 #import "LTRecentsTileSizeViewController.h"
 #import "LTOneHandedMode.h"
 #import "LTAppIcon.h"
+#import "LTSleepTimer.h"
+#import "LTLyricsSettings.h"
+#import "LTLyricsOffsetViewController.h"
+#import "LTTheme.h"
 #import "LTOneHandedModeViewController.h"
 #import "LTWebExporter.h"
 #import "LTPlaylistSelectViewController.h"
 #import "LTHomeViewController.h"
 #import "LTDebugMenuViewController.h"
 #import "LTiPodViewController.h"
-#import "LTTheme.h"
+#import "LTHaptics.h"
+#import "LTHapticStrengthViewController.h"
 #import "LTLog.h"
 
 typedef NS_ENUM(NSInteger, LTSettingsSection) {
     LTSettingsSectionPlayback = 0,
     LTSettingsSectionAppearance,
     LTSettingsSectionData,
+    LTSettingsSectionNetwork,
     LTSettingsSectionAbout,
     LTSettingsSectionCredits,
 };
@@ -32,6 +43,7 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
 @property (nonatomic, strong) UISwitch *bgSwitch;
 @property (nonatomic, strong) UISwitch *animSwitch;
 @property (nonatomic, strong) UISwitch *ipodSwitch;
+@property (nonatomic, strong) UISwitch *dohSwitch;
 @property (nonatomic, strong) UIAlertView *progressAlert;
 @property (nonatomic, assign) BOOL refreshingMetadata;
 @property (nonatomic, assign) NSInteger versionTapCount;
@@ -154,6 +166,118 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
 - (void)ipodChanged:(id)sender {
     [LTiPodViewController setEnabled:self.ipodSwitch.on];
     [LTiPodViewController applyiPodModeAnimated:YES];
+}
+
+#pragma mark - Network (DoH unblock)
+
+- (UISwitch *)dohSwitch {
+    if (!_dohSwitch) {
+        _dohSwitch = [[UISwitch alloc] init];
+        _dohSwitch.on = [LTDohResolver isEnabled];
+        [_dohSwitch addTarget:self action:@selector(dohChanged:) forControlEvents:UIControlEventValueChanged];
+    }
+    return _dohSwitch;
+}
+
+- (void)dohChanged:(id)sender {
+    BOOL on = self.dohSwitch.on;
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [ud setBool:on forKey:[LTDohResolver enabledDefaultsKey]];
+    [ud setBool:on forKey:[LTLocalSocksProxy enabledDefaultsKey]];
+    if (on) {
+        [LTLocalSocksProxy start];
+        LTLog(@"DoH toggled ON; socks running=%d port=%u", [LTLocalSocksProxy isRunning], [LTLocalSocksProxy port]);
+    } else {
+        [LTLocalSocksProxy stop];
+        LTLog(@"DoH toggled OFF");
+    }
+    [self.tableView reloadData];
+}
+
+// Runs off the main thread: both gethostbyname and the DoH request block.
+- (void)runNetworkDiagnostics {
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        // googlevideo.com is the host that actually streams media, so it is the
+        // one whose resolution decides whether DoH can help playback at all.
+        // youtube.com is only the API/metadata host. cloudflare-dns.com tells us
+        // whether the DoH endpoint itself is reachable from this network.
+        NSArray *hosts = @[@"googlevideo.com", @"youtube.com", @"cloudflare-dns.com"];
+        NSMutableArray *lines = [NSMutableArray array];
+        for (NSString *h in hosts) {
+            [lines addObject:[LTDohResolver diagnose:h]];
+        }
+        [lines addObject:[NSString stringWithFormat:@"SOCKS relay: %@",
+                          [LTLocalSocksProxy isRunning]
+                              ? [NSString stringWithFormat:@"running on 127.0.0.1:%u", [LTLocalSocksProxy port]]
+                              : @"stopped"]];
+        NSString *verdict = [lines componentsJoinedByString:@"\n\n"];
+        LTLog(@"DIAG RESULT\n%@", verdict);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIAlertView *v = [[UIAlertView alloc] init];
+            v.title = @"Network Diagnostics";
+            v.message = verdict;
+            [v addButtonWithTitle:@"OK"];
+            [v show];
+        });
+    });
+}
+
+// Real WARP registration over pinned TLS. Unlike the old reachability probe --
+// which sent a handshake to an unregistered peer and read the silence as a
+// verdict -- this actually talks to Cloudflare and gets a real config back, so a
+// success here means the TLS trust fix and the endpoint both work on iOS 6.
+//
+// Runs on a background queue and shows the verdict on screen, because on a
+// blocking network the log cannot be pulled over SSH.
+- (void)runWarpRegistrationTest {
+    UIAlertView *busy = [[UIAlertView alloc] init];
+    busy.title = @"WARP Registration";
+    busy.message = @"Registering with Cloudflare WARP over pinned TLS (up to 30s)...";
+    [busy addButtonWithTitle:@"Cancel"];
+    [busy show];
+
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        NSError *err = nil;
+        LTWarpConfig *cfg = [LTWarpRegister registerOrLoadExisting:&err];
+        NSString *verdict;
+        if (cfg) {
+            verdict = [NSString stringWithFormat:
+                       @"Registered OK\n\nclient: %@\npeer: %@\nendpoint: %@:%ld\ninterface: %@\naccount: %@",
+                       cfg.clientId, cfg.peerPublicKeyB64, cfg.endpointV4,
+                       (long)cfg.port, cfg.interfaceV4, cfg.accountId];
+        } else {
+            verdict = [NSString stringWithFormat:@"Registration failed:\n%@",
+                       err ? [err localizedDescription] : @"unknown error"];
+        }
+        LTLog(@"WARP REGISTRATION\n%@", verdict);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIAlertView *v = [[UIAlertView alloc] init];
+            v.title = @"WARP Registration";
+            v.message = verdict;
+            [v addButtonWithTitle:@"OK"];
+            [v show];
+        });
+    });
+}
+
+// Measures what this device can actually do on the network it is currently on.
+// Everything measured from the Linux host was measured on a different network,
+// so these results are the ones that count. Shows the verdict on screen because
+// on a blocking network SSH is unavailable and the log cannot be pulled.
+- (void)runWarpProbe {
+    UIAlertView *busy = [[UIAlertView alloc] init];
+    busy.title = @"WARP Network Probe";
+    busy.message = @"Testing UDP, WireGuard handshake and TCP control (up to ~20s)...";
+    [busy addButtonWithTitle:@"Cancel"];
+    [busy show];
+
+    [LTWarpProbe runAllWithCompletion:^(NSString *report) {
+        UIAlertView *v = [[UIAlertView alloc] init];
+        v.title = @"WARP Network Probe";
+        v.message = report;
+        [v addButtonWithTitle:@"OK"];
+        [v show];
+    }];
 }
 
 #pragma mark - Storage
@@ -360,7 +484,40 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
     [sheet show];
 }
 
+- (NSString *)lyricsOffsetLabel {
+    double seconds = LTLyricsOffset();
+    if (fabs(seconds) < 0.05) return @"Synced";
+    return [NSString stringWithFormat:@"%+.1fs", seconds];
+}
+
+- (NSString *)sleepTimerLabel {
+    NSInteger left = [[LTSleepTimer shared] remainingMinutes];
+    if (left <= 0) return @"Off";
+    return [NSString stringWithFormat:@"%ld min left", (long)left];
+}
+
+- (void)presentSleepTimerPicker {
+    NSInteger left = [[LTSleepTimer shared] remainingMinutes];
+    UIAlertView *sheet = [[UIAlertView alloc] initWithTitle:@"Sleep Timer"
+                                                   message:@"Playback will pause when the timer runs out."
+                                                  delegate:self
+                                         cancelButtonTitle:@"Cancel"
+                                         otherButtonTitles:@"Off", @"15 min", @"30 min", @"45 min", @"60 min", @"90 min", nil];
+    sheet.tag = 951;
+    (void)left;
+    [sheet show];
+}
+
 - (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)buttonIndex {
+    if (alertView.tag == 951) {
+        // Buttons: 0 Cancel, then Off / 15 / 30 / 45 / 60 / 90 minutes.
+        static const NSInteger minutes[] = {0, 15, 30, 45, 60, 90};
+        if (buttonIndex >= 1 && buttonIndex <= 6) {
+            [[LTSleepTimer shared] startWithMinutes:minutes[buttonIndex - 1]];
+            [self.tableView reloadData];
+        }
+        return;
+    }
     if (alertView.tag == 950) {
         NSString *name = nil;
         if (buttonIndex == 1) name = [LTAppIcon classicIconName];
@@ -428,6 +585,7 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
         case LTSettingsSectionPlayback: return @"Playback options";
         case LTSettingsSectionAppearance: return @"Appearance options";
         case LTSettingsSectionData: return @"Data management";
+        case LTSettingsSectionNetwork: return @"Network";
         case LTSettingsSectionAbout: return @"About";
         case LTSettingsSectionCredits: return @"Credits";
         default: return @"";
@@ -436,9 +594,10 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
-        case LTSettingsSectionPlayback: return 2;
+        case LTSettingsSectionPlayback: return 5;
         case LTSettingsSectionAppearance: return [self appearanceRowCount];
         case LTSettingsSectionData: return 8;
+        case LTSettingsSectionNetwork: return 4;
         case LTSettingsSectionAbout: return 2;
         case LTSettingsSectionCredits: return 2;
         default: return 0;
@@ -461,9 +620,24 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
             if (indexPath.row == 0) {
                 cell.textLabel.text = @"Keep Screen Awake";
                 cell.accessoryView = [self awakeSwitch];
-            } else {
+            } else if (indexPath.row == 1) {
                 cell.textLabel.text = @"Show kbps Counter";
                 cell.accessoryView = [self kbpsSwitch];
+            } else if (indexPath.row == 2) {
+                cell.textLabel.text = @"Sleep Timer";
+                cell.detailTextLabel.text = [self sleepTimerLabel];
+                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+                cell.selectionStyle = UITableViewCellSelectionStyleBlue;
+            } else if (indexPath.row == 3) {
+                cell.textLabel.text = @"Lyrics Offset";
+                cell.detailTextLabel.text = [self lyricsOffsetLabel];
+                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+                cell.selectionStyle = UITableViewCellSelectionStyleBlue;
+            } else {
+                cell.textLabel.text = @"Haptic Strength";
+                cell.detailTextLabel.text = [LTHaptics currentStrengthLabel];
+                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+                cell.selectionStyle = UITableViewCellSelectionStyleBlue;
             }
             break;
         }
@@ -539,6 +713,31 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
             }
             break;
         }
+        case LTSettingsSectionNetwork: {
+            if (indexPath.row == 0) {
+                cell.textLabel.text = @"YouTube Unblock (DoH)";
+                cell.detailTextLabel.text = @"";
+                cell.accessoryView = [self dohSwitch];
+            } else if (indexPath.row == 1) {
+                cell.textLabel.text = @"Run Network Diagnostics";
+                cell.detailTextLabel.text = @"";
+                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+                cell.selectionStyle = UITableViewCellSelectionStyleBlue;
+            } else if (indexPath.row == 2) {
+                cell.textLabel.text = @"Test WARP Registration";
+                cell.detailTextLabel.text = @"";
+                cell.accessoryView = nil;
+                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+                cell.selectionStyle = UITableViewCellSelectionStyleBlue;
+            } else {
+                cell.textLabel.text = @"WARP Network Probe";
+                cell.detailTextLabel.text = @"";
+                cell.accessoryView = nil;
+                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+                cell.selectionStyle = UITableViewCellSelectionStyleBlue;
+            }
+            break;
+        }
         case LTSettingsSectionAbout: {
             if (indexPath.row == 0) {
                 cell.textLabel.text = @"App";
@@ -572,6 +771,28 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.section == LTSettingsSectionNetwork) {
+        if (indexPath.row == 1) {
+            [self runNetworkDiagnostics];
+        } else if (indexPath.row == 2) {
+            [self runWarpRegistrationTest];
+        } else {
+            [self runWarpProbe];
+        }
+        return;
+    }
+    if (indexPath.section == LTSettingsSectionPlayback && indexPath.row == 2) {
+        [self presentSleepTimerPicker];
+        return;
+    }
+    if (indexPath.section == LTSettingsSectionPlayback && indexPath.row == 3) {
+        [self.navigationController pushViewController:[[LTLyricsOffsetViewController alloc] init] animated:YES];
+        return;
+    }
+    if (indexPath.section == LTSettingsSectionPlayback && indexPath.row == 4) {
+        [self.navigationController pushViewController:[[LTHapticStrengthViewController alloc] init] animated:YES];
+        return;
+    }
     if (indexPath.section == LTSettingsSectionAbout && indexPath.row == 1) {
         [self handleVersionTap];
         return;

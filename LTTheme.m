@@ -6,7 +6,29 @@
 // so the value is spelled out and -userInterfaceStyle is called reflectively.
 static const NSInteger LTUserInterfaceStyleDark = 2;
 
+// Cached because every colour accessor here calls it, and the original walked
+// the window list, did two respondsToSelector: runtime probes and a
+// NSSelectorFromString lookup each time. The Home recents strip alone makes ~100
+// of these calls per rebuild. The probe only depends on the interface style,
+// which cannot change without a trait-collection change, so -refreshAppearance
+// is called from the trait-collection callbacks to invalidate it.
+static BOOL LTIsDarkCached = NO;
+static BOOL LTIsDarkCacheValid = NO;
+
 + (BOOL)isDark {
+    @synchronized (self) {
+        if (LTIsDarkCacheValid) return LTIsDarkCached;
+        LTIsDarkCached = [self resolveIsDark];
+        LTIsDarkCacheValid = YES;
+        return LTIsDarkCached;
+    }
+}
+
++ (void)refreshAppearance {
+    @synchronized (self) { LTIsDarkCacheValid = NO; }
+}
+
++ (BOOL)resolveIsDark {
     UITraitCollection *traits = nil;
     UIWindow *window = [[UIApplication sharedApplication] keyWindow];
     if (!window) {

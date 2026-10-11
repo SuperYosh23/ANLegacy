@@ -1,6 +1,5 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
-#import "LTModel.h"
 
 extern NSString *const LTAPIKey;
 extern NSString *const LTBrowserUserAgent;
@@ -58,6 +57,12 @@ extern NSString *const LTBrowserUserAgent;
 // the attribution string ("Source: LyricFind"). Falls back gracefully.
 - (void)fetchTimedLyricsForVideoId:(NSString *)videoId
                         completion:(void (^)(NSDictionary *result, NSError *error))completion;
+
+// Descriptive facts about a video for the player's General page. Yields a
+// dictionary that may contain title, uploader, channelId, viewCount, likeCount,
+// avatarURL and durationSeconds; absent keys mean the field was not returned.
+- (void)fetchVideoGeneralInfoForVideoId:(NSString *)videoId
+                              completion:(void (^)(NSDictionary *info, NSError *error))completion;
 
 - (NSString *)highResThumbnailURL:(NSString *)urlString;
 

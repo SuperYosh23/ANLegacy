@@ -29,6 +29,71 @@ static id LTPath(id root, id key, ...) {
     return current;
 }
 
+// Bounded depth-first search for the first occurrence of a key anywhere in a
+// parsed JSON tree.
+//
+// The InnerTube responses reach these values through deeply nested renderer
+// chains whose exact shape changes without notice, so a hardcoded key path would
+// be the first thing to break. Depth is capped both because the useful values sit
+// near the top and because this has to stay cheap on a 3GS.
+static id LTFindFirstValue(id root, NSString *key, NSInteger depth) {
+    if (depth <= 0 || !root) return nil;
+    if ([root isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *dict = root;
+        id direct = [dict objectForKey:key];
+        if (direct) return direct;
+        for (id sub in [dict allValues]) {
+            id found = LTFindFirstValue(sub, key, depth - 1);
+            if (found) return found;
+        }
+    } else if ([root isKindOfClass:[NSArray class]]) {
+        for (id sub in (NSArray *)root) {
+            id found = LTFindFirstValue(sub, key, depth - 1);
+            if (found) return found;
+        }
+    }
+    return nil;
+}
+
+// YouTube returns counts as strings ("19475837"), not numbers, so they are
+// reduced here for display.
+static NSString *LTFormatCount(id raw) {
+    if (![raw isKindOfClass:[NSString class]]) {
+        if ([raw respondsToSelector:@selector(stringValue)]) raw = [raw stringValue];
+        else return nil;
+    }
+    NSString *digits = [[(NSString *)raw stringByTrimmingCharactersInSet:
+                         [NSCharacterSet whitespaceAndNewlineCharacterSet]] copy];
+    if (!digits.length) return nil;
+    NSCharacterSet *nonNumeric = [[NSCharacterSet decimalDigitCharacterSet] invertedSet];
+    digits = [digits stringByReplacingOccurrencesOfString:@"," withString:@""];
+    if ([digits rangeOfCharacterFromSet:nonNumeric].location != NSNotFound) {
+        return nil;
+    }
+    unsigned long long n = [digits longLongValue];
+    if (n >= 1000000000ULL) return [NSString stringWithFormat:@"%.2fB", n / 1000000000.0];
+    if (n >= 1000000ULL)    return [NSString stringWithFormat:@"%.1fM", n / 1000000.0];
+    if (n >= 1000ULL)       return [NSString stringWithFormat:@"%.1fK", n / 1000.0];
+    return [NSString stringWithFormat:@"%llu", n];
+}
+
+static NSString *LTRunText(id node) {
+    if (![node isKindOfClass:[NSDictionary class]]) return nil;
+    NSString *simple = [node objectForKey:@"simpleText"];
+    if ([simple isKindOfClass:[NSString class]] && simple.length) return simple;
+    NSArray *runs = [node objectForKey:@"runs"];
+    if ([runs isKindOfClass:[NSArray class]]) {
+        NSMutableString *out = [NSMutableString string];
+        for (NSDictionary *run in runs) {
+            NSString *t = [run objectForKey:@"text"];
+            if ([t isKindOfClass:[NSString class]]) [out appendString:t];
+        }
+        if (out.length) return out;
+    }
+    return nil;
+}
+
+
 @interface LTYouTubeClient ()
 @property (nonatomic, strong) NSCache *imageCache;
 @property (nonatomic, strong) NSMutableDictionary *channelAvatarCache;
@@ -50,7 +115,13 @@ static id LTPath(id root, id key, ...) {
 - (id)init {
     self = [super init];
     if (self) {
+        // Artwork is decoded to full RGBA, so a single 1200x1200 entry is
+        // ~5.7MB. Unbounded, the cache is exactly the wrong thing to have on a
+        // 256MB 3GS: the OS purges it under pressure and every cell then pays
+        // for a synchronous decode from disk again. Budget it in pixels rather
+        // than entries so one huge image cannot quietly dominate.
         _imageCache = [[NSCache alloc] init];
+        _imageCache.totalCostLimit = 12 * 1024 * 1024;
         _channelAvatarCache = [NSMutableDictionary dictionary];
         _pendingChannelAvatars = [NSMutableDictionary dictionary];
         _pendingNameAvatars = [NSMutableDictionary dictionary];
@@ -60,8 +131,36 @@ static id LTPath(id root, id key, ...) {
 
 #pragma mark - Networking
 
+// Queue that delivers raw API responses off the main thread, so the JSON parse in
+// the completions below is not main-thread work. A private operation queue
+// rather than nil, which -sendAsynchronousRequest: marks nonnull.
+static NSOperationQueue *LTNetworkCallbackQueue(void) {
+    static NSOperationQueue *queue = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = [[NSOperationQueue alloc] init];
+        queue.maxConcurrentOperationCount = 4;
+        queue.name = @"com.legacymusic.network";
+    });
+    return queue;
+}
+
 - (void)postToHost:(NSString *)host path:(NSString *)path body:(NSDictionary *)body
         completion:(void (^)(id json, NSError *error))completion {
+    [self postToHost:host path:path body:body ingestingVisitorData:YES completion:completion];
+}
+
+// ingestingVisitorData must be NO for any request whose client differs from the
+// one the cached visitorData came from.
+//
+// The visitor token is issued per client, so a reply from the WEB client hands
+// back a token that is meaningless to the Android VR client. Harvesting it anyway
+// used to poison the shared cache: one comments fetch would swap the token, and
+// the following VR -player or -next request would go out carrying a WEB token and
+// come back empty, which surfaced as "No video information returned" on an
+// unrelated page.
+- (void)postToHost:(NSString *)host path:(NSString *)path body:(NSDictionary *)body
+ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))completion {
     NSString *urlString = [NSString stringWithFormat:@"https://%@/youtubei/v1/%@?key=%@&prettyPrint=false",
                            host, path, LTAPIKey];
     NSURL *url = [NSURL URLWithString:urlString];
@@ -81,20 +180,31 @@ static id LTPath(id root, id key, ...) {
     }
     [request setHTTPBody:payload];
 
-    [NSURLConnection sendAsynchronousRequest:request queue:[NSOperationQueue mainQueue]
+    [NSURLConnection sendAsynchronousRequest:request queue:LTNetworkCallbackQueue()
                            completionHandler:^(NSURLResponse *response, NSData *data, NSError *connectionError) {
         if (connectionError) {
-            if (completion) completion(nil, connectionError);
+            dispatch_async(dispatch_get_main_queue(), ^{ if (completion) completion(nil, connectionError); });
             return;
         }
-        NSError *parseError = nil;
-        id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:&parseError];
-        if (!obj) {
-            if (completion) completion(nil, parseError);
-            return;
-        }
-        [self ingestVisitorData:obj];
-        if (completion) completion(obj, nil);
+        // Parse off the main thread. A YouTube InnerTube search response is
+        // routinely several hundred KB, and NSJSONSerialization on iOS 6 is a
+        // slow recursive-descent parser allocating a container per value; this
+        // ran on the main thread for every search, browse and lyrics fetch.
+        dispatch_async(LTJSONQueue(), ^{
+            @autoreleasepool {
+                NSError *parseError = nil;
+                id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:&parseError];
+                // Everything that touches app state or UI comes back to main.
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (!obj) {
+                        if (completion) completion(nil, parseError);
+                        return;
+                    }
+                    if (ingest) [self ingestVisitorData:obj];
+                    if (completion) completion(obj, nil);
+                });
+            }
+        });
     }];
 }
 
@@ -1532,6 +1642,145 @@ static id LTPath(id root, id key, ...) {
     }];
 }
 
+// Tries each client context in turn until one returns videoDetails.
+- (void)playerDetailsForVideoId:(NSString *)videoId
+                       contexts:(NSArray *)contexts
+                          names:(NSArray *)names
+                           index:(NSUInteger)index
+                      completion:(void (^)(NSDictionary *details, NSError *error))completion {
+    if (index >= contexts.count) {
+        LTLog(@"GENERAL no client returned videoDetails videoId=%@", videoId);
+        if (completion) completion(nil, [self errorWithCode:3 message:@"No video information returned"]);
+        return;
+    }
+    NSString *name = [names objectAtIndex:index];
+    BOOL ingest = [name isEqualToString:@"ANDROID"] || [name isEqualToString:@"ANDROID_VR"];
+    NSDictionary *body = @{
+        @"context": [contexts objectAtIndex:index],
+        @"videoId": videoId,
+        @"racyCheckOk": @YES,
+        @"contentCheckOk": @YES,
+    };
+    __weak LTYouTubeClient *weakSelf = self;
+    [self postToHost:@"www.youtube.com" path:@"player" body:body ingestingVisitorData:ingest completion:^(id json, NSError *error) {
+        LTYouTubeClient *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        NSDictionary *details = LTPath(json, @"videoDetails", nil);
+        if ([details isKindOfClass:[NSDictionary class]]) {
+            LTLog(@"GENERAL videoDetails via %@ videoId=%@", name, videoId);
+            if (completion) completion(details, nil);
+            return;
+        }
+        LTLog(@"GENERAL client %@ unusable videoId=%@ status=%@ reason=%@",
+              name, videoId,
+              LTPath(json, @"playabilityStatus", @"status", nil) ?: @"?",
+              LTPath(json, @"playabilityStatus", @"reason", nil) ?: @"?");
+        [strongSelf playerDetailsForVideoId:videoId contexts:contexts names:names index:index + 1 completion:completion];
+    }];
+}
+
+#pragma mark - Video general information
+
+// Collects the descriptive facts about a video for the player's General page:
+// the original YouTube title, who uploaded it, view count, like count and the
+// uploader's channel.
+//
+// This needs two endpoints. -player carries videoDetails, which is where the view
+// count lives -- note that the existing -trackMetadataForVideoId: fetches this
+// same payload and discards viewCount. -next carries the like button and the
+// video owner, and neither appears in -player at all.
+//
+// The Android VR client is used for both because it already returns both halves;
+// the comment continuation endpoint only exists under WEB/MWEB, but that is not
+// needed here.
+//
+// Yields a dictionary that may contain any of: title, uploader, channelId,
+// viewCount, likeCount, avatarURL, durationSeconds. Missing fields are simply
+// absent rather than nil-filled, so the caller can show only what it got.
+- (void)fetchVideoGeneralInfoForVideoId:(NSString *)videoId
+                              completion:(void (^)(NSDictionary *info, NSError *error))completion {
+    if (!videoId.length) {
+        if (completion) completion(nil, [self errorWithCode:1 message:@"Missing video id"]);
+        return;
+    }
+    __weak LTYouTubeClient *weakSelf = self;
+
+    // The player endpoint is the one call that gets bot-blocked, and it is blocked
+    // per client: the VR context started returning playabilityStatus
+    // LOGIN_REQUIRED / "Sign in to confirm you're not a bot" while search, playback
+    // and lyrics carried on working. So -player is tried across a chain of clients
+    // and the first one that yields videoDetails wins, the same shape as the
+    // ANDROID -> ANDROID_VR -> IOS chain used for stream URLs.
+    //
+    // visitorData is harvested only from the ANDROID family. IOS and WEB issue
+    // their own tokens, and folding those into the shared cache is what previously
+    // broke unrelated VR requests.
+    NSArray *contexts = @[[self androidVRContext], [self androidContext], [self iosContext], [self webContext]];
+    NSArray *names = @[@"ANDROID_VR", @"ANDROID", @"IOS", @"WEB"];
+    [self playerDetailsForVideoId:videoId
+                        contexts:contexts
+                           names:names
+                            index:0
+                       completion:^(NSDictionary *details, NSError *error) {
+        LTYouTubeClient *strongSelf = weakSelf;
+        if (!strongSelf) return;
+
+        NSMutableDictionary *info = [NSMutableDictionary dictionary];
+        if ([details isKindOfClass:[NSDictionary class]]) {
+            NSString *title = [details objectForKey:@"title"];
+            if ([title isKindOfClass:[NSString class]] && title.length) info[@"title"] = title;
+
+            NSString *author = [details objectForKey:@"author"];
+            if ([author isKindOfClass:[NSString class]] && author.length) info[@"uploader"] = author;
+
+            NSString *channelId = [details objectForKey:@"channelId"];
+            if ([channelId isKindOfClass:[NSString class]] && channelId.length) info[@"channelId"] = channelId;
+
+            NSString *views = LTFormatCount([details objectForKey:@"viewCount"]);
+            if (views) info[@"viewCount"] = views;
+
+            NSString *seconds = [details objectForKey:@"lengthSeconds"];
+            if (seconds.length) info[@"durationSeconds"] = seconds;
+        }
+
+        NSDictionary *nextBody = @{
+            @"context": [strongSelf androidVRContext],
+            @"videoId": videoId,
+        };
+        [strongSelf postToHost:@"www.youtube.com" path:@"next" body:nextBody completion:^(id nextJSON, NSError *nextError) {
+            LTYouTubeClient *innerSelf = weakSelf;
+            if (!innerSelf) return;
+
+            if (nextJSON) {
+                NSDictionary *meta = LTFindFirstValue(nextJSON, @"videoMetadataRenderer", 14);
+                NSString *likes = LTFormatCount(LTPath(meta, @"likeButton", @"likeButtonRenderer", @"likeCount", nil));
+                if (likes) info[@"likeCount"] = likes;
+
+                NSDictionary *owner = LTFindFirstValue(nextJSON, @"videoOwnerRenderer", 14);
+                if ([owner isKindOfClass:[NSDictionary class]]) {
+                    NSString *ownerTitle = LTRunText([owner objectForKey:@"title"]);
+                    if (ownerTitle.length && !info[@"uploader"]) info[@"uploader"] = ownerTitle;
+                    NSString *browseId = LTPath(owner, @"navigationEndpoint", @"browseEndpoint", @"browseId", nil);
+                    if (browseId.length && !info[@"channelId"]) info[@"channelId"] = browseId;
+                    NSArray *thumbs = LTPath(owner, @"thumbnail", @"thumbnails", nil);
+                    NSString *avatar = [innerSelf largestThumbnailURLFromArray:thumbs];
+                    if (avatar) info[@"avatarURL"] = avatar;
+                }
+            }
+
+            if (!info.count && error) {
+                if (completion) completion(nil, error);
+                return;
+            }
+            // Always finish on the main thread; postToHost: already does, but the
+            // nested call makes that worth being explicit about.
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (completion) completion(info.count ? info : nil, info.count ? nil : (error ?: [strongSelf errorWithCode:3 message:@"No video information returned"]));
+            });
+        }];
+    }];
+}
+
 #pragma mark - Images
 
 static BOOL LTBorderRowUniform(const UInt8 *px, size_t W, size_t y,
@@ -1551,6 +1800,16 @@ static BOOL LTBorderColUniform(const UInt8 *px, size_t W, size_t x,
         if (abs(p[0] - ref[0]) > 18 || abs(p[1] - ref[1]) > 18 || abs(p[2] - ref[2]) > 18) return NO;
     }
     return YES;
+}
+
+// Cost in bytes for the artwork cache, so its totalCostLimit is actually
+// enforced: an NSCache ignores the limit entirely unless every entry is stored
+// with a cost. Assumes 4 bytes/pixel, the budget LTImageCacheBudget is set to
+// multiply out against.
+static NSUInteger LTImageCacheCost(UIImage *image) {
+    CGImageRef cg = image.CGImage;
+    if (!cg) return 1;
+    return CGImageGetWidth(cg) * CGImageGetHeight(cg) * 4;
 }
 
 // Removes uniform border padding YouTube pads onto some cover art so the
@@ -1621,6 +1880,136 @@ static UIImage *LTTrimmedArtworkImage(UIImage *image, BOOL allowCenterCrop) {
     return trimmed ?: image;
 }
 
+// Scales an image down so its long edge is at most maxPixel.
+//
+// WHY: the artwork cache held full-resolution YouTube covers -- 1200x1200
+// JPEGs of 700-800KB each, 31MB across 191 files on a test device. Decoding one
+// costs a 5.7MB RGBA allocation before anything else can happen to it. Moving
+// that to a background queue did not make it free: a 3GS has effectively one
+// core, so several decodes running concurrently starve the main thread and the
+// incoming tab stalls anyway.
+//
+// The result is what actually gets cached and what gets written back to disk, so
+// the cache shrinks toward ~1.6MB per entry as files are revisited, and the
+// large files already on disk are rewritten smaller for free.
+//
+// 640 covers the largest artwork the app ever draws (a full-width cover on a
+// 320pt-wide @2x screen), so this is not a visible quality trade.
+static UIImage *LTDownscaledImage(UIImage *image, CGFloat maxPixel) {
+    CGImageRef cg = image.CGImage;
+    if (!cg) return image;
+    size_t W = CGImageGetWidth(cg);
+    size_t H = CGImageGetHeight(cg);
+    CGFloat longest = (CGFloat)MAX(W, H);
+    if (longest <= maxPixel) return image;
+
+    CGFloat scale = maxPixel / longest;
+    size_t w = (size_t)MAX(1.0f, roundf((CGFloat)W * scale));
+    size_t h = (size_t)MAX(1.0f, roundf((CGFloat)H * scale));
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    if (!cs) return image;
+    CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, 0, cs,
+                                             kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+    CGColorSpaceRelease(cs);
+    if (!ctx) return image;
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationMedium);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), cg);
+    CGImageRef scaled = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    if (!scaled) return image;
+    UIImage *out = [UIImage imageWithCGImage:scaled];
+    CGImageRelease(scaled);
+    return out;
+}
+
+// Longest edge any decoded artwork is allowed to be.
+static const CGFloat kLTArtworkMaxPixel = 640.0f;
+
+// Queue for decode/downsample/trim work.
+//
+// Two decodes in flight rather than one. Serialising fixed the UI freeze, but it
+// also meant artwork appeared strictly one image at a time, which felt much
+// slower to look at. Two keeps some overlap so a screen's worth of thumbnails
+// fills in at a reasonable pace, while still bounding how much work can compete
+// with the main thread. (On iOS 6 the priority hint below is advisory: there is
+// no QoS scheduler that era, so bounding the count is what actually protects the
+// main thread here.)
+static dispatch_queue_t LTArtworkQueue(void) {
+    static dispatch_queue_t queue = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("com.legacymusic.artwork", DISPATCH_QUEUE_CONCURRENT);
+        dispatch_set_target_queue(queue, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_BACKGROUND, 0));
+    });
+    return queue;
+}
+
+// Caps how many artwork jobs run at once. Two was chosen by eye: enough that a
+// list of thumbnails fills in without feeling serialised, few enough that the
+// main thread is not competing with a dozen decodes.
+static dispatch_semaphore_t LTArtworkSlots(void) {
+    static dispatch_semaphore_t sem = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ sem = dispatch_semaphore_create(2); });
+    return sem;
+}
+
+// Disk paths whose artwork has already had the uniform-border trim applied.
+//
+// The trimmed image is what gets written back to disk, so re-reading it and
+// trimming again is pure waste: a malloc, a full-image RGBA resample and up to
+// four passes of per-pixel comparison, per image, on every load. Artwork paths
+// are content-addressed (an MD5 of the URL) so the contents of a given path never
+// change, which makes this safe to remember for the life of the process.
+static BOOL LTPathIsTrimmed(NSString *path) {
+    static NSMutableSet *trimmed = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ trimmed = [[NSMutableSet alloc] init]; });
+    @synchronized (trimmed) { return [trimmed containsObject:path]; }
+}
+
+static void LTMarkPathTrimmed(NSString *path) {
+    static NSMutableSet *trimmed = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ trimmed = [[NSMutableSet alloc] init]; });
+    @synchronized (trimmed) {
+        // Bounded: the cache can outlive a lot of browsing, and this is only ever
+        // an optimisation. When it overflows, start over rather than grow.
+        if (trimmed.count > 3000) [trimmed removeAllObjects];
+        [trimmed addObject:path];
+    }
+}
+
+// On-disk artwork is only rewritten when the cached file is a full-resolution
+// one. Re-encoding on every single hit cost a JPEG encode plus an atomic file
+// write per image per read, which is most of why a "disk hit" measured 400ms.
+static const unsigned long long kLTArtworkRewriteThreshold = 150 * 1024;
+
+// Queue for JSON response parsing.
+//
+// Serial at BACKGROUND priority, for the same reason as LTArtworkQueue: on a
+// single-core device a few hundred KB of JSON parsed on the main thread is a
+// visible freeze, and parsing is never user-initiated.
+static dispatch_queue_t LTJSONQueue(void) {
+    static dispatch_queue_t queue = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("com.legacymusic.json", DISPATCH_QUEUE_SERIAL);
+        dispatch_set_target_queue(queue, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_BACKGROUND, 0));
+    });
+    return queue;
+}
+
+// Loads artwork, hitting the in-memory cache, then the on-disk JPEG cache, then
+// the network.
+//
+// THREADING: the disk read, the JPEG decode and the border-trim scan all happen
+// on a background queue and the completion is always delivered on the main
+// queue. They used to run synchronously on the calling thread, which is almost
+// always the main thread. A memory-cache hit still completes synchronously, so
+// the common already-warm case (scrolling back through a list) keeps its
+// zero-latency behaviour and callers that care still see the image set by the
+// time this returns.
 - (void)loadImageWithURL:(NSString *)urlString
               completion:(void (^)(UIImage *image))completion {
     if (!urlString.length) {
@@ -1634,20 +2023,48 @@ static UIImage *LTTrimmedArtworkImage(UIImage *image, BOOL allowCenterCrop) {
         return;
     }
     NSString *diskPath = [self diskCachePathForURL:urlString];
-    UIImage *diskImage = [UIImage imageWithContentsOfFile:diskPath];
-    if (diskImage) {
-        LTLog(@"IMG disk-hit url=%@", urlString);
-        diskImage = LTTrimmedArtworkImage(diskImage, [urlString rangeOfString:@"i.ytimg.com"].location != NSNotFound);
-        [self.imageCache setObject:diskImage forKey:urlString];
-        if (completion) completion(diskImage);
-        return;
-    }
-    NSString *fallback = nil;
-    if ([urlString hasSuffix:@"maxresdefault.jpg"]) {
-        fallback = [urlString stringByReplacingOccurrencesOfString:@"maxresdefault.jpg"
-                                                        withString:@"sddefault.jpg"];
-    }
-    [self fetchImageAtURL:urlString fallbackURL:fallback diskPath:diskPath cacheKey:urlString completion:completion];
+    NSString *cacheKey = urlString;
+    BOOL centerCrop = [urlString rangeOfString:@"i.ytimg.com"].location != NSNotFound;
+    dispatch_async(LTArtworkQueue(), ^{
+        dispatch_semaphore_wait(LTArtworkSlots(), DISPATCH_TIME_FOREVER);
+        @autoreleasepool {
+            // TEMP instrumentation: see LTTabBarController -snapshotContentOfView.
+            CFAbsoluteTime tArt = CFAbsoluteTimeGetCurrent();
+            UIImage *diskImage = [UIImage imageWithContentsOfFile:diskPath];
+            if (diskImage) {
+                // Shrink only when the file on disk is still full-resolution, so this
+                // is a one-time cost per image rather than work on every read.
+                NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:diskPath error:nil];
+                BOOL oversized = [(NSNumber *)[attrs objectForKey:NSFileSize] unsignedLongLongValue] > kLTArtworkRewriteThreshold;
+                if (oversized) diskImage = LTDownscaledImage(diskImage, kLTArtworkMaxPixel);
+                if (!LTPathIsTrimmed(diskPath)) {
+                    diskImage = LTTrimmedArtworkImage(diskImage, centerCrop);
+                    LTMarkPathTrimmed(diskPath);
+                }
+                LTLog(@"TABPROF art disk %.0fx%.0f took=%.0fms%s", (double)diskImage.size.width,
+                      (double)diskImage.size.height, (CFAbsoluteTimeGetCurrent() - tArt) * 1000.0,
+                      oversized ? " (rewritten)" : "");
+                LTLog(@"IMG disk-hit url=%@", cacheKey);
+                [[self imageCache] setObject:diskImage forKey:cacheKey cost:LTImageCacheCost(diskImage)];
+                if (oversized) {
+                    // Self-heal: write the downscaled version back so the next read
+                    // decodes a small file instead of a full-size one.
+                    NSData *smaller = UIImageJPEGRepresentation(diskImage, 0.85);
+                    if (smaller.length) [smaller writeToFile:diskPath atomically:YES];
+                }
+                dispatch_async(dispatch_get_main_queue(), ^{ if (completion) completion(diskImage); });
+            } else {
+                NSString *fallback = nil;
+                if ([cacheKey hasSuffix:@"maxresdefault.jpg"]) {
+                    fallback = [cacheKey stringByReplacingOccurrencesOfString:@"maxresdefault.jpg"
+                                                                    withString:@"sddefault.jpg"];
+                }
+                // fetchImageAtURL: is NSURLConnection-based and already async.
+                [self fetchImageAtURL:cacheKey fallbackURL:fallback diskPath:diskPath cacheKey:cacheKey completion:completion];
+            }
+        }
+        dispatch_semaphore_signal(LTArtworkSlots());
+    });
 }
 
 - (void)fetchImageAtURL:(NSString *)urlString
@@ -1661,31 +2078,51 @@ static UIImage *LTTrimmedArtworkImage(UIImage *image, BOOL allowCenterCrop) {
     [request setValue:LTBrowserUserAgent forHTTPHeaderField:@"User-Agent"];
 
     void (^handleResponse)(NSData *, NSError *) = ^(NSData *data, NSError *connectionError) {
-        UIImage *image = nil;
-        if (!connectionError && data.length) image = [UIImage imageWithData:data];
-        BOOL usable = image && ([cacheKey rangeOfString:@"maxresdefault"].location == NSNotFound || image.size.width >= 200);
-        LTLog(@"ART fetch url=%@ len=%lu decoded=%dx%d usable=%d err=%@",
-              urlString,
-              (unsigned long)data.length,
-              image ? (int)image.size.width : 0,
-              image ? (int)image.size.height : 0,
-              usable ? 1 : 0,
-              connectionError ? connectionError.localizedDescription : @"none");
-        if (!usable) {
-            if (fallbackURL.length) {
-                [self fetchImageAtURL:fallbackURL fallbackURL:nil diskPath:diskPath cacheKey:cacheKey completion:completion];
-                return;
+        // Everything from here down is heavy: a full JPEG decode of a 1200x1200
+        // cover, a resample, a per-pixel border scan, a JPEG encode and a flash
+        // write. That is well over a second of CPU on a 3GS.
+        //
+        // THREADING: this used to run wherever the network callback landed, which
+        // on iOS 6 meant the main thread -- NSURLConnection takes a queue and the
+        // app passed the main one. That showed up as the UI freezing solid
+        // whenever a screen's artwork arrived (a measured 913ms main-thread
+        // stall), and because the artwork queue is serial it also blocked every
+        // other image load queued behind it.
+        //
+        // The work now always goes to LTArtworkQueue() no matter which path
+        // delivered the bytes, and only the caller's completion hops back to main.
+        // Everything in here is safe off-main: the cache is an NSCache, and the
+        // only UIKit-facing object, completion, is deferred.
+        dispatch_async(LTArtworkQueue(), ^{
+            @autoreleasepool {
+                UIImage *image = nil;
+                if (!connectionError && data.length) image = [UIImage imageWithData:data];
+                BOOL usable = image && ([cacheKey rangeOfString:@"maxresdefault"].location == NSNotFound || image.size.width >= 200);
+                LTLog(@"ART fetch url=%@ len=%lu decoded=%dx%d usable=%d err=%@",
+                      urlString,
+                      (unsigned long)data.length,
+                      image ? (int)image.size.width : 0,
+                      image ? (int)image.size.height : 0,
+                      usable ? 1 : 0,
+                      connectionError ? connectionError.localizedDescription : @"none");
+                if (!usable) {
+                    if (fallbackURL.length) {
+                        [self fetchImageAtURL:fallbackURL fallbackURL:nil diskPath:diskPath cacheKey:cacheKey completion:completion];
+                        return;
+                    }
+                    dispatch_async(dispatch_get_main_queue(), ^{ if (completion) completion(nil); });
+                    return;
+                }
+                image = LTDownscaledImage(image, kLTArtworkMaxPixel);
+                image = LTTrimmedArtworkImage(image, [cacheKey rangeOfString:@"i.ytimg.com"].location != NSNotFound);
+                [[self imageCache] setObject:image forKey:cacheKey cost:LTImageCacheCost(image)];
+                NSData *encoded = UIImageJPEGRepresentation(image, 0.85);
+                if (encoded) [encoded writeToFile:diskPath atomically:YES];
+                // Always call completion on the main thread so UI updates work
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (completion) completion(image);
+                });
             }
-            if (completion) completion(nil);
-            return;
-        }
-        image = LTTrimmedArtworkImage(image, [cacheKey rangeOfString:@"i.ytimg.com"].location != NSNotFound);
-        [self.imageCache setObject:image forKey:cacheKey];
-        NSData *encoded = UIImageJPEGRepresentation(image, 0.85);
-        if (encoded) [encoded writeToFile:diskPath atomically:YES];
-        // Always call completion on the main thread so UI updates work
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (completion) completion(image);
         });
     };
 
@@ -1826,18 +2263,44 @@ static UIImage *LTTrimmedArtworkImage(UIImage *image, BOOL allowCenterCrop) {
     // i.ytimg.com paths are left alone: sddefault is already disk-cached from
     // list browsing and trims to a clean square, while maxresdefault fetches
     // proved unreliable on device.
+    //
+    // Nothing to rewrite means return the input untouched: that is the common
+    // case (any URL without an =wNN-hNN or /wNN-hNN segment), and this runs on
+    // every cell dequeue. Caching the rest is worth it because the alternative is
+    // a mutable copy, a two-element array literal and two full regex replacement
+    // passes per call.
+    if ([urlString rangeOfString:@"-h"].location == NSNotFound) return urlString;
+
+    static NSCache *cache = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cache = [[NSCache alloc] init];
+        cache.countLimit = 500;
+    });
+    NSString *hit = [cache objectForKey:urlString];
+    if (hit) return hit;
+
+    // The patterns are compiled once. Building an NSRegularExpression is an ICU
+    // compile, and this runs for every cell dequeue.
+    static NSRegularExpression *querySize = nil;   // =w1200-h1200
+    static NSRegularExpression *pathSize = nil;    // /w1200-h1200
+    static dispatch_once_t regexOnce;
+    dispatch_once(&regexOnce, ^{
+        querySize = [NSRegularExpression regularExpressionWithPattern:@"=w\\d+-h\\d+" options:0 error:nil];
+        pathSize = [NSRegularExpression regularExpressionWithPattern:@"/w\\d+-h\\d+" options:0 error:nil];
+    });
     NSMutableString *result = [urlString mutableCopy];
-    NSArray *patterns = @[
-        @[@"=w\\d+-h\\d+", @"=w1200-h1200"],
-        @[@"/w\\d+-h\\d+", @"/w1200-h1200"],
-    ];
-    for (NSArray *pair in patterns) {
-        NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:[pair objectAtIndex:0]
-                                                                               options:0 error:nil];
+    NSArray *regexes = @[ querySize ?: [NSNull null], pathSize ?: [NSNull null] ];
+    NSArray *templates = @[ @"=w1200-h1200", @"/w1200-h1200" ];
+    for (NSUInteger i = 0; i < 2; i++) {
+        NSRegularExpression *regex = [regexes objectAtIndex:i];
+        if (regex == (id)[NSNull null]) continue;
         [regex replaceMatchesInString:result options:0 range:NSMakeRange(0, result.length)
-                         withTemplate:[pair objectAtIndex:1]];
+                         withTemplate:[templates objectAtIndex:i]];
     }
-    return result;
+    NSString *out = [result copy];
+    [cache setObject:out forKey:urlString];
+    return out;
 }
 
 - (LTBrowseKind)kindForBrowseId:(NSString *)browseId {

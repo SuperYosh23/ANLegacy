@@ -2,6 +2,10 @@
 #import "LTYouTubeClient.h"
 #import "LTPlaylistStore.h"
 #import "LTLog.h"
+// For LTTempDirectory(), where the downloaded track is staged before playback.
+#import "LTFilePaths.h"
+// For isfinite(), used to keep NaN out of the now-playing dictionary.
+#import <math.h>
 #import <MediaPlayer/MediaPlayer.h>
 
 NSString *const LTPlayerTrackDidChangeNotification = @"LTPlayerTrackDidChangeNotification";
@@ -28,6 +32,7 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
 @property (nonatomic, assign) NSInteger streamHTTPStatus;
 @property (nonatomic, assign) NSInteger audioBitrateKbps;
 @property (nonatomic, strong) NSTimer *statsTimer;
+@property (nonatomic, strong) NSTimer *nowPlayingTimer;
 @property (nonatomic, assign) NSTimeInterval statsBaseTime;
 @end
 
@@ -102,14 +107,31 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
 - (NSTimeInterval)playerDuration {
     if (self.moviePlayer) {
         CMTime t = self.moviePlayer.currentItem.duration;
-        return CMTIME_IS_NUMERIC(t) ? CMTimeGetSeconds(t) : 0.0;
+        if (!CMTIME_IS_NUMERIC(t)) return 0.0;
+        NSTimeInterval seconds = CMTimeGetSeconds(t);
+        return isfinite(seconds) ? seconds : 0.0;
     }
-    return self.audioPlayer.duration;
+    NSTimeInterval duration = self.audioPlayer.duration;
+    return isfinite(duration) ? duration : 0.0;
 }
 
+// NOTE: unlike -playerDuration this used to call CMTimeGetSeconds unguarded.
+// Before an AVPlayerItem is ready, -currentTime is kCMTimeInvalid, and
+// CMTimeGetSeconds on an invalid time returns NaN rather than 0. That NaN then
+// flowed straight into MPNowPlayingInfoPropertyElapsedPlaybackTime (and into
+// statsBaseTime), and a non-finite value handed to the now-playing daemon
+// destabilises the lock screen -- which showed up as Springboard dying on the
+// first track of a session, depending purely on whether the player had finished
+// setting up yet.
 - (NSTimeInterval)playerCurrentTime {
-    if (self.moviePlayer) return CMTimeGetSeconds(self.moviePlayer.currentTime);
-    return self.audioPlayer.currentTime;
+    if (self.moviePlayer) {
+        CMTime t = self.moviePlayer.currentTime;
+        if (!CMTIME_IS_NUMERIC(t)) return 0.0;
+        NSTimeInterval seconds = CMTimeGetSeconds(t);
+        return isfinite(seconds) ? seconds : 0.0;
+    }
+    NSTimeInterval current = self.audioPlayer.currentTime;
+    return isfinite(current) ? current : 0.0;
 }
 
 - (void)playerSeekToTime:(NSTimeInterval)time {
@@ -215,6 +237,7 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
     self.statsBaseTime = [self playerCurrentTime];
     [self startActivePlayer];
     [self updateNowPlayingInfo];
+    [self startNowPlayingTimer];
     BOOL keepAwake = [[NSUserDefaults standardUserDefaults] boolForKey:@"LTKeepAwake"];
     [[UIApplication sharedApplication] setIdleTimerDisabled:keepAwake];
     [[NSNotificationCenter defaultCenter] postNotificationName:LTPlayerStateDidChangeNotification object:self];
@@ -223,9 +246,35 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
 - (void)pausePlayback {
     [self commitStatsDelta];
     [self pauseActivePlayer];
+    [self stopNowPlayingTimer];
     [self updateNowPlayingInfo];
     [[UIApplication sharedApplication] setIdleTimerDisabled:NO];
     [[NSNotificationCenter defaultCenter] postNotificationName:LTPlayerStateDidChangeNotification object:self];
+}
+
+// The lock screen and Control Center only advance the scrubber while the app
+// keeps pushing elapsed time; without this the progress bar sits still and can
+// stay hidden until something else (a pause) triggers a fresh update.
+- (void)startNowPlayingTimer {
+    if (self.nowPlayingTimer) return;
+    self.nowPlayingTimer = [NSTimer scheduledTimerWithTimeInterval:1.0
+                                                          target:self
+                                                        selector:@selector(nowPlayingTick:)
+                                                        userInfo:nil
+                                                         repeats:YES];
+}
+
+- (void)stopNowPlayingTimer {
+    [self.nowPlayingTimer invalidate];
+    self.nowPlayingTimer = nil;
+}
+
+- (void)nowPlayingTick:(NSTimer *)timer {
+    if (![self playerIsPlaying]) {
+        [self stopNowPlayingTimer];
+        return;
+    }
+    [self updateNowPlayingInfo];
 }
 
 - (void)updateNowPlayingInfo {
@@ -242,9 +291,19 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
     if (dur > 0) {
         [info setObject:@(dur) forKey:MPMediaItemPropertyPlaybackDuration];
     }
-    [info setObject:@([self playerCurrentTime]) forKey:MPNowPlayingInfoPropertyElapsedPlaybackTime];
+    // Defence in depth: whatever the getters return, nothing non-finite and
+    // nothing past the duration reaches the now-playing daemon. A NaN or an
+    // elapsed time beyond the track length is the input that makes Springboard's
+    // lock screen misbehave, and this dictionary is read by another process.
+    NSTimeInterval elapsed = [self playerCurrentTime];
+    if (isfinite(elapsed) && elapsed >= 0) {
+        if (dur > 0 && elapsed > dur) elapsed = dur;
+        [info setObject:@(elapsed) forKey:MPNowPlayingInfoPropertyElapsedPlaybackTime];
+    }
     [info setObject:@([self playerIsPlaying] ? 1.0 : 0.0) forKey:MPNowPlayingInfoPropertyPlaybackRate];
-    [info setObject:@(self.currentIndex) forKey:MPNowPlayingInfoPropertyPlaybackQueueIndex];
+    if (self.currentIndex >= 0) {
+        [info setObject:@(self.currentIndex) forKey:MPNowPlayingInfoPropertyPlaybackQueueIndex];
+    }
     [info setObject:@((NSInteger)self.queue.count) forKey:MPNowPlayingInfoPropertyPlaybackQueueCount];
     if (self.nowPlayingArtwork) {
         [info setObject:self.nowPlayingArtwork forKey:MPMediaItemPropertyArtwork];
@@ -417,9 +476,40 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
     [[LTYouTubeClient sharedClient] loadImageWithURL:artURL completion:^(UIImage *image) {
         LTPlayerController *strongSelf = weakSelf;
         if (!strongSelf || !image) return;
-        strongSelf.nowPlayingArtwork = [[MPMediaItemArtwork alloc] initWithImage:image];
+        // Shrink before handing it to MediaPlayer. This dictionary is consumed by
+        // the now-playing daemon and rendered by the lock screen, i.e. by
+        // SpringBoard in another process, so the image is no longer ours to
+        // budget. Artwork arrives at up to 640x640 (~1.6MB decoded); 256px is
+        // ample for a lock screen at any real size and is ~16x less memory for
+        // the process doing the rendering.
+        UIImage *small = [[LTPlayerController class] downscaledArtwork:image];
+        strongSelf.nowPlayingArtwork = [[MPMediaItemArtwork alloc] initWithImage:small];
         [strongSelf updateNowPlayingInfo];
     }];
+}
+
++ (UIImage *)downscaledArtwork:(UIImage *)image {
+    CGImageRef cg = image.CGImage;
+    if (!cg) return image;
+    CGFloat longest = (CGFloat)MAX(CGImageGetWidth(cg), CGImageGetHeight(cg));
+    if (longest <= 256.0f) return image;
+    CGFloat scale = 256.0f / longest;
+    size_t w = (size_t)MAX(1.0f, roundf((CGFloat)CGImageGetWidth(cg) * scale));
+    size_t h = (size_t)MAX(1.0f, roundf((CGFloat)CGImageGetHeight(cg) * scale));
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    if (!cs) return image;
+    CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, 0, cs,
+                                             kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+    CGColorSpaceRelease(cs);
+    if (!ctx) return image;
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationMedium);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), cg);
+    CGImageRef scaled = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    if (!scaled) return image;
+    UIImage *out = [UIImage imageWithCGImage:scaled];
+    CGImageRelease(scaled);
+    return out;
 }
 
 - (void)loadCurrentTrack {

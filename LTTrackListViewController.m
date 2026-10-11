@@ -1,5 +1,6 @@
 #import <QuartzCore/QuartzCore.h>
 #import "LTTrackListViewController.h"
+#import "LTPeekCoordinator.h"
 #import "LTYouTubeClient.h"
 #import "LTMediaCell.h"
 #import "LTGraphics.h"
@@ -20,6 +21,7 @@
 @property (nonatomic, copy) NSString *browseId;
 @property (nonatomic, assign) LTBrowseKind kind;
 @property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, strong) LTPeekCoordinator *trackListPeek;
 @property (nonatomic, strong) NSMutableArray *tracks;
 @property (nonatomic, strong) NSDictionary *info;
 @property (nonatomic, strong) UIImageView *artworkImageView;
@@ -74,6 +76,13 @@
     ];
 
     [self loadContent];
+    // Peek any song row's artwork large; nothing opens on a full press.
+    __weak LTTrackListViewController *peekSelf = self;
+    self.trackListPeek = [LTPeekCoordinator songArtworkPeekForTableView:self.tableView
+                                                      owner:self
+                                            songAtIndexPath:^LTTrack *(NSIndexPath *indexPath) {
+        return [peekSelf peekSongAtIndexPath:indexPath];
+    }];
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
@@ -448,6 +457,12 @@
         [self updateDownloadState];
         return;
     }
+}
+- (LTTrack *)peekSongAtIndexPath:(NSIndexPath *)indexPath {
+    NSArray *rows = self.tracks;
+    if ((NSUInteger)indexPath.row >= rows.count) return nil;
+    id item = [rows objectAtIndex:(NSUInteger)indexPath.row];
+    return [item isKindOfClass:[LTTrack class]] ? (LTTrack *)item : nil;
 }
 
 @end

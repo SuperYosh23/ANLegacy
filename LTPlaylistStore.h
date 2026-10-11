@@ -46,6 +46,11 @@ extern NSString *const LTRecentsDidChangeNotification;
 - (void)recordTrackPlay:(LTTrack *)track;
 - (void)recordListenedSeconds:(NSTimeInterval)seconds forTrack:(LTTrack *)track;
 - (void)clearListeningStats;
+
+// Writes any pending listening-stats changes to disk now. Writes are otherwise
+// debounced by a couple of seconds; call this when the app is about to lose the
+// foreground so a backgrounded or killed app cannot lose the last few seconds.
+- (void)flushListeningStats;
 - (NSArray *)mostPlayedTracks;
 - (NSArray *)topArtists;
 - (NSTimeInterval)totalListeningTime;
