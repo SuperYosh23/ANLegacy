@@ -10,6 +10,25 @@
 #import "LTHaptics.h"
 #import <math.h>
 #import <AudioToolbox/AudioToolbox.h>
+
+// Height of the blue gradient bar across the top of the LCD. Everything that
+// draws inside the LCD is laid out below this, so the bar is never covered.
+static const CGFloat LTiPodTitleBarHeight = 20.0f;
+
+// The bar's gradient, sampled from the classic iPod chrome: a very light blue
+// fading down to a muted slate. Named colours so the intent stays readable.
+static const CGFloat LTiPodBarTopR = 0.878f;     // #e0eef8
+static const CGFloat LTiPodBarTopG = 0.933f;
+static const CGFloat LTiPodBarTopB = 0.973f;
+static const CGFloat LTiPodBarBottomR = 0.584f;  // #95abbf
+static const CGFloat LTiPodBarBottomG = 0.671f;
+static const CGFloat LTiPodBarBottomB = 0.749f;
+
+// Ink for the title text and the play/pause + battery glyphs. Dark slate, which
+// reads clearly against both ends of the gradient above.
+static UIColor *LTiPodBarInkColor(void) {
+    return [UIColor colorWithRed:0.15f green:0.22f blue:0.31f alpha:1.0f];
+}
 #import <dlfcn.h>
 #import <MediaPlayer/MediaPlayer.h>
 
@@ -264,7 +283,9 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     CGFloat gx = 0.0f;
     CGFloat gs = MIN(11.0f, h - 8.0f);
     if (gs < 4.0f) gs = 4.0f;
-    [[UIColor whiteColor] setFill];
+    // Slate rather than white: the bar behind these glyphs is now a pale
+    // gradient, and white on #e0eef8 is effectively invisible.
+    [LTiPodBarInkColor() setFill];
     if (_playing) {
         UIBezierPath *pause = [UIBezierPath bezierPath];
         [pause appendPath:[UIBezierPath bezierPathWithRect:CGRectMake(gx, cy - gs / 2.0f, gs * 0.32f, gs)]];
@@ -287,13 +308,13 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
 
     UIBezierPath *shell = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(bx, by, bw, bh)
                                                       cornerRadius:1.6f];
-    [[UIColor colorWithWhite:1.0f alpha:0.95f] setStroke];
+    [LTiPodBarInkColor() setStroke];
     shell.lineWidth = 1.0f;
     [shell stroke];
 
     UIBezierPath *nub = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(bx + bw + 0.5f, cy - 2.0f, 1.6f, 4.0f)
                                                     cornerRadius:0.8f];
-    [[UIColor colorWithWhite:1.0f alpha:0.95f] setFill];
+    [LTiPodBarInkColor() setFill];
     [nub fill];
 
     float level = [UIDevice currentDevice].batteryLevel;
@@ -303,7 +324,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
         UIBezierPath *fillPath =
             [UIBezierPath bezierPathWithRoundedRect:CGRectMake(bx + 1.5f, by + 1.5f, inner, bh - 3.0f)
                                         cornerRadius:0.8f];
-        [[UIColor whiteColor] setFill];
+        [LTiPodBarInkColor() setFill];
         [fillPath fill];
     }
 }
@@ -311,6 +332,31 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
 @end
 
 // ------------------------------------------------------------------ Main ----
+
+@interface LTiPodTitleBarView : UIView
+@end
+
+@implementation LTiPodTitleBarView
+
+- (void)drawRect:(CGRect)rect {
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    if (!ctx) return;
+    CGFloat colors[8] = {
+        LTiPodBarTopR, LTiPodBarTopG, LTiPodBarTopB, 1.0f,
+        LTiPodBarBottomR, LTiPodBarBottomG, LTiPodBarBottomB, 1.0f,
+    };
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, colors, NULL, 2);
+    if (gradient) {
+        CGContextDrawLinearGradient(ctx, gradient,
+                                    CGPointMake(0.0f, 0.0f),
+                                    CGPointMake(0.0f, rect.size.height), 0);
+        CGGradientRelease(gradient);
+    }
+    CGColorSpaceRelease(space);
+}
+
+@end
 
 @interface LTiPodViewController () <LTiPodWheelDelegate>
 @property (nonatomic, strong) UIView *screenPanel;    // black plastic bezel around LCD
@@ -507,16 +553,22 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
 
 #pragma mark - Title bar (inside the LCD)
 
+// Draws the bar's background gradient. A dedicated view rather than a CAGradient
+// layer so it works identically back to iOS 6, where CAGradientLayer's
+// locations/colors behave differently and needs more scaffolding than it saves.
+
 - (void)buildTitleBarInHost {
-    // The bar itself is a plain blue view: the label and the status indicators
-    // are transparent overlays, so neither can leave a white gap in the bar.
-    self.titleBarView = [[UIView alloc] initWithFrame:CGRectZero];
-    self.titleBarView.backgroundColor = [UIColor colorWithRed:0.13f green:0.32f blue:0.58f alpha:1.0f];
+    // The bar draws its own gradient; the label and status indicators are
+    // transparent overlays on top of it, so neither can leave a flat gap.
+    self.titleBarView = [[LTiPodTitleBarView alloc] initWithFrame:CGRectZero];
+    self.titleBarView.backgroundColor = [UIColor clearColor];
+    self.titleBarView.opaque = NO;
     [self.listHost addSubview:self.titleBarView];
 
     self.titleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     self.titleLabel.backgroundColor = [UIColor clearColor];
-    self.titleLabel.textColor = [UIColor whiteColor];
+    // Slate, to stay legible on the pale gradient.
+    self.titleLabel.textColor = LTiPodBarInkColor();
     self.titleLabel.font = [UIFont boldSystemFontOfSize:12.0f];
     self.titleLabel.textAlignment = NSTextAlignmentLeft;
     [self.listHost addSubview:self.titleLabel];
@@ -530,9 +582,15 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
 - (void)layoutTitleBarInHost {
     CGRect host = self.listHost.bounds;
     CGFloat statusW = 40.0f;
-    self.titleBarView.frame = CGRectMake(0.0f, 0.0f, host.size.width, 20.0f);
-    self.titleStatusView.frame = CGRectMake(host.size.width - statusW, 0.0f, statusW - 4.0f, 20.0f);
-    self.titleLabel.frame = CGRectMake(6.0f, 0.0f, host.size.width - statusW - 10.0f, 20.0f);
+    self.titleBarView.frame = CGRectMake(0.0f, 0.0f, host.size.width, LTiPodTitleBarHeight);
+    self.titleStatusView.frame = CGRectMake(host.size.width - statusW, 0.0f, statusW - 4.0f, LTiPodTitleBarHeight);
+    self.titleLabel.frame = CGRectMake(6.0f, 0.0f, host.size.width - statusW - 10.0f, LTiPodTitleBarHeight);
+    // Pans and lists are added as siblings after the bar is created, so keep the
+    // bar (and its overlays) on top no matter what else was added since. This is
+    // a belt-and-braces guard on top of laying content out below the bar.
+    [self.listHost bringSubviewToFront:self.titleBarView];
+    [self.listHost bringSubviewToFront:self.titleLabel];
+    [self.listHost bringSubviewToFront:self.titleStatusView];
 }
 
 - (void)setLCDTitle:(NSString *)title {
@@ -777,7 +835,10 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
 }
 
 - (void)slideToPane:(LTiPodPane *)pane forward:(BOOL)forward {
-    CGRect b = self.listHost.bounds;
+    // Slide within the content area only. Using the full host rect here made the
+    // incoming pane cover the title bar, so the bar vanished on every screen
+    // change.
+    CGRect b = [self contentRectInHost];
     if (CGRectIsEmpty(b)) { [self presentPane:pane]; return; }
 
     [self prepareForListPane:pane];
@@ -961,12 +1022,24 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
 }
 
 - (void)layoutContent {
-    CGRect host = self.listHost.bounds;
-    CGFloat top = 20.0f; // below the title bar
-    CGRect content = CGRectMake(0, top, host.size.width, host.size.height - top);
+    CGRect content = [self contentRectInHost];
     self.listView.frame = content;
     self.nowPlayingView.frame = content;
     self.searchView.frame = content;
+    // Re-assert the bar's z-order and frame: panes are added as siblings after
+    // it, and layoutTitleBarInHost: also brings it back to the front.
+    [self layoutTitleBarInHost];
+}
+
+// The area below the title bar where lists, search and now-playing live.
+//
+// Everything that occupies the LCD must use this rect rather than the whole
+// host: panes are added as siblings of the title bar inside listHost, so a pane
+// sized to the full host is drawn *over* the bar and hides it. The bar is 20pt.
+- (CGRect)contentRectInHost {
+    CGRect host = self.listHost.bounds;
+    CGFloat top = LTiPodTitleBarHeight;
+    return CGRectMake(0.0f, top, host.size.width, host.size.height - top);
 }
 
 #pragma mark - Actions
