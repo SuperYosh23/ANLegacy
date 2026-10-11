@@ -27,6 +27,25 @@ extern NSString *const LTRecentsDidChangeNotification;
 - (NSString *)baseDirectory;
 - (NSString *)audioDirectory;
 - (NSString *)artDirectory;
+- (NSString *)lyricsDirectory;
+
+// --- Lyrics cache -------------------------------------------------------------
+// Lyrics are stored one JSON file per video id so they survive relaunches and
+// work with no network at all. A "no lyrics for this song" answer is cached too
+// (as an empty dictionary), otherwise an offline track would re-attempt a fetch
+// on every single play and always fail.
+
+// Returns the cached payload for videoId, or nil when nothing is cached yet.
+- (NSDictionary *)cachedLyricsForVideoId:(NSString *)videoId;
+
+// Stores a fetch result. Pass nil or an empty dictionary to record "none".
+- (void)cacheLyrics:(NSDictionary *)payload forVideoId:(NSString *)videoId;
+
+// Removes all cached lyrics.
+- (void)clearLyricsCache;
+
+// Bytes used by the lyrics cache, for the storage screen.
+- (unsigned long long)lyricsCacheSize;
 
 - (LTLocalPlaylist *)createPlaylistWithName:(NSString *)name;
 - (void)deletePlaylist:(LTLocalPlaylist *)playlist;

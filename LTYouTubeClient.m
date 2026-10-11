@@ -6,6 +6,10 @@
 NSString *const LTAPIKey = @"AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
 NSString *const LTBrowserUserAgent = @"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
 
+// Narrower than this and the image is YouTube's "missing artwork" placeholder
+// (120x90) rather than real cover art. See loadArtworkFromCandidates:.
+const NSInteger kMinUsableArtworkWidth = 400;
+
 NSString *const LTYouTubeDomain = @"LTYouTube";
 
 static id LTPath(id root, id key, ...) {
@@ -2141,6 +2145,41 @@ static dispatch_queue_t LTJSONQueue(void) {
     }
 }
 
+// Walk a list of candidate artwork URLs, best first, and deliver the first one
+// that is genuinely large enough.
+//
+// This exists because a missing YouTube "maxresdefault" is not an error: it
+// answers HTTP 404 with a valid 120x90 JPEG. Decoding succeeds, so naive code
+// happily displays a blurry thumbnail. Anything narrower than
+// kMinUsableArtworkWidth is treated as a placeholder and the next candidate is
+// tried.
+- (void)loadArtworkFromCandidates:(NSArray *)urls
+                              index:(NSUInteger)index
+                        completion:(void (^)(UIImage *image))completion {
+    if (index >= [urls count]) {
+        if (completion) completion(nil);
+        return;
+    }
+    NSString *url = [urls objectAtIndex:index];
+    __weak LTYouTubeClient *weakSelf = self;
+    [self loadImageWithURL:url completion:^(UIImage *image) {
+        LTYouTubeClient *strongSelf = weakSelf;
+        if (!image) {
+            [strongSelf loadArtworkFromCandidates:urls index:index + 1 completion:completion];
+            return;
+        }
+        if (image.size.width < (CGFloat)kMinUsableArtworkWidth && index + 1 < [urls count]) {
+            // Placeholder (or unusually small): try a better one. Do not cache
+            // this image under the higher-quality URL, or we would keep
+            // rediscovering the placeholder on every launch.
+            LTLog(@"ART placeholder %dx%d from %@, trying next", (int)image.size.width, (int)image.size.height, url);
+            [strongSelf loadArtworkFromCandidates:urls index:index + 1 completion:completion];
+            return;
+        }
+        if (completion) completion(image);
+    }];
+}
+
 - (NSString *)diskCachePathForURL:(NSString *)urlString {
     NSString *dir = [[LTPlaylistStore sharedStore] artDirectory];
     uint8_t digest[CC_MD5_DIGEST_LENGTH];
@@ -2258,11 +2297,29 @@ static dispatch_queue_t LTJSONQueue(void) {
     return ([url isKindOfClass:[NSString class]] && url.length) ? url : nil;
 }
 
+// Upgrade a thumbnail URL to the largest variant that is actually available.
+//
+// YouTube serves exactly one size per name:
+//   sddefault       640x480  (what list browsing uses, and what we ship today)
+//   hqdefault       480x360  (always present)
+//   maxresdefault  1280x720  (ABSENT for many videos -- ~3 in 8 in a sample)
+//
+// maxresdefault is the sharp one and is what the lock screen needs, but a
+// missing maxres returns HTTP 404 with a 120x90 placeholder body, so a naive
+// upgrade silently ships a blurry image -- which is why this previously looked
+// "unreliable" and was skipped. The fix is not to avoid maxres but to detect
+// the placeholder and fall back: LTLoadArtworkAtQuality does that, and only
+// accepts a fetched image once it is at least kMinUsableArtWidth pixels wide.
+//
+// For non-i.ytimg URLs (lh3/ggpht avatars, which already carry a =wNNN-hNNN
+// size parameter) just widen the existing size to the largest we ask for.
 - (NSString *)highResThumbnailURL:(NSString *)urlString {
     if (![urlString isKindOfClass:[NSString class]] || urlString.length < 8) return urlString;
-    // i.ytimg.com paths are left alone: sddefault is already disk-cached from
-    // list browsing and trims to a clean square, while maxresdefault fetches
-    // proved unreliable on device.
+    // This only widens URLs that carry an explicit size parameter. Plain
+    // i.ytimg.com URLs (".../sddefault.jpg") name their own size and are left
+    // alone here -- artworkURLsForTrack: is what builds the real size ladder for
+    // those, because a missing maxresdefault answers 404 with a 120x90
+    // placeholder that has to be detected rather than trusted.
     //
     // Nothing to rewrite means return the input untouched: that is the common
     // case (any URL without an =wNN-hNN or /wNN-hNN segment), and this runs on
@@ -2301,6 +2358,36 @@ static dispatch_queue_t LTJSONQueue(void) {
     NSString *out = [result copy];
     [cache setObject:out forKey:urlString];
     return out;
+}
+
+// Candidate URLs for artwork, best first. Callers walk this until one yields a
+// large-enough image. Exposed so the now-playing path can prefer quality while
+// list cells keep using the cheap already-cached size.
+- (NSArray *)artworkURLsForTrack:(LTTrack *)track {
+    NSMutableArray *urls = [NSMutableArray array];
+    NSString *base = track.thumbnailURL;
+    if (![base isKindOfClass:[NSString class]] || base.length < 8) return urls;
+
+    NSString *wide = [self highResThumbnailURL:base];
+    if ([wide isKindOfClass:[NSString class]] && wide.length) [urls addObject:wide];
+
+    // i.ytimg.com named sizes, in descending preference.
+    if ([base rangeOfString:@"i.ytimg.com"].location != NSNotFound &&
+        [base rangeOfString:@"/vi/"].location != NSNotFound) {
+        NSRange last = [base rangeOfString:@"/vi/" options:NSBackwardsSearch];
+        if (last.location != NSNotFound) {
+            NSString *prefix = [base substringToIndex:last.location + last.length];
+            NSString *vid = [base substringFromIndex:last.location + last.length];
+            // Strip any trailing /sddefault.jpg etc.
+            NSRange slash = [vid rangeOfString:@"/" options:NSBackwardsSearch];
+            if (slash.location != NSNotFound) vid = [vid substringToIndex:slash.location];
+            for (NSString *name in @[ @"maxresdefault.jpg", @"hqdefault.jpg", @"sddefault.jpg" ]) {
+                NSString *candidate = [NSString stringWithFormat:@"%@%@/%@", prefix, vid, name];
+                if (![urls containsObject:candidate]) [urls addObject:candidate];
+            }
+        }
+    }
+    return urls;
 }
 
 - (LTBrowseKind)kindForBrowseId:(NSString *)browseId {

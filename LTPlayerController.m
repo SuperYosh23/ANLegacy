@@ -472,28 +472,45 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
 - (void)loadNowPlayingArtworkForTrack:(LTTrack *)track {
     if (!track.thumbnailURL.length) return;
     __weak LTPlayerController *weakSelf = self;
-    NSString *artURL = [[LTYouTubeClient sharedClient] highResThumbnailURL:track.thumbnailURL];
-    [[LTYouTubeClient sharedClient] loadImageWithURL:artURL completion:^(UIImage *image) {
+    // Ask for the sharpest available artwork, falling back automatically when
+    // YouTube has no maxres thumbnail. The previous code passed the URL through
+    // highResThumbnailURL: which left i.ytimg.com untouched, so the lock screen
+    // got the 640x480 sddefault and looked soft on a retina screen.
+    NSArray *candidates = [[LTYouTubeClient sharedClient] artworkURLsForTrack:track];
+    if (!candidates.count) return;
+    [[LTYouTubeClient sharedClient] loadArtworkFromCandidates:candidates
+                                                         index:0
+                                                   completion:^(UIImage *image) {
         LTPlayerController *strongSelf = weakSelf;
         if (!strongSelf || !image) return;
-        // Shrink before handing it to MediaPlayer. This dictionary is consumed by
-        // the now-playing daemon and rendered by the lock screen, i.e. by
+        // Ignore a late arrival for a track we have already moved off.
+        if (![[strongSelf currentTrack].videoId isEqualToString:track.videoId] &&
+            track.videoId.length) {
+            return;
+        }
+        // Shrink before handing it to MediaPlayer. This dictionary is consumed
+        // by the now-playing daemon and rendered by the lock screen, i.e. by
         // SpringBoard in another process, so the image is no longer ours to
-        // budget. Artwork arrives at up to 640x640 (~1.6MB decoded); 256px is
-        // ample for a lock screen at any real size and is ~16x less memory for
-        // the process doing the rendering.
-        UIImage *small = [[LTPlayerController class] downscaledArtwork:image];
-        strongSelf.nowPlayingArtwork = [[MPMediaItemArtwork alloc] initWithImage:small];
+        // budget. The cap is 1024 rather than the 256 this used to use: 256px
+        // is visibly soft on any retina lock screen, which is where the
+        // "blurry album art" report came from, while 1024 is still smaller than
+        // the source and keeps the decoded bitmap to a few MB instead of the
+        // ~8MB a full 1280x1280 image would cost the rendering process.
+        UIImage *sized = [[LTPlayerController class] downscaledArtwork:image];
+        strongSelf.nowPlayingArtwork = [[MPMediaItemArtwork alloc] initWithImage:sized];
         [strongSelf updateNowPlayingInfo];
     }];
 }
 
+// Cap the artwork we publish to the system. See the comment at the call site
+// for why this is not merely the full image, and why the cap is 1024.
 + (UIImage *)downscaledArtwork:(UIImage *)image {
     CGImageRef cg = image.CGImage;
     if (!cg) return image;
+    const CGFloat kMaxArtworkEdge = 1024.0f;
     CGFloat longest = (CGFloat)MAX(CGImageGetWidth(cg), CGImageGetHeight(cg));
-    if (longest <= 256.0f) return image;
-    CGFloat scale = 256.0f / longest;
+    if (longest <= kMaxArtworkEdge) return image;
+    CGFloat scale = kMaxArtworkEdge / longest;
     size_t w = (size_t)MAX(1.0f, roundf((CGFloat)CGImageGetWidth(cg) * scale));
     size_t h = (size_t)MAX(1.0f, roundf((CGFloat)CGImageGetHeight(cg) * scale));
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
@@ -502,7 +519,7 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
                                              kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
     CGColorSpaceRelease(cs);
     if (!ctx) return image;
-    CGContextSetInterpolationQuality(ctx, kCGInterpolationMedium);
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
     CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), cg);
     CGImageRef scaled = CGBitmapContextCreateImage(ctx);
     CGContextRelease(ctx);
@@ -510,6 +527,26 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
     UIImage *out = [UIImage imageWithCGImage:scaled];
     CGImageRelease(scaled);
     return out;
+}
+
+// Warm the artwork cache for the next couple of queue entries. Purely a
+// latency optimisation: the result is only useful to a later
+// loadNowPlayingArtworkForTrack:, which will then hit the memory or disk cache.
+- (void)prefetchArtworkForUpcomingTrack {
+    if ((NSInteger)self.currentIndex < 0) return;
+    NSUInteger warmCount = MIN((NSUInteger)3, self.queue.count - (NSUInteger)self.currentIndex - 1);
+    for (NSUInteger i = 1; i <= warmCount; i++) {
+        NSUInteger idx = (NSUInteger)self.currentIndex + i;
+        if (idx >= self.queue.count) break;
+        LTTrack *next = [self.queue objectAtIndex:idx];
+        if (![next isKindOfClass:[LTTrack class]] || !next.thumbnailURL.length) continue;
+        NSArray *candidates = [[LTYouTubeClient sharedClient] artworkURLsForTrack:next];
+        if (!candidates.count) continue;
+        // Result intentionally discarded -- we only want it in the cache.
+        [[LTYouTubeClient sharedClient] loadArtworkFromCandidates:candidates
+                                                             index:0
+                                                       completion:^(UIImage *image) {}];
+    }
 }
 
 - (void)loadCurrentTrack {
@@ -531,6 +568,13 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
             }
         }];
     }
+
+    // Start fetching the NEXT track's artwork now, while this one is still
+    // playing. Without this the lock screen has nothing to show for a moment
+    // after every track change, because the sharp image we now request is a
+    // network fetch rather than the small thumbnail that list browsing already
+    // cached. By the time the user gets to the next track it is usually warm.
+    [self prefetchArtworkForUpcomingTrack];
 
     NSString *localPath = [[LTPlaylistStore sharedStore] existingLocalFilePathForVideoId:track.videoId];
     if (localPath.length) {

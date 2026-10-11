@@ -4,6 +4,11 @@
 extern NSString *const LTAPIKey;
 extern NSString *const LTBrowserUserAgent;
 
+// Forward declaration: artworkURLsForTrack: takes an LTTrack*, and this header
+// deliberately does not import LTModel.h (callers import it). Without this the
+// compiler sees an unknown type where the method signature should be.
+@class LTTrack;
+
 @interface LTYouTubeClient : NSObject
 
 + (instancetype)sharedClient;
@@ -64,7 +69,22 @@ extern NSString *const LTBrowserUserAgent;
 - (void)fetchVideoGeneralInfoForVideoId:(NSString *)videoId
                               completion:(void (^)(NSDictionary *info, NSError *error))completion;
 
+// Widens a thumbnail URL to the largest size that URL format supports. For
+// i.ytimg.com this is a no-op (those URLs name their size); use
+// artworkURLsForTrack: to get a real size ladder.
 - (NSString *)highResThumbnailURL:(NSString *)urlString;
+
+// Loads artwork, walking the candidates above until one is large enough to be
+// real cover art. Falls back to nil only if every candidate fails.
+- (void)loadArtworkFromCandidates:(NSArray *)urls
+                              index:(NSUInteger)index
+                        completion:(void (^)(UIImage *image))completion;
+
+// Candidate artwork URLs for a track, sharpest first, with sensible fallbacks.
+// A YouTube "maxresdefault" request that does not exist answers HTTP 404 with a
+// valid 120x90 placeholder, so callers must treat a too-small image as a miss
+// rather than success -- loadArtworkFromCandidates:index:completion: does that.
+- (NSArray *)artworkURLsForTrack:(LTTrack *)track;
 
 - (NSString *)channelAvatarURL:(NSString *)urlString size:(NSInteger)size;
 

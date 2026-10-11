@@ -2658,6 +2658,16 @@ static const CGFloat transportRowButtonSize = 36.0f;
     }
     self.lyricsVideoId = track.videoId;
     self.lyricLines = nil;
+
+    // Cache first. Lyrics are immutable per video, so once seen they never need
+    // fetching again -- this makes the pane work offline and removes the
+    // "Loading lyrics" pause on every track.
+    NSDictionary *cached = [[LTPlaylistStore sharedStore] cachedLyricsForVideoId:track.videoId];
+    if (cached) {
+        [self applyLyricsPayload:cached forVideoId:track.videoId];
+        return;
+    }
+
     [self showLyricsMessage:@"Loading lyrics\u2026"];
     __weak LTPlayerViewController *weakSelf = self;
     [[LTYouTubeClient sharedClient] fetchTimedLyricsForVideoId:track.videoId completion:^(NSDictionary *result, NSError *error) {
@@ -2671,24 +2681,33 @@ static const CGFloat transportRowButtonSize = 36.0f;
             [strongSelf showLyricsMessage:@"No lyrics available\nfor this song."];
             return;
         }
-        BOOL timed = [[result objectForKey:@"hasTimestamps"] boolValue];
-        NSArray *lines = [result objectForKey:@"lines"];
-        if (timed && [lines isKindOfClass:[NSArray class]] && lines.count) {
-            strongSelf.lyricLines = lines;
-            strongSelf.lyricsVideoId = track.videoId;
-            [strongSelf renderLyricLinesAnimated:NO];
-            [strongSelf updateLyricHighlightForTime:[[LTPlayerController sharedController] currentTime]];
-        } else {
-            NSString *plain = [result objectForKey:@"lyrics"];
-            if (plain.length) {
-                strongSelf.lyricsVideoId = track.videoId;
-                [strongSelf showPlainLyrics:plain];
-            } else {
-                strongSelf.lyricsVideoId = nil;
-                [strongSelf showLyricsMessage:@"No lyrics available\nfor this song."];
-            }
-        }
+        // Remember the result, including a song that simply has no lyrics, so we
+        // do not ask again on every play.
+        [[LTPlaylistStore sharedStore] cacheLyrics:result forVideoId:track.videoId];
+        [strongSelf applyLyricsPayload:result forVideoId:track.videoId];
     }];
+}
+
+// Render a lyrics payload, whether it came from disk or the network.
+- (void)applyLyricsPayload:(NSDictionary *)result forVideoId:(NSString *)videoId {
+    self.lyricLines = nil;
+    BOOL timed = [[result objectForKey:@"hasTimestamps"] boolValue];
+    NSArray *lines = [result objectForKey:@"lines"];
+    if (timed && [lines isKindOfClass:[NSArray class]] && lines.count) {
+        self.lyricLines = lines;
+        self.lyricsVideoId = videoId;
+        [self renderLyricLinesAnimated:NO];
+        [self updateLyricHighlightForTime:[[LTPlayerController sharedController] currentTime]];
+        return;
+    }
+    NSString *plain = [result objectForKey:@"lyrics"];
+    if ([plain isKindOfClass:[NSString class]] && plain.length) {
+        self.lyricsVideoId = videoId;
+        [self showPlainLyrics:plain];
+    } else {
+        self.lyricsVideoId = nil;
+        [self showLyricsMessage:@"No lyrics available\nfor this song."];
+    }
 }
 
 - (void)showLyricsMessage:(NSString *)message {

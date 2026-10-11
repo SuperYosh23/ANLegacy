@@ -14,8 +14,6 @@
 #import "LTOneHandedMode.h"
 #import "LTAppIcon.h"
 #import "LTLog.h"
-#import "LTDohResolver.h"
-#import "LTLocalSocksProxy.h"
 // For LTTempDirectory(), used by the crash handler below. LTLog.h no longer
 // re-exports this: it was only ever reaching here by accident.
 #import "LTFilePaths.h"
@@ -48,8 +46,6 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     LTLog(@"APP didFinishLaunching");
     // Start the loopback SOCKS relay if the user enabled it. It is harmless when
     // off and idle (one listening socket on 127.0.0.1) when on.
-    [LTLocalSocksProxy startIfEnabled];
-    LTLog(@"DoH enabled=%d socks running=%d", [LTDohResolver isEnabled], [LTLocalSocksProxy isRunning]);
     // LTTheme caches its appearance probe (see LTTheme). One observer here covers
     // every view controller, rather than each of them having to invalidate. By
     // string so this compiles against the old SDKs the app builds with.

@@ -111,6 +111,13 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     return [self.baseDirectory stringByAppendingPathComponent:@"art"];
 }
 
+// Lyrics are cached here so they survive relaunches and work with no network.
+// Without this, every track change paid a round-trip and offline always ended
+// in "No lyrics available".
+- (NSString *)lyricsDirectory {
+    return [self.baseDirectory stringByAppendingPathComponent:@"lyrics"];
+}
+
 - (void)ensureDirectories {
     NSError *error = nil;
     [[NSFileManager defaultManager] createDirectoryAtPath:[self baseDirectory]
@@ -124,6 +131,78 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     [[NSFileManager defaultManager] createDirectoryAtPath:[self artDirectory]
                               withIntermediateDirectories:YES attributes:nil error:&error];
     if (error) LTLog(@"STORE mkdir art error: %@", error);
+    error = nil;
+    [[NSFileManager defaultManager] createDirectoryAtPath:[self lyricsDirectory]
+                              withIntermediateDirectories:YES attributes:nil error:&error];
+    if (error) LTLog(@"STORE mkdir lyrics error: %@", error);
+}
+
+#pragma mark - Lyrics cache
+
+// Filenames come from the video id, which is a fixed YouTube charset, so it is
+// safe to use directly -- but strip anything unexpected anyway rather than let a
+// stray "/" turn into a path traversal.
+- (NSString *)lyricsCachePathForVideoId:(NSString *)videoId {
+    NSMutableString *safe = [NSMutableString stringWithCapacity:videoId.length];
+    for (NSUInteger i = 0; i < videoId.length; i++) {
+        unichar c = [videoId characterAtIndex:i];
+        BOOL ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                  (c >= '0' && c <= '9') || c == '-' || c == '_';
+        if (ok) [safe appendFormat:@"%C", c];
+    }
+    if (!safe.length) return nil;
+    return [[[self lyricsDirectory] stringByAppendingPathComponent:safe]
+            stringByAppendingPathExtension:@"json"];
+}
+
+- (NSDictionary *)cachedLyricsForVideoId:(NSString *)videoId {
+    if (!videoId.length) return nil;
+    NSString *path = [self lyricsCachePathForVideoId:videoId];
+    if (!path) return nil;
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (!data.length) return nil;
+    id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    return [json isKindOfClass:[NSDictionary class]] ? json : nil;
+}
+
+- (void)cacheLyrics:(NSDictionary *)payload forVideoId:(NSString *)videoId {
+    if (!videoId.length) return;
+    NSString *path = [self lyricsCachePathForVideoId:videoId];
+    if (!path) return;
+
+    // An empty dictionary is a meaningful result: "this song has no lyrics".
+    // Recording it stops us re-fetching on every play for songs that will never
+    // have any.
+    NSDictionary *body = [payload isKindOfClass:[NSDictionary class]] ? payload : @{};
+    NSData *data = [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL];
+    if (!data) return;
+
+    NSError *error = nil;
+    if (![data writeToFile:path options:NSDataWritingAtomic error:&error]) {
+        LTLog(@"LYRICS cache write failed for %@: %@", videoId, error);
+    }
+}
+
+- (void)clearLyricsCache {
+    NSString *dir = [self lyricsDirectory];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray *names = [fm contentsOfDirectoryAtPath:dir error:NULL];
+    for (NSString *name in names) {
+        if ([name hasSuffix:@".json"]) [fm removeItemAtPath:[dir stringByAppendingPathComponent:name] error:NULL];
+    }
+    LTLog(@"LYRICS cache cleared (%lu files)", (unsigned long)[names count]);
+}
+
+- (unsigned long long)lyricsCacheSize {
+    NSString *dir = [self lyricsDirectory];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray *names = [fm contentsOfDirectoryAtPath:dir error:NULL];
+    unsigned long long total = 0;
+    for (NSString *name in names) {
+        NSDictionary *attrs = [fm attributesOfItemAtPath:[dir stringByAppendingPathComponent:name] error:NULL];
+        if (attrs) total += [[attrs objectForKey:NSFileSize] unsignedLongLongValue];
+    }
+    return total;
 }
 
 - (NSString *)playlistsFilePath {

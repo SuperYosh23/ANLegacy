@@ -26,8 +26,6 @@ LegacyMusic_FILES = main.m \
 	LTHaptics.m \
 	LTHapticStrengthViewController.m \
 	LTLog.m \
-	LTDohResolver.m \
-	LTLocalSocksProxy.m \
 	LTAppIcon.m \
 	LTSleepTimer.m \
 	LTLyricsOffsetViewController.m \
@@ -71,15 +69,7 @@ LegacyMusic_FILES = main.m \
 	LTStatsDetailViewController.m \
 	LTDebugMenuViewController.m \
 	LTDebugSettings.m \
-	LTiPodViewController.m \
-	LTWarpTLS.m \
-	LTWarpRegister.m \
-	LTWarpProbe.m \
-	warp/warp_crypto.c \
-	warp/warp_blake2s.c \
-	warp/warp_handshake.c \
-	warp/warp_tunnel.c \
-	warp/monocypher.c
+	LTiPodViewController.m
 LegacyMusic_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore MediaPlayer
 LegacyMusic_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-objc-interface-ivars
 LegacyMusic_LDFLAGS = -Wl,-U,_memcpy -Wl,-U,__Unwind_Resume
