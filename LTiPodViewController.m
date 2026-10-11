@@ -81,7 +81,8 @@ static void LTiPodFillRadialGradient(UIBezierPath *path,
     CGContextRef ctx = UIGraphicsGetCurrentContext();
     if (!ctx) return;
     CGRect box = path.bounds;
-    CGFloat cx = CGRectGetMidX(box);
+    // Bias the centre left so the radial glow sits on the shape rather than in its middle‑right.
+    CGFloat cx = CGRectGetMinX(box) + 0.35f * CGRectGetWidth(box);
     CGFloat cy = CGRectGetMidY(box);
     // Radius to the farthest corner, so the outer colour is actually reached at
     // the edge of the glyph rather than being clipped off mid-shape.
@@ -406,9 +407,10 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
         UIBezierPath *fillPath =
             [UIBezierPath bezierPathWithRoundedRect:CGRectMake(bx + 1.5f, by + 1.5f, inner, bh - 3.0f)
                                         cornerRadius:0.8f];
+        // Battery charge: top pale green → bottom solid green (reversed from before)
         LTiPodFillVerticalGradient(fillPath,
-                                   LTiPodBatteryFillTopR, LTiPodBatteryFillTopG, LTiPodBatteryFillTopB,
-                                   LTiPodBatteryFillBottomR, LTiPodBatteryFillBottomG, LTiPodBatteryFillBottomB);
+                                   LTiPodBatteryFillBottomR, LTiPodBatteryFillBottomG, LTiPodBatteryFillBottomB,
+                                   LTiPodBatteryFillTopR, LTiPodBatteryFillTopG, LTiPodBatteryFillTopB);
     }
 }
 
