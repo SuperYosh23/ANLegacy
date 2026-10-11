@@ -29,6 +29,81 @@ static const CGFloat LTiPodBarBottomB = 0.749f;
 static UIColor *LTiPodBarInkColor(void) {
     return [UIColor colorWithRed:0.15f green:0.22f blue:0.31f alpha:1.0f];
 }
+
+// Battery charge fill: pale green at the top deepening to a solid green.
+// Top    #cbeab3
+// Bottom #07732f
+static const CGFloat LTiPodBatteryFillTopR = 0.796f;     // 203
+static const CGFloat LTiPodBatteryFillTopG = 0.918f;     // 234
+static const CGFloat LTiPodBatteryFillTopB = 0.702f;     // 179
+static const CGFloat LTiPodBatteryFillBottomR = 0.027f;  // 7
+static const CGFloat LTiPodBatteryFillBottomG = 0.451f;  // 115
+static const CGFloat LTiPodBatteryFillBottomB = 0.184f;  // 47
+
+// Play/pause glyph: radial, lighter in the middle.
+// Centre     #a8c3e2
+// Outer edge #2163ac
+static const CGFloat LTiPodPlayCentreR = 0.659f;  // 168
+static const CGFloat LTiPodPlayCentreG = 0.765f;  // 195
+static const CGFloat LTiPodPlayCentreB = 0.886f;  // 226
+static const CGFloat LTiPodPlayEdgeR = 0.129f;    // 33
+static const CGFloat LTiPodPlayEdgeG = 0.388f;    // 99
+static const CGFloat LTiPodPlayEdgeB = 0.675f;    // 172
+
+// Draw `path` filled with a vertical linear gradient running between the two
+// given colours over the path's bounding box.
+static void LTiPodFillVerticalGradient(UIBezierPath *path,
+                                       CGFloat r0, CGFloat g0, CGFloat b0,
+                                       CGFloat r1, CGFloat g1, CGFloat b1) {
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    if (!ctx) return;
+    CGRect box = path.bounds;
+    CGFloat colors[8] = { r0, g0, b0, 1.0f, r1, g1, b1, 1.0f };
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, colors, NULL, 2);
+    if (!gradient) { CGColorSpaceRelease(space); return; }
+    // Clip to the shape first, otherwise the gradient paints a rectangle.
+    CGContextSaveGState(ctx);
+    [path addClip];
+    CGContextDrawLinearGradient(ctx, gradient,
+                                CGPointMake(0.0f, CGRectGetMaxY(box)),
+                                CGPointMake(0.0f, CGRectGetMinY(box)), 0);
+    CGContextRestoreGState(ctx);
+    CGGradientRelease(gradient);
+    CGColorSpaceRelease(space);
+}
+
+// Draw `path` filled with a radial gradient running from `centre` out to the
+// bounding box's edge. Used for the play/pause glyph.
+static void LTiPodFillRadialGradient(UIBezierPath *path,
+                                     CGFloat r0, CGFloat g0, CGFloat b0,
+                                     CGFloat r1, CGFloat g1, CGFloat b1) {
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    if (!ctx) return;
+    CGRect box = path.bounds;
+    CGFloat cx = CGRectGetMidX(box);
+    CGFloat cy = CGRectGetMidY(box);
+    // Radius to the farthest corner, so the outer colour is actually reached at
+    // the edge of the glyph rather than being clipped off mid-shape.
+    CGFloat dx = MAX((CGFloat)fabs(box.origin.x - cx), (CGFloat)fabs(CGRectGetMaxX(box) - cx));
+    CGFloat dy = MAX((CGFloat)fabs(box.origin.y - cy), (CGFloat)fabs(CGRectGetMaxY(box) - cy));
+    CGFloat radius = (CGFloat)sqrt((double)(dx * dx + dy * dy));
+    if (radius < 0.5f) radius = 0.5f;
+
+    CGFloat colors[8] = { r0, g0, b0, 1.0f, r1, g1, b1, 1.0f };
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, colors, NULL, 2);
+    if (!gradient) { CGColorSpaceRelease(space); return; }
+    CGContextSaveGState(ctx);
+    [path addClip];
+    CGContextDrawRadialGradient(ctx, gradient,
+                                CGPointMake(cx, cy), 0.0f,
+                                CGPointMake(cx, cy), radius,
+                                kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+    CGContextRestoreGState(ctx);
+    CGGradientRelease(gradient);
+    CGColorSpaceRelease(space);
+}
 #import <dlfcn.h>
 #import <MediaPlayer/MediaPlayer.h>
 
@@ -279,25 +354,29 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     CGFloat w = self.bounds.size.width;
     CGFloat cy = h / 2.0f;
 
-    // Play/pause glyph, anchored to the far left of the bar.
+    // Play/pause glyph, anchored to the far left of the bar. Filled with a
+    // radial gradient: lighter in the middle, deepening to blue at the edge.
     CGFloat gx = 5.0f;
     CGFloat gs = MIN(11.0f, h - 8.0f);
     if (gs < 4.0f) gs = 4.0f;
     // Slate rather than white: the bar behind these glyphs is now a pale
     // gradient, and white on #e0eef8 is effectively invisible.
-    [LTiPodBarInkColor() setFill];
     if (_playing) {
         UIBezierPath *pause = [UIBezierPath bezierPath];
         [pause appendPath:[UIBezierPath bezierPathWithRect:CGRectMake(gx, cy - gs / 2.0f, gs * 0.32f, gs)]];
         [pause appendPath:[UIBezierPath bezierPathWithRect:CGRectMake(gx + gs * 0.68f, cy - gs / 2.0f, gs * 0.32f, gs)]];
-        [pause fill];
+        LTiPodFillRadialGradient(pause,
+                                 LTiPodPlayCentreR, LTiPodPlayCentreG, LTiPodPlayCentreB,
+                                 LTiPodPlayEdgeR, LTiPodPlayEdgeG, LTiPodPlayEdgeB);
     } else {
         UIBezierPath *tri = [UIBezierPath bezierPath];
         [tri moveToPoint:CGPointMake(gx, cy - gs / 2.0f)];
         [tri addLineToPoint:CGPointMake(gx + gs, cy)];
         [tri addLineToPoint:CGPointMake(gx, cy + gs / 2.0f)];
         [tri closePath];
-        [tri fill];
+        LTiPodFillRadialGradient(tri,
+                                 LTiPodPlayCentreR, LTiPodPlayCentreG, LTiPodPlayCentreB,
+                                 LTiPodPlayEdgeR, LTiPodPlayEdgeG, LTiPodPlayEdgeB);
     }
 
     // Battery, anchored to the far right of the bar. The view now spans the
@@ -327,8 +406,9 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
         UIBezierPath *fillPath =
             [UIBezierPath bezierPathWithRoundedRect:CGRectMake(bx + 1.5f, by + 1.5f, inner, bh - 3.0f)
                                         cornerRadius:0.8f];
-        [LTiPodBarInkColor() setFill];
-        [fillPath fill];
+        LTiPodFillVerticalGradient(fillPath,
+                                   LTiPodBatteryFillTopR, LTiPodBatteryFillTopG, LTiPodBatteryFillTopB,
+                                   LTiPodBatteryFillBottomR, LTiPodBatteryFillBottomG, LTiPodBatteryFillBottomB);
     }
 }
 
