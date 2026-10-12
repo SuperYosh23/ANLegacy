@@ -17,6 +17,7 @@
 + (UIImage *)libraryIcon;
 
 + (UIImage *)playIcon;
++ (UIImage *)musicIcon;
 + (UIImage *)shuffleIcon;
 + (UIImage *)downloadIcon;
 + (UIImage *)checkmarkIcon;

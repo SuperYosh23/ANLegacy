@@ -468,21 +468,24 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
                                          artist, (int)tracks.count, tracks.count == 1 ? @"" : @"s"];
         }
         NSString *avatarURL = isArtist ? [[LTPlaylistStore sharedStore] artistAvatarURLForName:name] : nil;
-        if (avatarURL.length) {
-            // Same guarded load as every other row. This used to check
-            // accessibilityIdentifier instead, which is only meaningful for
-            // artists and is never cleared when the cell is reused for an
-            // album, so the check could pass for a row showing something else.
-            NSString *artURL = [[LTYouTubeClient sharedClient] channelAvatarURL:avatarURL size:120];
-            [[LTYouTubeClient sharedClient] loadArtworkURL:artURL intoCell:cell];
+        // One URL per row. The avatar is preferred for an artist because it is
+        // the artist's own image, but a 120px avatar in a 40pt cell reads as
+        // nothing, so ask for a size that survives the scale factor, and fall
+        // through to the track's artwork when there is no avatar at all.
+        NSString *rowArtURL = avatarURL.length
+            ? [[LTYouTubeClient sharedClient] channelAvatarURL:avatarURL size:480]
+            : nil;
+        if (isArtist && !rowArtURL.length) [self resolveAvatarForArtistName:name];
+        if (!rowArtURL.length && tracks.count) {
+            LTTrack *first = [tracks objectAtIndex:0];
+            rowArtURL = first.thumbnailURL;
+        }
+        if (rowArtURL.length) {
+            [[LTYouTubeClient sharedClient] loadArtworkURL:rowArtURL intoCell:cell];
         } else {
-            if (isArtist) [self resolveAvatarForArtistName:name];
-            if (tracks.count) {
-                LTTrack *first = [tracks objectAtIndex:0];
-                if (first.thumbnailURL.length) {
-                    [[LTYouTubeClient sharedClient] loadArtworkURL:first.thumbnailURL intoCell:cell];
-                }
-            }
+            // Never leave the row blank. A music note reads as "no artwork yet",
+            // where an empty image view just looks broken.
+            cell.imageView.image = [LTGraphics musicIcon];
         }
     }
     LTLog(@"TABPROF cell row=%d %.0fms", (int)indexPath.row, (CFAbsoluteTimeGetCurrent() - tRow) * 1000.0);

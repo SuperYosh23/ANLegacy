@@ -38,6 +38,7 @@ LegacyMusic_FILES = main.m \
 	LTLyricsSettings.m \
 	LTPlaylistPeekViewController.m \
 	LTPeekCoordinator.m \
+	LTForcePressRecognizer.m \
 	LTArtworkPeekViewController.m \
 	LTLucideIcons.m \
 	LTSearchViewController.m \

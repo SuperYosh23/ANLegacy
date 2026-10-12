@@ -206,6 +206,25 @@ static NSString *LTLucideNameForFAGlyph(unichar glyph) {
     return [LTLucideIcons iconNamed:@"repeat-1" size:size color:color];
 }
 
++ (UIImage *)musicIcon {
+    UIImage *lucide = [LTLucideIcons iconNamed:@"music" size:30.0f color:[UIColor colorWithWhite:0.65f alpha:1.0f]];
+    if (lucide) return lucide;
+    return [self iconWithDrawing:^(CGContextRef ctx) {
+        [[UIColor colorWithWhite:0.65f alpha:1.0f] setStroke];
+        UIBezierPath *note = [UIBezierPath bezierPath];
+        note.lineWidth = 2.2f; note.lineCapStyle = kCGLineCapRound; [note stroke];
+        [[UIColor colorWithWhite:0.65f alpha:1.0f] setFill];
+        CGContextFillEllipseInRect(ctx, CGRectMake(8, 20, 7, 6));
+        CGContextFillEllipseInRect(ctx, CGRectMake(19, 16, 7, 6));
+        UIBezierPath *stem = [UIBezierPath bezierPath];
+        [stem moveToPoint:CGPointMake(14.5, 24)];
+        [stem addLineToPoint:CGPointMake(14.5, 7)];
+        [stem addLineToPoint:CGPointMake(25.5, 5)];
+        [stem addLineToPoint:CGPointMake(25.5, 20)];
+        stem.lineWidth = 2.2f; stem.lineCapStyle = kCGLineCapRound; [stem stroke];
+    }];
+}
+
 + (UIImage *)playIcon {
     UIImage *lucide = [LTLucideIcons iconNamed:@"play" size:30.0f color:[UIColor colorWithRed:0.35f green:0.68f blue:0.88f alpha:1.0f]];
     if (lucide) return lucide;
