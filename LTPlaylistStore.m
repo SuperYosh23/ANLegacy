@@ -514,6 +514,19 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     LTLog(@"STORE added %@ to library", track.videoId);
 }
 
+- (void)removeTrackFromLibrary:(LTTrack *)track {
+    if (!track.videoId.length) return;
+    LTTrack *match = nil;
+    for (LTTrack *existing in [_libraryTracks copy]) {
+        if ([existing.videoId isEqualToString:track.videoId]) { match = existing; break; }
+    }
+    if (!match) return;
+    [_libraryTracks removeObject:match];
+    [self saveLibrary];
+    [self postPlaylistsChanged];
+    LTLog(@"STORE removed %@ from library", track.videoId);
+}
+
 - (NSArray *)downloadedTracks {
     NSMutableArray *result = [NSMutableArray array];
     NSMutableSet *seen = [NSMutableSet set];

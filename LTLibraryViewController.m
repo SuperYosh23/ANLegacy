@@ -371,6 +371,17 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
         }
         return;
     }
+    if (alertView.tag == 621 && buttonIndex == 1) {
+        // Removal from the library posts its own change notification, so
+        // -storeDidChange: refreshes the list; do not touch the model here.
+        if (self.pendingRemoveTrack) {
+            LTTrack *track = self.pendingRemoveTrack;
+            self.pendingRemoveTrack = nil;
+            LTLog(@"LIB remove from library %@ title=%@", track.videoId, track.title);
+            [[LTPlaylistStore sharedStore] removeTrackFromLibrary:track];
+        }
+        return;
+    }
     if (alertView.tag == 700 && buttonIndex == 1) {
         NSString *name = [[alertView textFieldAtIndex:0] text];
         name = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -550,8 +561,13 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 // true when the list was built from downloadedTracks alone but became a lie
 // once playlist songs were admitted: a song you had merely put in a playlist
 // got the same green tick, and tapping it did nothing because
-// -rowRemoveTapped: is gated on isTrackDownloaded:. Now it is a tick to remove a
-// download, and a download arrow to fetch one.
+// -rowRemoveTapped: is gated on isTrackDownloaded:.
+//
+// Now it is a tick that removes a download, and a bin that removes the song
+// from the library. The bin is the important one: the library gains entries
+// from downloads, from adding a song to a playlist, and from peer sync, and
+// until now it could only grow - so a song removed from a playlist stayed in
+// the library forever with no way out.
 - (UIButton *)accessoryButtonForRow:(NSInteger)row {
     LTTrack *track = nil;
     NSArray *items = [self currentItems];
@@ -563,12 +579,12 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     button.frame = CGRectMake(0, 0, 40, 32);
-    UIImage *icon = downloaded ? [LTGraphics checkmarkIcon] : [LTGraphics downloadIcon];
+    UIImage *icon = downloaded ? [LTGraphics checkmarkIcon] : [LTGraphics removeIcon];
     [button setImage:[self scaledIcon:icon] forState:UIControlStateNormal];
     button.imageView.contentMode = UIViewContentModeCenter;
     button.tag = row;
     [button addTarget:self
-                  action:downloaded ? @selector(rowRemoveTapped:) : @selector(rowDownloadTapped:)
+                  action:downloaded ? @selector(rowRemoveTapped:) : @selector(rowRemoveFromLibraryTapped:)
         forControlEvents:UIControlEventTouchUpInside];
     return button;
 }
@@ -587,7 +603,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     return scaled;
 }
 
-- (void)rowDownloadTapped:(id)sender {
+- (void)rowRemoveFromLibraryTapped:(id)sender {
     UIButton *button = (UIButton *)sender;
     NSInteger row = button.tag;
     NSArray *items = [self currentItems];
@@ -595,8 +611,14 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     LTTrack *track = [items objectAtIndex:(NSUInteger)row];
     if (![track isKindOfClass:[LTTrack class]]) return;
     if ([[LTPlaylistStore sharedStore] isTrackDownloaded:track]) return;
-    [[LTPlaylistStore sharedStore] enqueueDownloads:@[track]];
-    [self showToast:[NSString stringWithFormat:@"Queued %@", track.title ?: @"download"]];
+    self.pendingRemoveTrack = track;
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"Remove from Library"
+                                                    message:[NSString stringWithFormat:@"Remove \"%@\" from your library? Playlists it is in are not affected.", track.title]
+                                                   delegate:self
+                                          cancelButtonTitle:@"Cancel"
+                                          otherButtonTitles:@"Remove", nil];
+    alert.tag = 621;
+    [alert show];
 }
 
 - (void)rowRemoveTapped:(id)sender {

@@ -20,6 +20,7 @@
 + (UIImage *)shuffleIcon;
 + (UIImage *)downloadIcon;
 + (UIImage *)checkmarkIcon;
++ (UIImage *)removeIcon;
 + (UIImage *)renameIcon;
 
 + (UIImage *)blurredImageFromImage:(UIImage *)image;

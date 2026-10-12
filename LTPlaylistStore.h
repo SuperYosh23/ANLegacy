@@ -139,6 +139,15 @@ confirmingFrom:(UIViewController *)presenter
 - (NSArray *)downloadedTracks;
 - (void)addTrackToLibrary:(LTTrack *)track;
 
+// Drops a track from the library, by video id.
+//
+// The library has to be able to shrink. It gains entries from downloads, from
+// adding a song to a playlist, and from peer sync, so anything that was ever in
+// a playlist stayed there forever after being removed from it - there was no way
+// back out. Only the library entry goes; the audio file, any playlist
+// membership and listening stats are untouched.
+- (void)removeTrackFromLibrary:(LTTrack *)track;
+
 - (NSInteger)offlineTrackCount;
 - (NSInteger)pendingDownloadCount;
 - (BOOL)hasPendingDownloads;

@@ -277,6 +277,30 @@ static NSString *LTLucideNameForFAGlyph(unichar glyph) {
     }];
 }
 
++ (UIImage *)removeIcon {
+    UIImage *lucide = [LTLucideIcons iconNamed:@"trash" size:30.0f color:[UIColor colorWithRed:0.85f green:0.32f blue:0.30f alpha:1.0f]];
+    if (lucide) return lucide;
+    return [self iconWithDrawing:^(CGContextRef ctx) {
+        [[UIColor colorWithRed:0.85f green:0.32f blue:0.30f alpha:1.0f] setStroke];
+        UIBezierPath *can = [UIBezierPath bezierPath];
+        [can moveToPoint:CGPointMake(7, 9)];
+        [can addLineToPoint:CGPointMake(9, 26)];
+        [can addLineToPoint:CGPointMake(23, 26)];
+        [can addLineToPoint:CGPointMake(25, 9)];
+        can.lineWidth = 2.0f; can.lineCapStyle = kCGLineCapRound; [can stroke];
+        UIBezierPath *lid = [UIBezierPath bezierPath];
+        [lid moveToPoint:CGPointMake(5, 9)];
+        [lid addLineToPoint:CGPointMake(27, 9)];
+        lid.lineWidth = 2.0f; lid.lineCapStyle = kCGLineCapRound; [lid stroke];
+        UIBezierPath *handle = [UIBezierPath bezierPath];
+        [handle moveToPoint:CGPointMake(13, 9)];
+        [handle addLineToPoint:CGPointMake(13, 5)];
+        [handle addLineToPoint:CGPointMake(19, 5)];
+        [handle addLineToPoint:CGPointMake(19, 9)];
+        handle.lineWidth = 2.0f; handle.lineCapStyle = kCGLineCapRound; [handle stroke];
+    }];
+}
+
 + (UIImage *)renameIcon {
     UIImage *lucide = [LTLucideIcons iconNamed:@"pen" size:30.0f color:[UIColor colorWithRed:0.35f green:0.68f blue:0.88f alpha:1.0f]];
     if (lucide) return lucide;
