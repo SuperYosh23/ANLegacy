@@ -481,8 +481,12 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
             rowArtURL = first.thumbnailURL;
         }
         if (rowArtURL.length) {
+            LTLog(@"LIBROW %@ '%@' avatar=%d art=%@", isArtist ? @"artist" : @"album",
+                  name, avatarURL.length ? 1 : 0, rowArtURL);
             [[LTYouTubeClient sharedClient] loadArtworkURL:rowArtURL intoCell:cell];
         } else {
+            LTLog(@"LIBROW %@ '%@' NO ART (tracks=%d)", isArtist ? @"artist" : @"album",
+                  name, (int)tracks.count);
             // Never leave the row blank. A music note reads as "no artwork yet",
             // where an empty image view just looks broken.
             cell.imageView.image = [LTGraphics musicIcon];

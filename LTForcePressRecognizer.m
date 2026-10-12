@@ -7,6 +7,7 @@
 // in by UIKit.h. Declared here so the overrides compile; every one of them
 // exists at runtime.
 @interface UIGestureRecognizer (LTForcePressSubclassing)
+- (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event;
 - (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event;
 - (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event;
 - (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event;
@@ -15,6 +16,9 @@
 
 @implementation LTForcePressRecognizer {
     BOOL _fired;
+    BOOL _sawTouch;
+    BOOL _loggedNoForce;
+    CGFloat _lastLoggedForce;
 }
 
 + (instancetype)recognizerWithView:(UIView *)view block:(LTForcePressBlock)block {
@@ -35,20 +39,41 @@
     return r;
 }
 
+- (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
+    [super touchesBegan:touches withEvent:event];
+    _fired = NO;
+    _sawTouch = NO;
+    LTLog(@"FORCE began count=%d enabled=%d", (int)touches.count, self.enabled);
+}
+
 - (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event {
     [super touchesMoved:touches withEvent:event];
-    if (_fired) return;
-    if (!self.onDeepPress) return;
+    _sawTouch = YES;
 
     UITouch *touch = [touches anyObject];
-    // -force is iOS 9+. Read it through objc_msgSend rather than dot syntax so
-    // the iOS 9-only property is not referenced directly against an iOS 6
-    // deployment target.
-    if (![touch respondsToSelector:@selector(force)]) return;
+    if (![touch respondsToSelector:@selector(force)]) {
+        // Logged once per press: on iOS 6-8 there is no force and nothing will
+        // ever fire, which is the correct outcome but worth seeing in a log.
+        if (!_loggedNoForce) {
+            _loggedNoForce = YES;
+            LTLog(@"FORCE no -force on this OS");
+        }
+        return;
+    }
+    if (!self.onDeepPress) return;
 
     CGFloat (*getForce)(id, SEL) = (CGFloat (*)(id, SEL))objc_msgSend;
     CGFloat force = getForce(touch, @selector(force));
-    if (force < self.threshold) return;
+    if (_fired) return;
+    if (force < self.threshold) {
+        // Trace the ramp, not every event: this fires on every mouse-move-ish
+        // touch event and would flood the log.
+        if (force - _lastLoggedForce > 0.15f) {
+            _lastLoggedForce = force;
+            LTLog(@"FORCE move force=%.2f", force);
+        }
+        return;
+    }
 
     CGPoint (*getLocation)(id, SEL, id) = (CGPoint (*)(id, SEL, id))objc_msgSend;
     CGPoint location = getLocation(touch, @selector(locationInView:), self.view);
@@ -60,11 +85,14 @@
 
 - (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
     _fired = NO;
+    _lastLoggedForce = 0.0f;
+    LTLog(@"FORCE ended sawTouch=%d", _sawTouch ? 1 : 0);
     [super touchesEnded:touches withEvent:event];
 }
 
 - (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
     _fired = NO;
+    _lastLoggedForce = 0.0f;
     [super touchesCancelled:touches withEvent:event];
 }
 
