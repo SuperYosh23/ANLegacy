@@ -66,11 +66,17 @@ extern NSString *const LTRecentsDidChangeNotification;
 // `playlist`. Empty when every title is new.
 + (NSArray *)duplicateTitledTracks:(NSArray *)tracks inPlaylist:(LTLocalPlaylist *)playlist;
 
-// The one entry point every "add to playlist" flow should use. Adds `tracks`,
-// but if any of them shares a title with something already in `playlist` it
-// first asks for confirmation, presenting from `presenter` when there is one.
-// `completion` runs with the number added either way, on the main thread, and is
-// optional. Adding is skipped entirely if `tracks` is empty.
+// The one entry point every "add to playlist" flow should use.
+//
+// Tracks whose title is new to the playlist are added immediately. Each track
+// whose title already appears in the playlist then gets its own confirmation —
+// one dialog per song, offering "Don't Add" or "Add Anyway" — rather than a
+// single dialog about the whole batch, so each decision is about one song and
+// "Don't Add" skips only that song.
+//
+// `completion` runs with the number added once the last dialog has been
+// answered, so callers should not expect it before then. It is optional. Adding
+// is skipped entirely if `tracks` is empty.
 + (void)addTracks:(NSArray *)tracks
       toPlaylist:(LTLocalPlaylist *)playlist
 confirmingFrom:(UIViewController *)presenter

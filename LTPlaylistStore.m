@@ -68,25 +68,32 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
 #pragma mark - Duplicate-name guard
 
 
-// Holds the state for one in-flight confirmation. UIAlertView keeps only a weak
-// delegate reference, so a single long-lived instance acts as the delegate for
-// every prompt and carries the pending add on the side. One prompt at a time: a
-// second tap while one is up falls through and adds without asking, which is
-// better than dropping the tap or stacking two dialogs.
+// Drives a per-song duplicate confirmation. UIAlertView keeps only a weak
+// delegate reference, so one long-lived instance acts as the delegate for every
+// prompt and carries the pending batch on the side.
+//
+// The prompt is per song rather than per batch on purpose: with an album of 30
+// tracks, "3 tracks share a name with tracks already in this playlist" forces
+// the listener to decide about the whole album at once, including the 27 they
+// never looked at. Asking one at a time keeps each decision about one song, and
+// "Don't Add" means exactly that one song.
+//
+// Only one batch is in flight at a time. Reaching this with a second batch
+// already up is not possible through the UI (the picker has to be dismissed
+// before Add All can be tapped again), so it is ignored rather than stacked.
 @interface LTDuplicatePrompt : NSObject <UIAlertViewDelegate>
-@property (nonatomic, strong) NSArray *tracks;
 @property (nonatomic, strong) LTLocalPlaylist *playlist;
+// Duplicate tracks still awaiting an answer, in the order they were found.
+@property (nonatomic, strong) NSMutableArray *queue;
 @property (nonatomic, copy) void (^completion)(NSInteger);
+@property (nonatomic, assign) NSInteger addedCount;
 @property (nonatomic, assign) BOOL inFlight;
 + (instancetype)shared;
-- (void)askWithTracks:(NSArray *)tracks
-           toPlaylist:(LTLocalPlaylist *)playlist
-                title:(NSString *)title
-              message:(NSString *)message
-          confirmation:(NSString *)confirmationTitle
-           presenter:(UIViewController *)presenter
-           completion:(void (^)(NSInteger addedCount))completion;
-- (void)commitPending;
+- (void)startWithQueue:(NSArray *)duplicates
+              playlist:(LTLocalPlaylist *)playlist
+             presenter:(UIViewController *)presenter
+           addedSoFar:(NSInteger)addedSoFar
+            completion:(void (^)(NSInteger addedCount))completion;
 @end
 
 @implementation LTDuplicatePrompt
@@ -98,62 +105,85 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     return shared;
 }
 
-- (void)askWithTracks:(NSArray *)tracks
-           toPlaylist:(LTLocalPlaylist *)playlist
-                title:(NSString *)title
-              message:(NSString *)message
-      confirmation:(NSString *)confirmationTitle
-           presenter:(UIViewController *)presenter
-           completion:(void (^)(NSInteger addedCount))completion {
-    // Already asking: don't stack a second dialog on top of the first.
-    if (self.inFlight) { [self commitPending]; return; }
-
-    self.tracks = tracks;
-    self.playlist = playlist;
-    self.completion = completion;
-    self.inFlight = YES;
-
-    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:title
-                                                    message:message
-                                                   delegate:self
-                                          cancelButtonTitle:@"Cancel"
-                                          otherButtonTitles:confirmationTitle, nil];
-    // UIAlertView only offers -show; there is no -showInView:. The presenter is
-    // kept purely to decide whether an alert is safe to raise right now (it is
-    // skipped when the flow has already been torn down).
-    if (presenter && !presenter.view) {
-        // Presenting controller is gone: drop the prompt and add straight away
-        // rather than asking a question nobody can answer.
-        [self commitPending];
+- (void)startWithQueue:(NSArray *)duplicates
+              playlist:(LTLocalPlaylist *)playlist
+             presenter:(UIViewController *)presenter
+           addedSoFar:(NSInteger)addedSoFar
+            completion:(void (^)(NSInteger addedCount))completion {
+    if (self.inFlight) {
+        LTLog(@"DUPLICATE prompt already in flight; ignoring extra batch");
         return;
     }
+    self.playlist = playlist;
+    self.queue = [NSMutableArray arrayWithArray:duplicates];
+    self.completion = completion;
+    self.addedCount = addedSoFar;
+    self.inFlight = YES;
+
+    // Presenting controller is gone: nobody can answer, so treat every remaining
+    // duplicate as "Don't Add" rather than raising a dialog into a dead flow.
+    if (presenter && !presenter.view) { [self finish]; return; }
+    [self presentNext];
+}
+
+- (void)presentNext {
+    if (!self.queue.count) { [self finish]; return; }
+    LTTrack *track = [self.queue objectAtIndex:0];
+
+    // Name the clash on both sides so the listener can tell "same song twice"
+    // apart from "a different cut that happens to share a name".
+    NSString *existing = [self existingTitleForTrack:track];
+    NSString *message;
+    if (existing.length) {
+        message = [NSString stringWithFormat:
+                   @"\"%@\" is already in \"%@\" as \"%@\".\n\n"
+                   @"That is a different recording with the same name. Add it anyway?",
+                   track.title ?: @"This track", self.playlist.name, existing];
+    } else {
+        message = [NSString stringWithFormat:
+                   @"\"%@\" is already in \"%@\".\n\n"
+                   @"That is a different recording with the same name. Add it anyway?",
+                   track.title ?: @"This track", self.playlist.name];
+    }
+
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"Duplicate Name"
+                                                    message:message
+                                                   delegate:self
+                                          cancelButtonTitle:@"Don't Add"
+                                          otherButtonTitles:@"Add Anyway", nil];
+    // UIAlertView only offers -show; there is no -showInView:.
     [alert show];
 }
 
-- (void)commitPending {
-    if (!self.inFlight) return;
-    self.inFlight = NO;
-    LTLocalPlaylist *playlist = self.playlist;
-    NSArray *tracks = self.tracks;
-    void (^completion)(NSInteger) = self.completion;
-    self.tracks = nil;
-    self.playlist = nil;
-    self.completion = nil;
-
-    if (!playlist) return;
-    NSInteger added = 0;
-    for (LTTrack *track in tracks) {
-        if (![track isKindOfClass:[LTTrack class]]) continue;
-        [[LTPlaylistStore sharedStore] addTrack:track toPlaylist:playlist];
-        added++;
+// The already-present track whose title this one collides with, for the message.
+- (NSString *)existingTitleForTrack:(LTTrack *)track {
+    for (LTTrack *existing in self.playlist.tracks) {
+        if ([track.title caseInsensitiveCompare:existing.title] == NSOrderedSame) return existing.title;
     }
+    return nil;
+}
+
+- (void)finish {
+    self.inFlight = NO;
+    self.queue = nil;
+    self.playlist = nil;
+    void (^completion)(NSInteger) = self.completion;
+    self.completion = nil;
+    NSInteger added = self.addedCount;
+    self.addedCount = 0;
     if (completion) completion(added);
 }
 
 - (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)buttonIndex {
-    // 0 is Cancel; anything else means the listener confirmed.
-    if (buttonIndex != 0) [self commitPending];
-    else self.inFlight = NO;
+    if (!self.inFlight || !self.queue.count) return;
+    LTTrack *track = [self.queue objectAtIndex:0];
+    // 0 is "Don't Add"; anything else means the listener chose "Add Anyway".
+    if (buttonIndex != 0) {
+        [[LTPlaylistStore sharedStore] addTrack:track toPlaylist:self.playlist];
+        self.addedCount++;
+    }
+    [self.queue removeObjectAtIndex:0];
+    [self presentNext];
 }
 
 @end
@@ -561,31 +591,29 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     }
 
     NSArray *duplicates = [self duplicateTitledTracks:tracks inPlaylist:playlist];
-    if (duplicates.count == 0) {
-        NSInteger added = 0;
-        for (LTTrack *track in tracks) {
-            if (![track isKindOfClass:[LTTrack class]]) continue;
-            [[LTPlaylistStore sharedStore] addTrack:track toPlaylist:playlist];
-            added++;
-        }
+
+    // Everything with a new name goes in straight away; only the name clashes
+    // need a decision. Asking about the whole batch would mean answering for
+    // tracks that were never in question.
+    NSInteger added = 0;
+    for (LTTrack *track in tracks) {
+        if (![track isKindOfClass:[LTTrack class]]) continue;
+        if ([duplicates containsObject:track]) continue;
+        [[LTPlaylistStore sharedStore] addTrack:track toPlaylist:playlist];
+        added++;
+    }
+
+    if (!duplicates.count) {
         if (completion) completion(added);
         return;
     }
 
-    NSString *message = [NSString stringWithFormat:
-                         @"%d of these %@ the same name as %@ already in \"%@\".\n\n"
-                         @"They are different recordings, so both will be added. Continue?",
-                         (int)duplicates.count,
-                         duplicates.count == 1 ? @"track has" : @"tracks have",
-                         duplicates.count == 1 ? @"a track" : @"tracks",
-                         playlist.name];
-
-    [[LTDuplicatePrompt shared] askWithTracks:tracks
-                                    toPlaylist:playlist
-                                         title:@"Possible Duplicates"
-                                       message:message
-                                   confirmation:@"Add Anyway"
-                                    presenter:presenter
+    // One prompt per clashing track, walked in order by LTDuplicatePrompt. The
+    // completion fires after the last of them is answered, not before.
+    [[LTDuplicatePrompt shared] startWithQueue:duplicates
+                                      playlist:playlist
+                                     presenter:presenter
+                                   addedSoFar:added
                                     completion:completion];
 }
 
