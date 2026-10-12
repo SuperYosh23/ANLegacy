@@ -140,13 +140,21 @@ def run_ios6_gate() -> None:
 
 
 def sync_plist_version() -> str:
-    """Copy control's Version into LegacyMusic.plist's version keys.
+    """Make the bundle's Info.plist authoritative, with control's version in it.
 
-    Settings reads CFBundleVersion for its About/Version row, not the Debian
-    package version, so bumping control alone leaves the app still reporting the
-    old number. Keeping one number means deriving the plist from control rather
-    than remembering to edit both: they already drifted once (control said 13,
-    the app said 12).
+    Two Info.plist files exist and used to disagree. Theos reads
+    LegacyMusic.plist (named after APPLICATION_NAME) to generate the bundle's
+    Info.plist, and then the resource copy at Resources/Info.plist is copied in
+    over the top of it. So Resources/Info.plist is the one that actually ships,
+    and LegacyMusic.plist is dead weight - except that Theos still wants it to
+    exist. Bumping only control's Version, as was done for 12 -> 13, therefore
+    changed the .deb version while Settings kept reporting 12: the shipped plist
+    was never touched.
+
+    Rather than keep two plists in step by hand, Resources/Info.plist is treated
+    as the single source of truth. LegacyMusic.plist is regenerated from it on
+    every build (so Theos' template matches what ships, and the overwrite is a
+    no-op), and the version is written from control.
     """
     version = None
     for line in (HERE / "control").read_text().splitlines():
@@ -156,16 +164,66 @@ def sync_plist_version() -> str:
     if not version:
         raise SystemExit("control has no Version: line")
 
-    plist = HERE / "LegacyMusic.plist"
-    text = plist.read_text()
+    shipped = HERE / "Resources" / "Info.plist"
+    if not shipped.is_file():
+        raise SystemExit(f"missing {shipped}")
+    text = shipped.read_text()
+
     # Only the two version keys; anything else in the plist is left alone.
     for key in ("CFBundleShortVersionString", "CFBundleVersion"):
         pattern = rf"(<key>{key}</key>\s*<string>)[^<]*(</string>)"
         text, n = re.subn(pattern, rf"\g<1>{version}\g<2>", text)
         if n != 1:
             raise SystemExit(f"expected exactly one {key} in the plist, found {n}")
-    plist.write_text(text)
+
+    shipped.write_text(text)
+    # Theos' template. Same content, so whichever file wins the copy the bundle
+    # ends up identical.
+    (HERE / "LegacyMusic.plist").write_text(text)
     return version
+
+
+def verify_shipped_version(deb_path: Path) -> None:
+    """Check the built .deb's Info.plist agrees with control's Version.
+
+    Two Info.plist files and a resource directory all have to line up for
+    Settings to report the right version, and getting it wrong fails silently:
+    the app launches perfectly and simply quotes the wrong number. This has
+    already shipped twice - once because the resource dir was pointed at the
+    wrong case, and once because only control was bumped. Reading the version
+    back out of the artifact that is actually going out is the only check that
+    cannot be fooled by the intermediate files looking correct.
+    """
+    import plistlib
+    import tarfile
+
+    expected = None
+    for line in (HERE / "control").read_text().splitlines():
+        if line.startswith("Version:"):
+            expected = line.split(":", 1)[1].strip().split("+", 1)[0]
+            break
+    if not expected:
+        raise SystemExit("control has no Version: line")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(["ar", "x", str(deb_path)], cwd=tmp, check=True)
+        data = next(Path(tmp).glob("data.tar.*"))
+        # tarfile's default mode transparently handles gz/xz/bz2.
+        with tarfile.open(data) as tar:
+            plist = tar.extractfile("Applications/LegacyMusic.app/Info.plist")
+            if plist is None:
+                raise SystemExit(f"{deb_path.name} has no Applications/LegacyMusic.app/Info.plist")
+            info = plistlib.loads(plist.read())
+
+    for key in ("CFBundleVersion", "CFBundleShortVersionString"):
+        got = info.get(key)
+        if got != expected:
+            raise SystemExit(
+                f"version mismatch: {deb_path.name} ships {key}={got!r} but control says {expected!r}. "
+                "Resources/Info.plist is the file that becomes the bundle's Info.plist; check it was "
+                "regenerated and that LegacyMusic_RESOURCE_DIRS still points at Resources."
+            )
+    print(f"==> shipped version verified: {expected}")
 
 
 def run_make_package() -> None:
@@ -225,6 +283,8 @@ def main() -> None:
 
     if not rootful.is_file():
         raise SystemExit(f"Rootful .deb not found: {rootful}")
+
+    verify_shipped_version(rootful)
 
     version = version_of(rootful)
     short = version.split("+", 1)[0]

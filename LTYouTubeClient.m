@@ -9,7 +9,15 @@ NSString *const LTBrowserUserAgent = @"Mozilla/5.0 (Windows NT 10.0; Win64; x64)
 
 // Narrower than this and the image is YouTube's "missing artwork" placeholder
 // (120x90) rather than real cover art. See loadArtworkFromCandidates:.
-const NSInteger kMinUsableArtworkWidth = 400;
+//
+// This was 400, which was right while thumbnails arrived uncropped and their
+// width was a fair proxy for size. Centering a video thumbnail to a square
+// takes a 480x360 still down to 360x360, and 360 < 400, so every video's own
+// artwork began being rejected as a placeholder and album and artist rows -
+// which fall back to the first track's thumbnail - went blank. The floor has to
+// separate YouTube's 120x90 from real art, nothing more; 200 does that with
+// room to spare.
+const NSInteger kMinUsableArtworkWidth = 200;
 
 NSString *const LTYouTubeDomain = @"LTYouTube";
 

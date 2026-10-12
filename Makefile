@@ -14,7 +14,12 @@ TARGET_OS_DEPLOYMENT_VERSION_armv7 = 6.0
 include $(THEOS)/makefiles/common.mk
 
 APPLICATION_NAME = LegacyMusic
-LegacyMusic_RESOURCE_DIRS = resources
+# Capital R, and it must be this exact directory. Setting this replaces Theos'
+# default resource dir rather than adding to it, so pointing it at a lowercase
+# "resources" silently stopped every file in Resources/ from being bundled -
+# including Resources/Info.plist, which is where the app's Info.plist comes
+# from. That is what left Settings reporting a stale version number.
+LegacyMusic_RESOURCE_DIRS = Resources
 LegacyMusic_FILES = main.m \
 	LTAppDelegate.m \
 	LTModel.m \

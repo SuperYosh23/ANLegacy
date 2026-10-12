@@ -469,12 +469,12 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
         }
         NSString *avatarURL = isArtist ? [[LTPlaylistStore sharedStore] artistAvatarURLForName:name] : nil;
         if (avatarURL.length) {
+            // Same guarded load as every other row. This used to check
+            // accessibilityIdentifier instead, which is only meaningful for
+            // artists and is never cleared when the cell is reused for an
+            // album, so the check could pass for a row showing something else.
             NSString *artURL = [[LTYouTubeClient sharedClient] channelAvatarURL:avatarURL size:120];
-            __weak UITableViewCell *weakCell = cell;
-            [[LTYouTubeClient sharedClient] loadImageWithURL:artURL completion:^(UIImage *image) {
-                UITableViewCell *strongCell = weakCell;
-                if (image && [strongCell.accessibilityIdentifier isEqualToString:name]) strongCell.imageView.image = image;
-            }];
+            [[LTYouTubeClient sharedClient] loadArtworkURL:artURL intoCell:cell];
         } else {
             if (isArtist) [self resolveAvatarForArtistName:name];
             if (tracks.count) {

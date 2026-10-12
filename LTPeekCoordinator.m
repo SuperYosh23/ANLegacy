@@ -2,6 +2,7 @@
 #import "LTLog.h"
 #import "LTModel.h"
 #import "LTArtworkPeekViewController.h"
+#import "LTPlayerController.h"
 #import <objc/message.h>
 
 @interface LTPeekCoordinator ()
@@ -9,6 +10,10 @@
 @property (nonatomic, weak) UIView *sourceView;
 @property (nonatomic, copy) LTPeekProviderBlock provider;
 @property (nonatomic, copy) LTPeekCommitBlock commit;
+// Force past which a press counts as "harder than a peek", and the guard so one
+// press only fires once no matter how many times UIKit calls back.
+@property (nonatomic, assign) CGFloat deepPressForce;
+@property (nonatomic, assign) BOOL deepPressFired;
 @end
 
 @implementation LTPeekCoordinator
@@ -22,6 +27,10 @@
         _sourceView = sourceView;
         _provider = [provider copy];
         _commit = [commit copy];
+        // UITouch.force runs 0..1, where 1 is a fully committed press. The peek
+        // itself appears around half, so anything past this is unambiguously
+        // "pressed harder", not just a press-in.
+        _deepPressForce = 0.95f;
     }
     return self;
 }
@@ -69,9 +78,56 @@
 }
 
 - (UIViewController *)peekViewControllerForLocation:(CGPoint)location {
+    // A new press: let it deep-press again.
+    self.deepPressFired = NO;
     UIViewController *peek = self.provider ? self.provider(location) : nil;
     LTLog(@"PEEK %@ at %.0f,%.0f", peek ? @"hit" : @"miss", location.x, location.y);
     return peek;
+}
+
+#pragma mark - Deep press
+
+// The interaction argument here is the UITouch itself, which is where the force
+// lives. UIKit calls this continuously while a peek is up, so it is the one
+// place that sees the press getting harder with the finger still down.
+//
+// -force only exists from iOS 9, which is also the only OS that sends this, so
+// the respondsToSelector guard is belt and braces rather than load-bearing.
+// The block argument is named `handler`, not `transitionProgress`: the latter
+// is already a CGFloat parameter in this selector, and shadowing it made the
+// dismissal call read as calling a float. The selector itself is unchanged, so
+// UIKit still finds this.
+- (void)previewingContext:(id<UIViewControllerPreviewing>)previewingContext
+     updatePreviewCommit:(void (^)(UIViewController *previewViewController, void (^commit)(void)))handler
+       transitionProgress:(CGFloat)transitionProgress {
+    if (!self.deepPress) return;
+    if (self.deepPressFired) return;
+
+    id touch = (id)previewingContext;
+    if (![touch respondsToSelector:@selector(force)]) return;
+
+    // Read through objc_msgSend so the iOS 9-only property is not called against
+    // an iOS 6 deployment target.
+    CGFloat (*getForce)(id, SEL) = (CGFloat (*)(id, SEL))objc_msgSend;
+    CGFloat force = getForce(touch, @selector(force));
+    if (force < self.deepPressForce) return;
+
+    // The row is resolved at press time, not captured when the peek was built:
+    // the finger is still down and the list may have moved underneath it.
+    CGPoint (*getLocation)(id, SEL, id) = (CGPoint (*)(id, SEL, id))objc_msgSend;
+    CGPoint location = getLocation(touch, @selector(locationInView:), self.sourceView);
+
+    self.deepPressFired = YES;
+    LTLog(@"PEEK deep press at force=%.2f (%.0f,%.0f)", force, location.x, location.y);
+    self.deepPress(location);
+
+    // Dismiss the peek and commit nothing: without this UIKit would go on to
+    // present the preview as well as having run the action.
+    if (handler) {
+        handler(nil, ^{
+            // Empty commit: the action has already run.
+        });
+    }
 }
 
 @end
@@ -98,6 +154,16 @@
         UIImage *image = [LTPeekCoordinator artworkForRowAtIndexPath:indexPath inTableView:tableView];
         return [[LTArtworkPeekViewController alloc] initWithTrack:track image:image];
     } commit:nil];
+    // Pressing harder than a peek starts the song.
+    coordinator.deepPress = ^(CGPoint location) {
+        NSIndexPath *current = [tableView indexPathForRowAtPoint:location];
+        if (!current) return;
+        LTTrack *song = songAtIndexPath(current);
+        if (!song) return;
+        LTLog(@"PEEK deep play %@", song.title);
+        [LTPlayerController sharedController].queueSourceName = @"iPod";
+        [[LTPlayerController sharedController] playQueue:@[song] atIndex:0];
+    };
     [coordinator registerPreview];
     return coordinator;
 }

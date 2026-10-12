@@ -9,6 +9,13 @@ typedef UIViewController * (^LTPeekProviderBlock)(CGPoint location);
 // commit block means a full press simply dismisses the peek.
 typedef void (^LTPeekCommitBlock)(UIViewController *peekViewController);
 
+// Called when a press goes *past* the depth that raises the peek - press into a
+// row, then press harder without lifting. Fires at most once per press. The
+// location is in the source view's coordinate space, so the pressed row can be
+// resolved at press time. The peek is dismissed as it fires, so nothing else
+// opens behind it.
+typedef void (^LTPeekDeepPressBlock)(CGPoint location);
+
 // Owns one UIViewControllerPreviewing registration.
 //
 // 3D Touch arrived in iOS 8 and peek in iOS 9, so this works on the iPhone 6s
@@ -23,6 +30,10 @@ typedef void (^LTPeekCommitBlock)(UIViewController *peekViewController);
                     sourceView:(UIView *)sourceView
                  peekProvider:(LTPeekProviderBlock)provider
                        commit:(LTPeekCommitBlock)commit;
+
+// Fires if the press deepens past the depth that raises the peek. Optional; when
+// nil the gesture behaves as before, just with the peek.
+@property (nonatomic, copy) LTPeekDeepPressBlock deepPress;
 
 // Does nothing below iOS 9.
 - (void)registerPreview;
