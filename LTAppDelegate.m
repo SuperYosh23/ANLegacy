@@ -357,7 +357,7 @@ static void LTUncaughtExceptionHandler(NSException *e) {
 
     // Starts playing, so it works even in iPod mode where there are no tabs.
     if ([type isEqualToString:@"shuffleall"]) {
-        NSArray *songs = [[LTPlaylistStore sharedStore] downloadedTracks];
+        NSArray *songs = [[LTPlaylistStore sharedStore] libraryTracks];
         if (!songs.count) return;
         LTPlayerController *player = [LTPlayerController sharedController];
         player.repeatMode = LTRepeatModeAll;

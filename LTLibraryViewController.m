@@ -165,7 +165,10 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
     self.playlists = [[[LTPlaylistStore sharedStore] playlists] mutableCopy] ?: [NSMutableArray array];
     CFAbsoluteTime t1 = CFAbsoluteTimeGetCurrent();
-    self.songs = [[[LTPlaylistStore sharedStore] downloadedTracks] mutableCopy] ?: [NSMutableArray array];
+    // libraryTracks, not downloadedTracks: a song you put in a playlist belongs
+    // to you even when it is not on the device, and downloads already feed the
+    // library, so this is a superset rather than a swap.
+    self.songs = [[[LTPlaylistStore sharedStore] libraryTracks] mutableCopy] ?: [NSMutableArray array];
     CFAbsoluteTime t2 = CFAbsoluteTimeGetCurrent();
 
     NSMutableDictionary *artistMap = [NSMutableDictionary dictionary];
@@ -606,17 +609,21 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     if (editingStyle != UITableViewCellEditingStyleDelete) return;
     if (indexPath.row >= (NSInteger)self.playlists.count) return;
     LTLocalPlaylist *playlist = [self.playlists objectAtIndex:(NSUInteger)indexPath.row];
-    // Confirm first, then remove the row. Deleting the row up front would leave
-    // a gap in the list if the listener cancelled.
+    // Arm the change-suppression *before* asking. -deletePlaylist: posts a
+    // change notification the moment it runs, which is before this completion
+    // fires; leaving it unarmed let -storeDidChange: rebuild the model and
+    // shrink the table underneath us, so the row removal below addressed a row
+    // that no longer existed and threw.
+    self.ignorePlaylistChanges = YES;
     __weak LTLibraryViewController *weakSelf = self;
     [LTPlaylistStore confirmDeletePlaylist:playlist presenting:self completion:^(BOOL deleted) {
-        if (!deleted) return;
         LTLibraryViewController *strongSelf = weakSelf;
         if (!strongSelf) return;
-        strongSelf.ignorePlaylistChanges = YES;
-        [strongSelf.playlists removeObject:playlist];
-        [strongSelf.tableView deleteRowsAtIndexPaths:@[indexPath]
-                                    withRowAnimation:UITableViewRowAnimationAutomatic];
+        // reloadData rather than -deleteRowsAtIndexPaths:. Manual row removal has
+        // to agree exactly with the data source's row count, and any observer
+        // that touches the table in between makes it wrong. A reload cannot
+        // disagree with the model. The row deletion animation is not worth that.
+        [strongSelf.tableView reloadData];
         strongSelf.ignorePlaylistChanges = NO;
         [strongSelf refreshEmptyState];
     }];

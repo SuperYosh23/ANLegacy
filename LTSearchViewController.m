@@ -190,7 +190,7 @@
     query = [query stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (!query.length) return nil;
     NSMutableArray *matches = [NSMutableArray array];
-    for (LTTrack *track in [[LTPlaylistStore sharedStore] downloadedTracks]) {
+    for (LTTrack *track in [[LTPlaylistStore sharedStore] libraryTracks]) {
         NSString *title = track.title.length ? track.title : @"";
         NSString *artist = track.artist.length ? track.artist : @"";
         if ([title rangeOfString:query options:NSCaseInsensitiveSearch].location != NSNotFound ||
@@ -293,7 +293,7 @@
         self.localResults = nil;
     }
     LTLog(@"SEARCH query=%@ type=%@ downloaded=%d local=%d showHist=%d",
-          query, type, (int)[[[LTPlaylistStore sharedStore] downloadedTracks] count],
+          query, type, (int)[[[LTPlaylistStore sharedStore] libraryTracks] count],
           (int)self.localResults.count, (int)self.showingHistory);
     [self.tableView reloadData];
 
@@ -709,17 +709,18 @@
     id item = [self.results objectAtIndex:(NSUInteger)indexPath.row];
     if (![item isKindOfClass:[LTLocalPlaylist class]]) return;
     LTLocalPlaylist *playlist = item;
-    // Confirm first, then remove the row. Deleting the row up front would leave
-    // a gap in the list if the listener cancelled.
+    // Arm the change-suppression before asking: -deletePlaylist: posts a change
+    // notification before this completion fires, and an unguarded observer would
+    // reload the table underneath the row removal below.
+    self.ignorePlaylistChanges = YES;
     __weak LTSearchViewController *weakSelf = self;
     [LTPlaylistStore confirmDeletePlaylist:playlist presenting:self completion:^(BOOL deleted) {
-        if (!deleted) return;
         LTSearchViewController *strongSelf = weakSelf;
         if (!strongSelf) return;
-        strongSelf.ignorePlaylistChanges = YES;
-        [strongSelf.results removeObject:playlist];
-        [strongSelf.tableView deleteRowsAtIndexPaths:@[indexPath]
-                                    withRowAnimation:UITableViewRowAnimationAutomatic];
+        if (deleted) [strongSelf.results removeObject:playlist];
+        // reloadData rather than -deleteRowsAtIndexPaths:, for the same reason as
+        // the Library site: the row count cannot disagree with the model.
+        [strongSelf.tableView reloadData];
         strongSelf.ignorePlaylistChanges = NO;
         [strongSelf refreshEmptyState];
     }];

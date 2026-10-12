@@ -1866,7 +1866,12 @@ static UIImage *LTTrimmedArtworkImage(UIImage *image, BOOL allowCenterCrop) {
 
     size_t cw = right - left;
     size_t ch = bottom - top;
-    if (cw >= W && ch >= H) return image;
+    // Center-crop to a square for video thumbnails.
+    //
+    // This has to run even when the border scan above trimmed nothing. A plain
+    // 16:9 video still has no uniform bars for that scan to find, so it used to
+    // hit the "nothing was trimmed" early return and stay landscape, leaving a
+    // letterboxed strip down each side of the artwork in a square frame.
     if (allowCenterCrop && cw != ch) {
         if (cw > ch) {
             left += (cw - ch) / 2;
@@ -1875,6 +1880,8 @@ static UIImage *LTTrimmedArtworkImage(UIImage *image, BOOL allowCenterCrop) {
             top += (ch - cw) / 2;
             ch = cw;
         }
+    } else if (cw >= W && ch >= H) {
+        return image;
     }
 
     CGImageRef sub = CGImageCreateWithImageInRect(cg, CGRectMake((CGFloat)left, (CGFloat)top, (CGFloat)cw, (CGFloat)ch));
