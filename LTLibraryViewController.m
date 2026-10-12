@@ -41,6 +41,10 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 // not repeat the model rebuild -viewDidLoad just did. See -viewWillAppear:.
 @property (nonatomic, assign) BOOL hasAppearedOnce;
 @property (nonatomic, strong) NSMutableSet *attemptedArtistAvatars;
+// Artist avatars resolve in bursts; reload rows once, coalesced, on the next
+// runloop turn rather than once per callback (reloading mid-reload throws).
+@property (nonatomic, strong) NSMutableIndexSet *pendingAvatarRows;
+@property (nonatomic, assign) BOOL avatarReloadScheduled;
 @end
 
 @implementation LTLibraryViewController
@@ -484,6 +488,37 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     return cell;
 }
 
+- (void)queueAvatarRowReload:(NSInteger)row {
+    if (!self.pendingAvatarRows) self.pendingAvatarRows = [NSMutableIndexSet indexSet];
+    [self.pendingAvatarRows addIndex:(NSUInteger)row];
+    if (self.avatarReloadScheduled) return;
+    self.avatarReloadScheduled = YES;
+    __weak LTLibraryViewController *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        LTLibraryViewController *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.avatarReloadScheduled = NO;
+        [strongSelf flushAvatarRowReloads];
+    });
+}
+
+- (void)flushAvatarRowReloads {
+    NSIndexSet *pending = [self.pendingAvatarRows copy];
+    [self.pendingAvatarRows removeAllIndexes];
+    if (!pending.count) return;
+    NSInteger rows = [self.tableView numberOfRowsInSection:0];
+    NSMutableArray *paths = [NSMutableArray array];
+    // The segment can change under us while avatars are in flight, so re-check
+    // every index against what the table currently has.
+    [pending enumerateIndexesUsingBlock:^(NSUInteger idx, BOOL *stop) {
+        if ((NSInteger)idx < rows) {
+            [paths addObject:[NSIndexPath indexPathForRow:(NSInteger)idx inSection:0]];
+        }
+    }];
+    if (!paths.count) return;
+    [self.tableView reloadRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationNone];
+}
+
 - (void)resolveAvatarForArtistName:(NSString *)name {
     if (!name.length) return;
     NSString *key = [name lowercaseString];
@@ -499,8 +534,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
             id candidate = [items objectAtIndex:i];
             if (![candidate isKindOfClass:[NSDictionary class]]) continue;
             if (![[candidate objectForKey:@"name"] isEqualToString:name]) continue;
-            [strongSelf.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:(NSInteger)i inSection:0]]
-                                        withRowAnimation:UITableViewRowAnimationNone];
+            [strongSelf queueAvatarRowReload:(NSInteger)i];
             break;
         }
     }];

@@ -30,6 +30,9 @@
 @property (nonatomic, copy) NSString *currentQuery;
 @property (nonatomic, assign) BOOL loading;
 @property (nonatomic, strong) LTTrack *pendingTrack;
+// Rows awaiting an avatar-upgrade reload, coalesced onto one table update.
+@property (nonatomic, strong) NSMutableArray *pendingAvatarReloads;
+@property (nonatomic, assign) BOOL avatarReloadScheduled;
 @property (nonatomic, strong) UILabel *emptyLabel;
 @property (nonatomic, assign) BOOL ignorePlaylistChanges;
 @property (nonatomic, assign) BOOL showingHistory;
@@ -324,6 +327,63 @@
     }
 }
 
+// Which section the remote (online) results actually live in. Whenever a query
+// is running there is also a local on-device section, and those results sit in
+// section 0 with the remote ones pushed down to section 1. Reloading a row in
+// the wrong section throws NSInternalInconsistencyException the moment the row
+// number runs past the local section's row count, which is exactly what
+// searching for an artist does.
+- (NSInteger)remoteResultsSection {
+    if ([self isPlaylistsMode]) return 0;
+    return [self hasLocalSection] ? 1 : 0;
+}
+
+// Avatar lookups all land back in the same runloop burst, and reloading rows
+// while the table is still processing an earlier reload is itself a throw. Queue
+// the rows and apply them once, coalesced, on the next turn of the runloop.
+- (void)queueAvatarRowReloadForResultIndex:(NSUInteger)resultIndex {
+    if (!self.pendingAvatarReloads) self.pendingAvatarReloads = [NSMutableArray array];
+
+    BOOL alreadyQueued = NO;
+    for (NSIndexPath *existing in self.pendingAvatarReloads) {
+        if (existing.row == (NSInteger)resultIndex && existing.section == [self remoteResultsSection]) {
+            alreadyQueued = YES;
+            break;
+        }
+    }
+    if (alreadyQueued) return;
+    [self.pendingAvatarReloads addObject:
+     [NSIndexPath indexPathForRow:(NSInteger)resultIndex inSection:[self remoteResultsSection]]];
+
+    if (self.avatarReloadScheduled) return;
+    self.avatarReloadScheduled = YES;
+    __weak LTSearchViewController *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        LTSearchViewController *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.avatarReloadScheduled = NO;
+        [strongSelf flushAvatarRowReloads];
+    });
+}
+
+- (void)flushAvatarRowReloads {
+    NSArray *pending = [self.pendingAvatarReloads copy];
+    [self.pendingAvatarReloads removeAllObjects];
+    if (!pending.count) return;
+
+    // Ask the table how many rows it believes each section has, right now.
+    // By the time this runs the query may have been replaced, or the local
+    // section may have emptied, so nothing here may trust the earlier numbers.
+    NSMutableArray *valid = [NSMutableArray array];
+    for (NSIndexPath *path in pending) {
+        if (path.section >= [self.tableView numberOfSections]) continue;
+        if (path.row >= [self.tableView numberOfRowsInSection:path.section]) continue;
+        [valid addObject:path];
+    }
+    if (!valid.count) return;
+    [self.tableView reloadRowsAtIndexPaths:valid withRowAnimation:UITableViewRowAnimationNone];
+}
+
 - (void)upgradeArtistAvatars {
     for (NSUInteger i = 0; i < self.results.count; i++) {
         id item = [self.results objectAtIndex:i];
@@ -336,10 +396,11 @@
             if (!strongSelf || !avatarURL.length) return;
             NSString *square = [[LTYouTubeClient sharedClient] channelAvatarURL:avatarURL size:160];
             bi.thumbnailURL = square;
-            if (i < strongSelf.results.count && [strongSelf.results objectAtIndex:i] == bi) {
-                [strongSelf.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:(NSInteger)i inSection:0]]
-                                            withRowAnimation:UITableViewRowAnimationNone];
-            }
+            // Only touch the table if this exact item is still at this exact
+            // index; a newer search may have replaced the whole result set.
+            if (i >= strongSelf.results.count) return;
+            if ([strongSelf.results objectAtIndex:i] != bi) return;
+            [strongSelf queueAvatarRowReloadForResultIndex:i];
         }];
     }
 }
