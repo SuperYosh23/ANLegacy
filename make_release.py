@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -138,6 +139,35 @@ def run_ios6_gate() -> None:
                    cwd=str(HERE), check=True)
 
 
+def sync_plist_version() -> str:
+    """Copy control's Version into LegacyMusic.plist's version keys.
+
+    Settings reads CFBundleVersion for its About/Version row, not the Debian
+    package version, so bumping control alone leaves the app still reporting the
+    old number. Keeping one number means deriving the plist from control rather
+    than remembering to edit both: they already drifted once (control said 13,
+    the app said 12).
+    """
+    version = None
+    for line in (HERE / "control").read_text().splitlines():
+        if line.startswith("Version:"):
+            version = line.split(":", 1)[1].strip()
+            break
+    if not version:
+        raise SystemExit("control has no Version: line")
+
+    plist = HERE / "LegacyMusic.plist"
+    text = plist.read_text()
+    # Only the two version keys; anything else in the plist is left alone.
+    for key in ("CFBundleShortVersionString", "CFBundleVersion"):
+        pattern = rf"(<key>{key}</key>\s*<string>)[^<]*(</string>)"
+        text, n = re.subn(pattern, rf"\g<1>{version}\g<2>", text)
+        if n != 1:
+            raise SystemExit(f"expected exactly one {key} in the plist, found {n}")
+    plist.write_text(text)
+    return version
+
+
 def run_make_package() -> None:
     env = os.environ.copy()
     env["THEOS"] = str(THEOS)
@@ -188,6 +218,8 @@ def main() -> None:
         rootful = Path(args.deb).resolve()
     else:
         if not args.no_build:
+            # Before the build, so the bundle that gets built carries it.
+            print(f"==> syncing plist version from control ({sync_plist_version()})")
             run_make_package()
         rootful = newest_rootful_deb()
 

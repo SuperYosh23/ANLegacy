@@ -709,20 +709,14 @@
     id item = [self.results objectAtIndex:(NSUInteger)indexPath.row];
     if (![item isKindOfClass:[LTLocalPlaylist class]]) return;
     LTLocalPlaylist *playlist = item;
-    // Arm the change-suppression before asking: -deletePlaylist: posts a change
-    // notification before this completion fires, and an unguarded observer would
-    // reload the table underneath the row removal below.
-    self.ignorePlaylistChanges = YES;
+    // Let the store drive the refresh: -deletePlaylist: broadcasts the change and
+    // -storeDidChange: rebuilds the model from it. Suppressing that notification
+    // across the prompt, as this used to, is what left deleted rows on screen
+    // until the next launch.
     __weak LTSearchViewController *weakSelf = self;
     [LTPlaylistStore confirmDeletePlaylist:playlist presenting:self completion:^(BOOL deleted) {
-        LTSearchViewController *strongSelf = weakSelf;
-        if (!strongSelf) return;
-        if (deleted) [strongSelf.results removeObject:playlist];
-        // reloadData rather than -deleteRowsAtIndexPaths:, for the same reason as
-        // the Library site: the row count cannot disagree with the model.
-        [strongSelf.tableView reloadData];
-        strongSelf.ignorePlaylistChanges = NO;
-        [strongSelf refreshEmptyState];
+        if (!deleted) return;
+        [weakSelf refreshEmptyState];
     }];
 }
 

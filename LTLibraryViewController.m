@@ -306,7 +306,9 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
             self.emptyLabel.text = @"No playlists yet.\nTap + to create one.";
             break;
         case LTLibrarySegmentSongs:
-            self.emptyLabel.text = @"No downloaded songs yet.\nUse the download button in Search or in a playlist.";
+            // Songs is your library, not just what is on the device: a song you
+            // added to a playlist belongs here whether or not it was downloaded.
+            self.emptyLabel.text = @"No songs yet.\nAdd songs to a playlist, or download them, to build your library.";
             break;
         case LTLibrarySegmentArtists:
         case LTLibrarySegmentAlbums:
@@ -420,7 +422,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
         } else {
             cell.imageView.image = nil;
         }
-        cell.accessoryView = [self removeAccessoryButtonForRow:indexPath.row];
+        cell.accessoryView = [self accessoryButtonForRow:indexPath.row];
         return cell;
     }
 
@@ -543,13 +545,31 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     }];
 }
 
-- (UIButton *)removeAccessoryButtonForRow:(NSInteger)row {
+// The row accessory has to reflect whether the song is actually on the device.
+// This used to be an unconditional checkmark meaning "downloaded", which was
+// true when the list was built from downloadedTracks alone but became a lie
+// once playlist songs were admitted: a song you had merely put in a playlist
+// got the same green tick, and tapping it did nothing because
+// -rowRemoveTapped: is gated on isTrackDownloaded:. Now it is a tick to remove a
+// download, and a download arrow to fetch one.
+- (UIButton *)accessoryButtonForRow:(NSInteger)row {
+    LTTrack *track = nil;
+    NSArray *items = [self currentItems];
+    if (row >= 0 && row < (NSInteger)items.count) {
+        id candidate = [items objectAtIndex:(NSUInteger)row];
+        if ([candidate isKindOfClass:[LTTrack class]]) track = candidate;
+    }
+    BOOL downloaded = track && [[LTPlaylistStore sharedStore] isTrackDownloaded:track];
+
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     button.frame = CGRectMake(0, 0, 40, 32);
-    [button setImage:[self scaledIcon:[LTGraphics checkmarkIcon]] forState:UIControlStateNormal];
+    UIImage *icon = downloaded ? [LTGraphics checkmarkIcon] : [LTGraphics downloadIcon];
+    [button setImage:[self scaledIcon:icon] forState:UIControlStateNormal];
     button.imageView.contentMode = UIViewContentModeCenter;
     button.tag = row;
-    [button addTarget:self action:@selector(rowRemoveTapped:) forControlEvents:UIControlEventTouchUpInside];
+    [button addTarget:self
+                  action:downloaded ? @selector(rowRemoveTapped:) : @selector(rowDownloadTapped:)
+        forControlEvents:UIControlEventTouchUpInside];
     return button;
 }
 
@@ -565,6 +585,18 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     UIImage *scaled = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
     return scaled;
+}
+
+- (void)rowDownloadTapped:(id)sender {
+    UIButton *button = (UIButton *)sender;
+    NSInteger row = button.tag;
+    NSArray *items = [self currentItems];
+    if (row < 0 || row >= (NSInteger)items.count) return;
+    LTTrack *track = [items objectAtIndex:(NSUInteger)row];
+    if (![track isKindOfClass:[LTTrack class]]) return;
+    if ([[LTPlaylistStore sharedStore] isTrackDownloaded:track]) return;
+    [[LTPlaylistStore sharedStore] enqueueDownloads:@[track]];
+    [self showToast:[NSString stringWithFormat:@"Queued %@", track.title ?: @"download"]];
 }
 
 - (void)rowRemoveTapped:(id)sender {
@@ -609,23 +641,19 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     if (editingStyle != UITableViewCellEditingStyleDelete) return;
     if (indexPath.row >= (NSInteger)self.playlists.count) return;
     LTLocalPlaylist *playlist = [self.playlists objectAtIndex:(NSUInteger)indexPath.row];
-    // Arm the change-suppression *before* asking. -deletePlaylist: posts a
-    // change notification the moment it runs, which is before this completion
-    // fires; leaving it unarmed let -storeDidChange: rebuild the model and
-    // shrink the table underneath us, so the row removal below addressed a row
-    // that no longer existed and threw.
-    self.ignorePlaylistChanges = YES;
+    // Let the store drive the refresh. -deletePlaylist: broadcasts the change
+    // and -storeDidChange: rebuilds the model from it, so that is the only path
+    // that can be right.
+    //
+    // The previous version suppressed that notification across the prompt and
+    // hand-patched self.playlists instead. Suppressing it is what left the row
+    // on screen: the manual reload redrew from an array that still held the
+    // playlist, and it only vanished on the next launch, when reloadModels read
+    // the store afresh. Two refresh paths cannot both be right.
     __weak LTLibraryViewController *weakSelf = self;
     [LTPlaylistStore confirmDeletePlaylist:playlist presenting:self completion:^(BOOL deleted) {
-        LTLibraryViewController *strongSelf = weakSelf;
-        if (!strongSelf) return;
-        // reloadData rather than -deleteRowsAtIndexPaths:. Manual row removal has
-        // to agree exactly with the data source's row count, and any observer
-        // that touches the table in between makes it wrong. A reload cannot
-        // disagree with the model. The row deletion animation is not worth that.
-        [strongSelf.tableView reloadData];
-        strongSelf.ignorePlaylistChanges = NO;
-        [strongSelf refreshEmptyState];
+        if (!deleted) return;
+        [weakSelf refreshEmptyState];
     }];
 }
 

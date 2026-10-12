@@ -2027,6 +2027,23 @@ static dispatch_queue_t LTJSONQueue(void) {
         if (completion) completion(nil);
         return;
     }
+
+    // A signed i.ytimg video thumb is not a usable artwork source on its own:
+    // once its token lapses the body it returns will not decode, and the caller
+    // gets nil and draws an empty cell. Almost every in-app surface loads
+    // artwork straight from track.thumbnailURL, so this is the common case, not
+    // an edge one. Walk the size ladder instead, starting from the equivalent
+    // permanent named size rather than the dead signature.
+    if ([self isSignedYouTubeThumbURL:urlString]) {
+        NSString *bare = [urlString substringToIndex:[urlString rangeOfString:@"?"].location];
+        NSArray *candidates = [self artworkCandidateURLsForBaseURL:bare];
+        if (candidates.count) {
+            LTLog(@"IMG load signed thumb -> ladder of %d", (int)candidates.count);
+            [self loadArtworkFromCandidates:candidates index:0 completion:completion];
+            return;
+        }
+    }
+
     LTLog(@"IMG load url=%@", urlString);
     UIImage *cached = [self.imageCache objectForKey:urlString];
     if (cached) {
@@ -2371,8 +2388,32 @@ static dispatch_queue_t LTJSONQueue(void) {
 // large-enough image. Exposed so the now-playing path can prefer quality while
 // list cells keep using the cheap already-cached size.
 - (NSArray *)artworkURLsForTrack:(LTTrack *)track {
-    NSMutableArray *urls = [NSMutableArray array];
     NSString *base = track.thumbnailURL;
+    if (![base isKindOfClass:[NSString class]]) return [NSArray array];
+    return [self artworkCandidateURLsForBaseURL:base];
+}
+
+// YouTube hands back two very different kinds of thumbnail URL and only one of
+// them is a stable artwork source:
+//
+//   * i.ytimg.com/vi/<id>/hqdefault.jpg  - a plain, named, permanent size.
+//   * i.ytimg.com/vi/<id>/hq720.jpg?sqp=..&rs=..  - a *signed* URL carrying an
+//     expiry token. These decode fine once, then start answering with a body
+//     that is not an image at all.
+//
+// Callers that only have a URL string used to load it directly and silently got
+// nothing back when it was the signed form. Route those through the ladder so
+// a dead signature costs one skipped request instead of an empty cell.
+- (BOOL)isSignedYouTubeThumbURL:(NSString *)urlString {
+    if (!urlString.length) return NO;
+    if ([urlString rangeOfString:@"i.ytimg.com"].location == NSNotFound) return NO;
+    if ([urlString rangeOfString:@"/vi/"].location == NSNotFound) return NO;
+    // The named sizes are unsuffixed; anything carrying a query string is signed.
+    return [urlString rangeOfString:@"?"].location != NSNotFound;
+}
+
+- (NSArray *)artworkCandidateURLsForBaseURL:(NSString *)base {
+    NSMutableArray *urls = [NSMutableArray array];
     if (![base isKindOfClass:[NSString class]] || base.length < 8) return urls;
 
     NSString *wide = [self highResThumbnailURL:base];
