@@ -2,6 +2,7 @@
 #import "LTPlaylistStore.h"
 #import "LTLog.h"
 #import <CommonCrypto/CommonDigest.h>
+#import <objc/runtime.h>
 
 NSString *const LTAPIKey = @"AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
 NSString *const LTBrowserUserAgent = @"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
@@ -2021,6 +2022,34 @@ static dispatch_queue_t LTJSONQueue(void) {
 // the common already-warm case (scrolling back through a list) keeps its
 // zero-latency behaviour and callers that care still see the image set by the
 // time this returns.
+// Token recording what a cell was last asked to display. An associated object
+// rather than a property on UITableViewCell so it works for the plain and
+// custom cells alike, and cannot collide with accessibilityIdentifier (which
+// these lists already use to hold artist names).
+static const void *kLTArtworkCellTokenKey = &kLTArtworkCellTokenKey;
+
+- (void)loadArtworkURL:(NSString *)urlString intoCell:(UITableViewCell *)cell {
+    if (!cell) return;
+    // Empty is a legitimate token: it means "this row has no artwork", so a
+    // late reply for a real URL must not land on it.
+    NSString *token = urlString ?: @"";
+    objc_setAssociatedObject(cell, kLTArtworkCellTokenKey, token, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    cell.imageView.image = nil;
+    if (!urlString.length) return;
+
+    NSString *artURL = [self highResThumbnailURL:urlString];
+    if (!artURL.length) return;
+
+    __weak UITableViewCell *weakCell = cell;
+    [self loadImageWithURL:artURL completion:^(UIImage *image) {
+        UITableViewCell *strongCell = weakCell;
+        if (!strongCell) return;
+        NSString *current = objc_getAssociatedObject(strongCell, kLTArtworkCellTokenKey);
+        if (![current isEqualToString:token]) return; // recycled onto another row
+        if (image) strongCell.imageView.image = image;
+    }];
+}
+
 - (void)loadImageWithURL:(NSString *)urlString
               completion:(void (^)(UIImage *image))completion {
     if (!urlString.length) {

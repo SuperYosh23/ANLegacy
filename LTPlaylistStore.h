@@ -51,6 +51,27 @@ extern NSString *const LTRecentsDidChangeNotification;
 - (void)deletePlaylist:(LTLocalPlaylist *)playlist;
 - (void)renamePlaylist:(LTLocalPlaylist *)playlist name:(NSString *)name;
 - (void)setCoverImage:(UIImage *)image forPlaylist:(LTLocalPlaylist *)playlist;
+
+// Artwork for a playlist row in a list.
+//
+// A playlist whose cover was set renders synchronously from disk. One without
+// falls back to the first track's thumbnail, which needs a fetch - so on a
+// network where that fetch is slow or blocked the row showed nothing at all,
+// and re-fetched on every list rebuild. Once the fallback has been fetched it
+// is stored as the playlist's cover, after which the row renders locally and
+// never needs the network again.
+//
+// Returns YES when the cell was filled synchronously (a cover was already on
+// disk), NO when a load was started.
++ (BOOL)providePlaylistArtwork:(LTLocalPlaylist *)playlist toCell:(UITableViewCell *)cell;
+
+// Stores a cover derived from a track's thumbnail, as opposed to one the
+// listener picked.
+//
+// Deliberately does not post a change notification: it is called from a table's
+// cell rendering, and a notification there would reload that same table while
+// it is mid-layout.
+- (void)cacheDerivedCoverImage:(UIImage *)image forPlaylist:(LTLocalPlaylist *)playlist;
 - (void)addTrack:(LTTrack *)track toPlaylist:(LTLocalPlaylist *)playlist;
 - (void)removeTrackAtIndex:(NSInteger)index fromPlaylist:(LTLocalPlaylist *)playlist;
 

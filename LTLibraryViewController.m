@@ -451,18 +451,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
         LTLocalPlaylist *playlist = item;
         cell.textLabel.text = playlist.name;
         cell.detailTextLabel.text = [NSString stringWithFormat:@"%d track%@", (int)playlist.tracks.count, playlist.tracks.count == 1 ? @"" : @"s"];
-        if (playlist.coverPath.length) {
-            cell.imageView.image = [UIImage imageWithContentsOfFile:playlist.coverPath];
-        } else if (playlist.tracks.count) {
-            LTTrack *first = [playlist.tracks objectAtIndex:0];
-            if (first.thumbnailURL.length) {
-                NSString *artURL = [[LTYouTubeClient sharedClient] highResThumbnailURL:first.thumbnailURL];
-                __weak UITableViewCell *weakCell = cell;
-                [[LTYouTubeClient sharedClient] loadImageWithURL:artURL completion:^(UIImage *image) {
-                    if (image) weakCell.imageView.image = image;
-                }];
-            }
-        }
+        [LTPlaylistStore providePlaylistArtwork:playlist toCell:cell];
     } else {
         NSDictionary *bucket = item;
         NSArray *tracks = [bucket objectForKey:@"tracks"];
@@ -491,11 +480,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
             if (tracks.count) {
                 LTTrack *first = [tracks objectAtIndex:0];
                 if (first.thumbnailURL.length) {
-                    NSString *artURL = [[LTYouTubeClient sharedClient] highResThumbnailURL:first.thumbnailURL];
-                    __weak UITableViewCell *weakCell = cell;
-                    [[LTYouTubeClient sharedClient] loadImageWithURL:artURL completion:^(UIImage *image) {
-                        if (image) weakCell.imageView.image = image;
-                    }];
+                    [[LTYouTubeClient sharedClient] loadArtworkURL:first.thumbnailURL intoCell:cell];
                 }
             }
         }

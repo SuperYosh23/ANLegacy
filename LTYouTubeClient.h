@@ -53,6 +53,19 @@ extern NSString *const LTBrowserUserAgent;
 - (void)loadImageWithURL:(NSString *)urlString
               completion:(void (^)(UIImage *image))completion;
 
+// Load artwork for a table row, safely under cell reuse.
+//
+// -loadImageWithURL: on its own is unsafe to point at a cell: it answers
+// asynchronously, and by the time it does the cell may have been recycled onto
+// a different row. Writing then puts one row's art on another row and leaves
+// the intended row blank, which is why covers used to appear and vanish
+// seemingly at random on lists that scroll. This remembers what the cell was
+// asked to show and drops the image if that has changed by the time it lands.
+//
+// Passing a nil or empty URL still clears the cell, so callers can use it
+// unconditionally after resetting the cell.
+- (void)loadArtworkURL:(NSString *)urlString intoCell:(UITableViewCell *)cell;
+
 - (void)fetchLyricsForVideo:(NSString *)videoId
                  completion:(void (^)(NSString *lyricsText, NSError *error))completion;
 

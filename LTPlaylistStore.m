@@ -3,6 +3,11 @@
 #import "LTLog.h"
 // For LTDataDirectory(), the root of all app storage.
 #import "LTFilePaths.h"
+#import <objc/runtime.h>
+
+// Per-cell marker of which playlist a row is showing, so a late artwork reply
+// for one row cannot be written onto another. See +providePlaylistArtwork:.
+static const void *kLTPlaylistArtTokenKey = &kLTPlaylistArtTokenKey;
 
 #define kLTListenedSongIDsKey @"LTListenedSongIDs2"
 
@@ -630,6 +635,53 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     }
     [self savePlaylists];
     [self postPlaylistsChanged];
+}
+
++ (BOOL)providePlaylistArtwork:(LTLocalPlaylist *)playlist toCell:(UITableViewCell *)cell {
+    if (!cell) return YES;
+    // An associated-object token, as in -loadArtworkURL:intoCell:, so a reply
+    // for one row cannot land on another.
+    if (playlist.coverPath.length) {
+        objc_setAssociatedObject(cell, kLTPlaylistArtTokenKey, playlist.identifier ?: @"",
+                                 OBJC_ASSOCIATION_COPY_NONATOMIC);
+        cell.imageView.image = [UIImage imageWithContentsOfFile:playlist.coverPath];
+        return YES;
+    }
+    if (!playlist.tracks.count) return YES;
+    LTTrack *first = [playlist.tracks objectAtIndex:0];
+    if (!first.thumbnailURL.length) return YES;
+
+    NSString *token = playlist.identifier.length ? playlist.identifier : (first.thumbnailURL ?: @"");
+    objc_setAssociatedObject(cell, kLTPlaylistArtTokenKey, token, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    cell.imageView.image = nil;
+
+    __weak UITableViewCell *weakCell = cell;
+    [[LTYouTubeClient sharedClient] loadImageWithURL:first.thumbnailURL completion:^(UIImage *image) {
+        UITableViewCell *strongCell = weakCell;
+        if (!strongCell || !image) return;
+        NSString *current = objc_getAssociatedObject(strongCell, kLTPlaylistArtTokenKey);
+        if (![current isEqualToString:token]) return; // recycled onto another row
+        strongCell.imageView.image = image;
+        // Keep it, so this row never has to go back to the network for art.
+        [[LTPlaylistStore sharedStore] cacheDerivedCoverImage:image forPlaylist:playlist];
+    }];
+    return NO;
+}
+
+- (void)cacheDerivedCoverImage:(UIImage *)image forPlaylist:(LTLocalPlaylist *)playlist {
+    if (!image || !playlist.identifier.length) return;
+    if (playlist.coverPath.length) return; // a cover is already set
+    NSString *path = [[self artDirectory] stringByAppendingPathComponent:
+                      [NSString stringWithFormat:@"cover-%@.jpg", playlist.identifier]];
+    NSData *data = UIImageJPEGRepresentation(image, 0.85);
+    if (!data.length) return;
+    // Another list may have derived a cover for this playlist while this
+    // fetch was in flight.
+    if (playlist.coverPath.length) return;
+    [data writeToFile:path atomically:YES];
+    playlist.coverPath = path;
+    [self savePlaylists]; // no notification: this runs during cell rendering
+    LTLog(@"STORE cached derived cover for playlist %@", playlist.name);
 }
 
 - (void)addTrack:(LTTrack *)track toPlaylist:(LTLocalPlaylist *)playlist {

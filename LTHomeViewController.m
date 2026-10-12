@@ -366,18 +366,7 @@ const CGFloat kHomeTileArtRatio = 104.0f / 116.0f;
     cell.detailTextLabel.text = [NSString stringWithFormat:@"%d tracks", (int)playlist.tracks.count];
     cell.accessoryView = nil;
     cell.imageView.image = nil;
-    if (playlist.coverPath.length) {
-        cell.imageView.image = [UIImage imageWithContentsOfFile:playlist.coverPath];
-    } else if (playlist.tracks.count) {
-        LTTrack *first = [playlist.tracks objectAtIndex:0];
-        if (first.thumbnailURL.length) {
-            NSString *artURL = [[LTYouTubeClient sharedClient] highResThumbnailURL:first.thumbnailURL];
-            __weak UITableViewCell *weakCell = cell;
-            [[LTYouTubeClient sharedClient] loadImageWithURL:artURL completion:^(UIImage *image) {
-                if (image) weakCell.imageView.image = image;
-            }];
-        }
-    }
+    [LTPlaylistStore providePlaylistArtwork:playlist toCell:cell];
     return cell;
 }
 
