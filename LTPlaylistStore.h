@@ -88,6 +88,18 @@ confirmingFrom:(UIViewController *)presenter
 confirmingFrom:(UIViewController *)presenter
       completion:(void (^)(BOOL added))completion;
 
+// --- Delete confirmation --------------------------------------------------------
+// Deleting a playlist is immediate and there is no undo: the track list is gone
+// and so is the playlist's identity, cover and name. So the swipe-to-delete
+// gesture asks first, from whichever controller owns the row.
+//
+// `completion` reports whether the playlist was actually deleted, so callers
+// should do their table bookkeeping (removing the row) from there rather than
+// optimistically before the prompt is answered.
++ (void)confirmDeletePlaylist:(LTLocalPlaylist *)playlist
+                  presenting:(UIViewController *)presenter
+                  completion:(void (^)(BOOL deleted))completion;
+
 - (void)recordRecentTrack:(LTTrack *)track;
 - (NSInteger)listenedSongsCount;
 - (NSInteger)offlineFileCount;

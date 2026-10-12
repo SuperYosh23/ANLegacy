@@ -606,12 +606,20 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     if (editingStyle != UITableViewCellEditingStyleDelete) return;
     if (indexPath.row >= (NSInteger)self.playlists.count) return;
     LTLocalPlaylist *playlist = [self.playlists objectAtIndex:(NSUInteger)indexPath.row];
-    self.ignorePlaylistChanges = YES;
-    [[LTPlaylistStore sharedStore] deletePlaylist:playlist];
-    [self.playlists removeObject:playlist];
-    [tableView deleteRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationAutomatic];
-    self.ignorePlaylistChanges = NO;
-    [self refreshEmptyState];
+    // Confirm first, then remove the row. Deleting the row up front would leave
+    // a gap in the list if the listener cancelled.
+    __weak LTLibraryViewController *weakSelf = self;
+    [LTPlaylistStore confirmDeletePlaylist:playlist presenting:self completion:^(BOOL deleted) {
+        if (!deleted) return;
+        LTLibraryViewController *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.ignorePlaylistChanges = YES;
+        [strongSelf.playlists removeObject:playlist];
+        [strongSelf.tableView deleteRowsAtIndexPaths:@[indexPath]
+                                    withRowAnimation:UITableViewRowAnimationAutomatic];
+        strongSelf.ignorePlaylistChanges = NO;
+        [strongSelf refreshEmptyState];
+    }];
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {

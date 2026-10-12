@@ -391,8 +391,12 @@ const CGFloat kHomeTileArtRatio = 104.0f / 116.0f;
     if (editingStyle != UITableViewCellEditingStyleDelete) return;
     if (indexPath.section != [self playlistSection]) return;
     LTLocalPlaylist *playlist = [self.playlists objectAtIndex:(NSUInteger)indexPath.row];
-    [[LTPlaylistStore sharedStore] deletePlaylist:playlist];
-    [self.tableView reloadData];
+    // Confirm first: the row stays put until the prompt is answered, so the
+    // table never shows a playlist that is still there.
+    __weak LTHomeViewController *weakSelf = self;
+    [LTPlaylistStore confirmDeletePlaylist:playlist presenting:self completion:^(BOOL deleted) {
+        if (deleted) [weakSelf.tableView reloadData];
+    }];
 }
 
 #pragma mark - UITableViewDelegate

@@ -188,6 +188,81 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
 
 @end
 
+#pragma mark - Duplicate-name guard
+
+// Delete confirmation. Same shape as LTDuplicatePrompt and for the same reason:
+// UIAlertView holds its delegate weakly, so a long-lived object has to stand in
+// for it and carry the pending action. Keeping it here rather than in each of
+// the three controllers that can delete a playlist also means one implementation
+// of the wording and no risk of two controllers claiming the same alert tag.
+@interface LTPlaylistDeletePrompt : NSObject <UIAlertViewDelegate>
+@property (nonatomic, strong) LTLocalPlaylist *playlist;
+@property (nonatomic, copy) void (^completion)(BOOL);
+@property (nonatomic, assign) BOOL inFlight;
++ (instancetype)shared;
+- (void)askToDelete:(LTLocalPlaylist *)playlist completion:(void (^)(BOOL deleted))completion;
+@end
+
+@implementation LTPlaylistDeletePrompt
+
++ (instancetype)shared {
+    static LTPlaylistDeletePrompt *shared = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ shared = [[LTPlaylistDeletePrompt alloc] init]; });
+    return shared;
+}
+
+- (void)askToDelete:(LTLocalPlaylist *)playlist completion:(void (^)(BOOL deleted))completion {
+    // A second swipe while a prompt is already up is not reachable through the
+    // UI (the row stays until the prompt resolves), so ignore rather than stack.
+    if (self.inFlight) {
+        LTLog(@"DELETE prompt already in flight; ignoring");
+        if (completion) completion(NO);
+        return;
+    }
+
+    NSString *message;
+    NSInteger count = (NSInteger)playlist.tracks.count;
+    if (count == 0) {
+        message = [NSString stringWithFormat:@"\"%@\" will be deleted.", playlist.name];
+    } else {
+        message = [NSString stringWithFormat:
+                   @"\"%@\" and its %d song%@ will be permanently deleted.",
+                   playlist.name, (int)count, count == 1 ? @"" : @"s"];
+    }
+
+    self.playlist = playlist;
+    self.completion = completion;
+    self.inFlight = YES;
+
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"Delete Playlist?"
+                                                    message:message
+                                                   delegate:self
+                                          cancelButtonTitle:@"Cancel"
+                                          otherButtonTitles:@"Delete", nil];
+    [alert show];
+}
+
+- (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)buttonIndex {
+    if (!self.inFlight) return;
+    self.inFlight = NO;
+    LTLocalPlaylist *playlist = self.playlist;
+    void (^completion)(BOOL) = self.completion;
+    self.playlist = nil;
+    self.completion = nil;
+
+    BOOL deleted = NO;
+    if (buttonIndex != 0 && playlist) {
+        [[LTPlaylistStore sharedStore] deletePlaylist:playlist];
+        deleted = YES;
+        LTLog(@"DELETE confirmed playlist %@", playlist.name);
+    }
+    if (completion) completion(deleted);
+}
+
+@end
+
+
 @implementation LTPlaylistStore
 
 + (instancetype)sharedStore {
@@ -546,13 +621,25 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
 
 - (void)addTrack:(LTTrack *)track toPlaylist:(LTLocalPlaylist *)playlist {
     if (!track.videoId.length) return;
+
+    BOOL alreadyInPlaylist = NO;
     for (LTTrack *existing in playlist.tracks) {
-        if ([existing.videoId isEqualToString:track.videoId]) return;
+        if ([existing.videoId isEqualToString:track.videoId]) { alreadyInPlaylist = YES; break; }
     }
-    [playlist.tracks addObject:track];
-    [self savePlaylists];
+
+    if (!alreadyInPlaylist) {
+        [playlist.tracks addObject:track];
+        [self savePlaylists];
+        LTLog(@"STORE added track %@ to %@", track.videoId, playlist.name);
+    }
+
+    // Putting a song in a playlist means it belongs to you, so it goes to the
+    // library too. Previously only a completed download did that, which left a
+    // playlist you had deliberately assembled missing from Library. This runs
+    // even when the track was already in the playlist: playlists created before
+    // this behaviour existed can hold tracks the library has never seen.
+    [self addTrackToLibrary:track];
     [self postPlaylistsChanged];
-    LTLog(@"STORE added track %@ to %@", track.videoId, playlist.name);
 }
 
 - (void)removeTrackAtIndex:(NSInteger)index fromPlaylist:(LTLocalPlaylist *)playlist {
@@ -579,7 +666,21 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     return duplicates;
 }
 
-#pragma mark - Duplicate-name guard
++ (void)confirmDeletePlaylist:(LTLocalPlaylist *)playlist
+                  presenting:(UIViewController *)presenter
+                  completion:(void (^)(BOOL deleted))completion {
+    if (!playlist) {
+        if (completion) completion(NO);
+        return;
+    }
+    if (presenter && !presenter.view) {
+        // The controller went away behind the prompt; do not raise a dialog
+        // into a dead flow.
+        if (completion) completion(NO);
+        return;
+    }
+    [[LTPlaylistDeletePrompt shared] askToDelete:playlist completion:completion];
+}
 
 + (void)addTracks:(NSArray *)tracks
       toPlaylist:(LTLocalPlaylist *)playlist

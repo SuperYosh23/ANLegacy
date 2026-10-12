@@ -709,12 +709,20 @@
     id item = [self.results objectAtIndex:(NSUInteger)indexPath.row];
     if (![item isKindOfClass:[LTLocalPlaylist class]]) return;
     LTLocalPlaylist *playlist = item;
-    self.ignorePlaylistChanges = YES;
-    [[LTPlaylistStore sharedStore] deletePlaylist:playlist];
-    [self.results removeObject:playlist];
-    [tableView deleteRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationAutomatic];
-    self.ignorePlaylistChanges = NO;
-    [self refreshEmptyState];
+    // Confirm first, then remove the row. Deleting the row up front would leave
+    // a gap in the list if the listener cancelled.
+    __weak LTSearchViewController *weakSelf = self;
+    [LTPlaylistStore confirmDeletePlaylist:playlist presenting:self completion:^(BOOL deleted) {
+        if (!deleted) return;
+        LTSearchViewController *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.ignorePlaylistChanges = YES;
+        [strongSelf.results removeObject:playlist];
+        [strongSelf.tableView deleteRowsAtIndexPaths:@[indexPath]
+                                    withRowAnimation:UITableViewRowAnimationAutomatic];
+        strongSelf.ignorePlaylistChanges = NO;
+        [strongSelf refreshEmptyState];
+    }];
 }
 
 - (void)refreshEmptyState {
