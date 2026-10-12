@@ -43,12 +43,12 @@ static const CGFloat LTiPodBatteryFillBottomB = 0.184f;  // 47
 // Play/pause glyph: radial, lighter in the middle.
 // Centre     #a8c3e2
 // Outer edge #2163ac
-static const CGFloat LTiPodPlayCentreR = 0.659f;  // 168
-static const CGFloat LTiPodPlayCentreG = 0.765f;  // 195
-static const CGFloat LTiPodPlayCentreB = 0.886f;  // 226
-static const CGFloat LTiPodPlayEdgeR = 0.129f;    // 33
-static const CGFloat LTiPodPlayEdgeG = 0.388f;    // 99
-static const CGFloat LTiPodPlayEdgeB = 0.675f;    // 172
+static const CGFloat LTiPodPlayCentreR = 0.384f;   // #62a4f1 (98,164,241)
+static const CGFloat LTiPodPlayCentreG = 0.643f;
+static const CGFloat LTiPodPlayCentreB = 0.945f;
+static const CGFloat LTiPodPlayEdgeR = 0.318f;     // #5184c8 (81,132,200)
+static const CGFloat LTiPodPlayEdgeG = 0.518f;
+static const CGFloat LTiPodPlayEdgeB = 0.784f;
 
 // Draw `path` filled with a vertical linear gradient running between the two
 // given colours over the path's bounding box.
@@ -76,13 +76,14 @@ static void LTiPodFillVerticalGradient(UIBezierPath *path,
 // Draw `path` filled with a radial gradient running from `centre` out to the
 // bounding box's edge. Used for the play/pause glyph.
 static void LTiPodFillRadialGradient(UIBezierPath *path,
+                                     BOOL centered,
                                      CGFloat r0, CGFloat g0, CGFloat b0,
                                      CGFloat r1, CGFloat g1, CGFloat b1) {
     CGContextRef ctx = UIGraphicsGetCurrentContext();
     if (!ctx) return;
     CGRect box = path.bounds;
     // Bias the centre left so the radial glow sits on the shape rather than in its middle‑right.
-    CGFloat cx = CGRectGetMinX(box) + 0.35f * CGRectGetWidth(box);
+    CGFloat cx = centered ? CGRectGetMidX(box) : (CGRectGetMinX(box) + 0.35f * CGRectGetWidth(box));
     CGFloat cy = CGRectGetMidY(box);
     // Radius to the farthest corner, so the outer colour is actually reached at
     // the edge of the glyph rather than being clipped off mid-shape.
@@ -366,7 +367,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
         UIBezierPath *pause = [UIBezierPath bezierPath];
         [pause appendPath:[UIBezierPath bezierPathWithRect:CGRectMake(gx, cy - gs / 2.0f, gs * 0.32f, gs)]];
         [pause appendPath:[UIBezierPath bezierPathWithRect:CGRectMake(gx + gs * 0.68f, cy - gs / 2.0f, gs * 0.32f, gs)]];
-        LTiPodFillRadialGradient(pause,
+        LTiPodFillRadialGradient(pause, YES,
                                  LTiPodPlayCentreR, LTiPodPlayCentreG, LTiPodPlayCentreB,
                                  LTiPodPlayEdgeR, LTiPodPlayEdgeG, LTiPodPlayEdgeB);
     } else {
@@ -375,7 +376,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
         [tri addLineToPoint:CGPointMake(gx + gs, cy)];
         [tri addLineToPoint:CGPointMake(gx, cy + gs / 2.0f)];
         [tri closePath];
-        LTiPodFillRadialGradient(tri,
+        LTiPodFillRadialGradient(tri, NO,
                                  LTiPodPlayCentreR, LTiPodPlayCentreG, LTiPodPlayCentreB,
                                  LTiPodPlayEdgeR, LTiPodPlayEdgeG, LTiPodPlayEdgeB);
     }
@@ -552,6 +553,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
 
     self.listHost = [[UIView alloc] initWithFrame:CGRectZero];
     self.listHost.backgroundColor = [UIColor whiteColor];
+    self.listHost.clipsToBounds = YES;  // pane slides must stay inside the LCD
     [self.screenPanel addSubview:self.listHost];
 
     self.wheelView = [[LTiPodWheelView alloc] initWithFrame:CGRectZero];
@@ -632,18 +634,20 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     CGFloat usableH = h - topInset - bottomInset;
     if (usableH < 1.0f) usableH = h;
 
-    // Proportions follow the 5G rather than the classic: its 2.5" colour panel
-    // took up roughly half the body height, with the wheel filling the rest.
+    // Display locked to 1136x640 (classic LCD resolution), scaled down to fit.
+    CGFloat baseW = 1136.0f, baseH = 640.0f;
+    CGFloat scale = MIN((w - w * 0.08f) / baseW, (usableH * 0.78f) / baseH);
+    if (scale > 1.0f) scale = 1.0f; // never scale up beyond native; only down
+    CGFloat screenW = roundf(baseW * scale);
+    CGFloat screenH = roundf(baseH * scale);
+    CGFloat screenX = roundf((w - screenW) / 2.0f);
     CGFloat screenTop = topInset + roundf(usableH * 0.03f);
-    CGFloat screenH = roundf(usableH * 0.42f);
-    CGFloat screenX = roundf(w * 0.04f);
-    CGFloat screenW = w - screenX * 2.0f;
     self.screenPanel.frame = CGRectMake(screenX, screenTop, screenW, screenH);
     self.listHost.frame = CGRectInset(self.screenPanel.bounds, 4.0f, 4.0f);
 
     CGFloat wheelD = roundf(usableH * 0.46f);
-    CGFloat wheelY = screenTop + screenH + roundf(usableH * 0.02f);
     CGFloat wheelBottomLimit = h - bottomInset - roundf(usableH * 0.03f);
+    CGFloat wheelY = wheelBottomLimit - wheelD;
     if (wheelY + wheelD > wheelBottomLimit) {
         wheelD = wheelBottomLimit - wheelY;
     }
@@ -975,12 +979,13 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
                             options:UIViewAnimationOptionCurveEaseOut
                          animations:^{
             incoming.frame = b;
-            outgoing.frame = CGRectOffset(b, -b.size.width * 0.35f, 0.0f);
+            outgoing.frame = CGRectOffset(b, -b.size.width, 0.0f);
         } completion:^(BOOL finished) {
             [outgoing removeFromSuperview];
         }];
     } else {
-        incoming.frame = CGRectOffset(b, b.size.width, 0.0f);
+        // Going backward: new pane slides in from the left, old pane exits right.
+        incoming.frame = CGRectOffset(b, -b.size.width, 0.0f);
         [UIView animateWithDuration:0.22f
                               delay:0.0f
                             options:UIViewAnimationOptionCurveEaseOut
@@ -1370,7 +1375,8 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
         AudioServicesDisposeSystemSoundID(self.scrollClickID);
         self.scrollClickID = 0;
     }
-    NSString *path = @"/home/superyosh23/Documents/click.wav";
+    NSString *path = [[NSBundle mainBundle] pathForResource:@"click" ofType:@"wav"];
+    if (!path) path = @"/tmp/click.wav";  // fallback for transition
     if (AudioServicesCreateSystemSoundID((__bridge CFURLRef)[NSURL fileURLWithPath:path], &_scrollClickID) == kAudioServicesNoError) {
         AudioServicesPlaySystemSound(self.scrollClickID); // warm up lazy audio stack
     }
@@ -1508,7 +1514,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     if (fabs(nextVelocity) < 6.0f) {
         [self.momentumTimer invalidate];
         self.momentumTimer = nil;
-        CGFloat snapped = roundf(current / rowH) * rowH;
+        CGFloat snapped = floorf(current / rowH) * rowH;
         if (snapped < 0.0f) snapped = 0.0f;
         if (snapped > maxOffset) snapped = maxOffset;
         [self.listView setContentOffsetImmediate:snapped];
@@ -1626,6 +1632,14 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
         }
     }
     [self.listView setNeedsDisplay];
+}
+
+- (BOOL)shouldAutorotate {
+    return NO;
+}
+
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return UIInterfaceOrientationMaskPortrait;
 }
 
 #pragma mark - LTiPodWheelDelegate
@@ -1753,7 +1767,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
 
 - (void)snapSelection {
     CGFloat rowH = [LTiPodListView rowHeight];
-    CGFloat snapped = roundf(_contentOffset / rowH) * rowH;
+    CGFloat snapped = floorf(_contentOffset / rowH) * rowH;
     [self setContentOffsetImmediate:snapped];
 }
 
@@ -2096,7 +2110,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
 }
 
 - (CGFloat)buttonRadius {
-    return (wheelR + [self selectRadius]) / 2.0f * 0.9f;
+    return wheelR * 0.88f;
 }
 
 - (void)drawRect:(CGRect)rect {
@@ -2130,28 +2144,30 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     CGFloat br = [self buttonRadius];
     UIFont *fa = LTiPodFAFont(16.0f);
 
-    // Menu (top, red text).
-    [[UIColor colorWithRed:0.95f green:0.35f blue:0.30f alpha:1.0f] set];
-    [@"MENU" drawAtPoint:CGPointMake(centerX - 17.0f, centerY - br - 11.0f)
+    // Menu (top, white text) — centered on touch point.
+    [[UIColor whiteColor] set];
+    [@"MENU" drawAtPoint:CGPointMake(centerX - 17.0f, centerY - br - 8.0f)
                 withFont:[UIFont boldSystemFontOfSize:10.0f]];
 
     if (fa) {
-        // Previous (left): fa-step-backward.
+        // Previous (back) — left.
         [[UIColor colorWithWhite:0.92f alpha:1.0f] set];
         NSString *prev = [NSString stringWithFormat:@"%C", (unichar)0xF048];
         CGSize psz = [prev sizeWithFont:fa];
-        [prev drawAtPoint:CGPointMake(centerX - br - psz.width - 6.0f, centerY - psz.height / 2.0f - 1.0f) withFont:fa];
+        [prev drawAtPoint:CGPointMake(centerX - br - psz.width / 2.0f, centerY - psz.height / 2.0f) withFont:fa];
 
-        // Play/pause (bottom).
-        unichar pp = self.showsPauseIcon ? (unichar)0xF04C : (unichar)0xF04B;
-        NSString *play = [NSString stringWithFormat:@"%C", pp];
+        // Play/pause (bottom) — show BOTH icons side by side.
+        NSString *play = [NSString stringWithFormat:@"%C", (unichar)0xF04B];
+        NSString *pause = [NSString stringWithFormat:@"%C", (unichar)0xF04C];
         CGSize qsz = [play sizeWithFont:fa];
-        [play drawAtPoint:CGPointMake(centerX - qsz.width / 2.0f + 1.0f, centerY + br - qsz.height - 4.0f) withFont:fa];
+        CGFloat ppY = centerY + br - qsz.height / 2.0f + 2.0f;
+        [play drawAtPoint:CGPointMake(centerX - qsz.width - 1.0f, ppY) withFont:fa];
+        [pause drawAtPoint:CGPointMake(centerX + 1.0f, ppY) withFont:fa];
 
-        // Next (right): fa-step-forward.
+        // Next — right.
         NSString *next = [NSString stringWithFormat:@"%C", (unichar)0xF051];
         CGSize nsz = [next sizeWithFont:fa];
-        [next drawAtPoint:CGPointMake(centerX + br + 2.0f, centerY - nsz.height / 2.0f - 1.0f) withFont:fa];
+        [next drawAtPoint:CGPointMake(centerX + br - nsz.width / 2.0f, centerY - nsz.height / 2.0f) withFont:fa];
     }
 }
 
@@ -2162,16 +2178,16 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     if (dist <= [self selectRadius]) return LTiPodWheelButtonSelect;
     if (dist > wheelR) return LTiPodWheelButtonNone;
 
-    // Nearest of the four button centers; within 26pt counts as a tap.
+    // Nearest of the four button centers; within 40pt counts as a tap.
     CGFloat br = [self buttonRadius];
     CGFloat candidates[4][2] = {
-        {0, -br},  // menu
-        {-br, 0},  // previous
-        {0, br},   // play/pause
-        {br, 0},   // next
+        {0, -br},   // menu (top)
+        {-br, 0},   // previous / back (left)
+        {0, br},    // play/pause (bottom)
+        {br, 0},    // next (right)
     };
     NSInteger best = -1;
-    CGFloat bestD = 26.0f;
+    CGFloat bestD = 40.0f;
     for (NSInteger i = 0; i < 4; i++) {
         CGFloat ddx = dx - candidates[i][0];
         CGFloat ddy = dy - candidates[i][1];

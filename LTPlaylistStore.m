@@ -65,6 +65,99 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
 @implementation LTStatsEntry
 @end
 
+#pragma mark - Duplicate-name guard
+
+
+// Holds the state for one in-flight confirmation. UIAlertView keeps only a weak
+// delegate reference, so a single long-lived instance acts as the delegate for
+// every prompt and carries the pending add on the side. One prompt at a time: a
+// second tap while one is up falls through and adds without asking, which is
+// better than dropping the tap or stacking two dialogs.
+@interface LTDuplicatePrompt : NSObject <UIAlertViewDelegate>
+@property (nonatomic, strong) NSArray *tracks;
+@property (nonatomic, strong) LTLocalPlaylist *playlist;
+@property (nonatomic, copy) void (^completion)(NSInteger);
+@property (nonatomic, assign) BOOL inFlight;
++ (instancetype)shared;
+- (void)askWithTracks:(NSArray *)tracks
+           toPlaylist:(LTLocalPlaylist *)playlist
+                title:(NSString *)title
+              message:(NSString *)message
+          confirmation:(NSString *)confirmationTitle
+           presenter:(UIViewController *)presenter
+           completion:(void (^)(NSInteger addedCount))completion;
+- (void)commitPending;
+@end
+
+@implementation LTDuplicatePrompt
+
++ (instancetype)shared {
+    static LTDuplicatePrompt *shared = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ shared = [[LTDuplicatePrompt alloc] init]; });
+    return shared;
+}
+
+- (void)askWithTracks:(NSArray *)tracks
+           toPlaylist:(LTLocalPlaylist *)playlist
+                title:(NSString *)title
+              message:(NSString *)message
+      confirmation:(NSString *)confirmationTitle
+           presenter:(UIViewController *)presenter
+           completion:(void (^)(NSInteger addedCount))completion {
+    // Already asking: don't stack a second dialog on top of the first.
+    if (self.inFlight) { [self commitPending]; return; }
+
+    self.tracks = tracks;
+    self.playlist = playlist;
+    self.completion = completion;
+    self.inFlight = YES;
+
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:title
+                                                    message:message
+                                                   delegate:self
+                                          cancelButtonTitle:@"Cancel"
+                                          otherButtonTitles:confirmationTitle, nil];
+    // UIAlertView only offers -show; there is no -showInView:. The presenter is
+    // kept purely to decide whether an alert is safe to raise right now (it is
+    // skipped when the flow has already been torn down).
+    if (presenter && !presenter.view) {
+        // Presenting controller is gone: drop the prompt and add straight away
+        // rather than asking a question nobody can answer.
+        [self commitPending];
+        return;
+    }
+    [alert show];
+}
+
+- (void)commitPending {
+    if (!self.inFlight) return;
+    self.inFlight = NO;
+    LTLocalPlaylist *playlist = self.playlist;
+    NSArray *tracks = self.tracks;
+    void (^completion)(NSInteger) = self.completion;
+    self.tracks = nil;
+    self.playlist = nil;
+    self.completion = nil;
+
+    if (!playlist) return;
+    NSInteger added = 0;
+    for (LTTrack *track in tracks) {
+        if (![track isKindOfClass:[LTTrack class]]) continue;
+        [[LTPlaylistStore sharedStore] addTrack:track toPlaylist:playlist];
+        added++;
+    }
+    if (completion) completion(added);
+}
+
+- (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)buttonIndex {
+    // 0 is Cancel; anything else means the listener confirmed.
+    if (buttonIndex != 0) [self commitPending];
+    else self.inFlight = NO;
+}
+
+@end
+
 @implementation LTPlaylistStore
 
 + (instancetype)sharedStore {
@@ -437,6 +530,76 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     [playlist.tracks removeObjectAtIndex:(NSUInteger)index];
     [self savePlaylists];
     [self postPlaylistsChanged];
+}
+
++ (NSArray *)duplicateTitledTracks:(NSArray *)tracks inPlaylist:(LTLocalPlaylist *)playlist {
+    NSMutableArray *duplicates = [NSMutableArray array];
+    if (!playlist.tracks.count) return duplicates;
+    for (LTTrack *candidate in tracks) {
+        if (![candidate isKindOfClass:[LTTrack class]]) continue;
+        NSString *title = candidate.title;
+        if (!title.length) continue;
+        for (LTTrack *existing in playlist.tracks) {
+            if ([title caseInsensitiveCompare:existing.title] == NSOrderedSame) {
+                [duplicates addObject:candidate];
+                break;
+            }
+        }
+    }
+    return duplicates;
+}
+
+#pragma mark - Duplicate-name guard
+
++ (void)addTracks:(NSArray *)tracks
+      toPlaylist:(LTLocalPlaylist *)playlist
+   confirmingFrom:(UIViewController *)presenter
+      completion:(void (^)(NSInteger addedCount))completion {
+    if (!playlist || !tracks.count) {
+        if (completion) completion(0);
+        return;
+    }
+
+    NSArray *duplicates = [self duplicateTitledTracks:tracks inPlaylist:playlist];
+    if (duplicates.count == 0) {
+        NSInteger added = 0;
+        for (LTTrack *track in tracks) {
+            if (![track isKindOfClass:[LTTrack class]]) continue;
+            [[LTPlaylistStore sharedStore] addTrack:track toPlaylist:playlist];
+            added++;
+        }
+        if (completion) completion(added);
+        return;
+    }
+
+    NSString *message = [NSString stringWithFormat:
+                         @"%d of these %@ the same name as %@ already in \"%@\".\n\n"
+                         @"They are different recordings, so both will be added. Continue?",
+                         (int)duplicates.count,
+                         duplicates.count == 1 ? @"track has" : @"tracks have",
+                         duplicates.count == 1 ? @"a track" : @"tracks",
+                         playlist.name];
+
+    [[LTDuplicatePrompt shared] askWithTracks:tracks
+                                    toPlaylist:playlist
+                                         title:@"Possible Duplicates"
+                                       message:message
+                                   confirmation:@"Add Anyway"
+                                    presenter:presenter
+                                    completion:completion];
+}
+
++ (void)addTrack:(LTTrack *)track
+     toPlaylist:(LTLocalPlaylist *)playlist
+  confirmingFrom:(UIViewController *)presenter
+      completion:(void (^)(BOOL added))completion {
+    if (!track) {
+        if (completion) completion(NO);
+        return;
+    }
+    [self addTracks:@[track] toPlaylist:playlist confirmingFrom:presenter completion:^(NSInteger added) {
+        if (completion) completion(added > 0);
+    }];
 }
 
 #pragma mark - Offline files

@@ -54,6 +54,34 @@ extern NSString *const LTRecentsDidChangeNotification;
 - (void)addTrack:(LTTrack *)track toPlaylist:(LTLocalPlaylist *)playlist;
 - (void)removeTrackAtIndex:(NSInteger)index fromPlaylist:(LTLocalPlaylist *)playlist;
 
+// --- Duplicate-name guard ------------------------------------------------------
+// -addTrack:toPlaylist: silently drops a track that is already in the playlist by
+// video id. That is not what "a duplicate" means to a listener though: the
+// common case is two genuinely different recordings that share a title (a live
+// and a studio cut, the same song from two uploads). Those both get added, and
+// the playlist ends up full of identical-looking rows. So before adding, check
+// titles and ask.
+
+// Subset of `tracks` whose title case-insensitively matches a track already in
+// `playlist`. Empty when every title is new.
++ (NSArray *)duplicateTitledTracks:(NSArray *)tracks inPlaylist:(LTLocalPlaylist *)playlist;
+
+// The one entry point every "add to playlist" flow should use. Adds `tracks`,
+// but if any of them shares a title with something already in `playlist` it
+// first asks for confirmation, presenting from `presenter` when there is one.
+// `completion` runs with the number added either way, on the main thread, and is
+// optional. Adding is skipped entirely if `tracks` is empty.
++ (void)addTracks:(NSArray *)tracks
+      toPlaylist:(LTLocalPlaylist *)playlist
+confirmingFrom:(UIViewController *)presenter
+      completion:(void (^)(NSInteger addedCount))completion;
+
+// Single-track convenience wrapper around the above.
++ (void)addTrack:(LTTrack *)track
+     toPlaylist:(LTLocalPlaylist *)playlist
+confirmingFrom:(UIViewController *)presenter
+      completion:(void (^)(BOOL added))completion;
+
 - (void)recordRecentTrack:(LTTrack *)track;
 - (NSInteger)listenedSongsCount;
 - (NSInteger)offlineFileCount;

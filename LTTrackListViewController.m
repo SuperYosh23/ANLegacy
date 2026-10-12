@@ -222,27 +222,50 @@
 
 - (void)addAllTapped:(id)sender {
     if (!self.tracks.count) return;
-    [[LTPlayerController sharedController] enqueueTracks:self.tracks];
-    [self showToast:[NSString stringWithFormat:@"Added %d to queue", (int)self.tracks.count]];
+    NSArray *tracks = [self.tracks copy];
+
+    [LTPlaylistPicker presentFromViewController:self
+                                  panelTitle:@"Add All to Playlist"
+                                     onPicked:^(LTLocalPlaylist *playlist) {
+        // Routes through the shared guard so the duplicate-name prompt reads the
+        // same here as it does when adding a single song.
+        [LTPlaylistStore addTracks:tracks
+                       toPlaylist:playlist
+                    confirmingFrom:self
+                       completion:^(NSInteger added) {
+            if (added > 0) [self showToast:[NSString stringWithFormat:@"Added %d to %@", (int)added, playlist.name]];
+        }];
+    } onCreateNew:^(NSString *name) {
+        LTLocalPlaylist *playlist = [[LTPlaylistStore sharedStore] createPlaylistWithName:name];
+        // A playlist that was just created is empty, so nothing can duplicate.
+        if (playlist) {
+            [LTPlaylistStore addTracks:tracks toPlaylist:playlist confirmingFrom:nil completion:nil];
+            [self showToast:[NSString stringWithFormat:@"Added %d to %@", (int)tracks.count, playlist.name]];
+        }
+    }];
 }
 
 - (void)saveTapped:(id)sender {
     if (!self.tracks.count) return;
     NSString *subtitle = [NSString stringWithFormat:@"%d tracks", (int)self.tracks.count];
+    NSArray *tracks = [self.tracks copy];
     [LTPlaylistPicker presentFromViewController:self
                                      panelTitle:subtitle
                                       onPicked:^(LTLocalPlaylist *playlist) {
-        for (LTTrack *track in self.tracks) {
-            [[LTPlaylistStore sharedStore] addTrack:track toPlaylist:playlist];
-        }
-        [self showToast:[NSString stringWithFormat:@"Added %d to %@", (int)self.tracks.count, playlist.name]];
+        // Same guard as Add All: leaving Save unguarded would mean the same
+        // action warns under one label and not the other.
+        [LTPlaylistStore addTracks:tracks
+                       toPlaylist:playlist
+                    confirmingFrom:self
+                       completion:^(NSInteger added) {
+            if (added > 0) [self showToast:[NSString stringWithFormat:@"Added %d to %@", (int)added, playlist.name]];
+        }];
     } onCreateNew:^(NSString *name) {
         LTLocalPlaylist *playlist = [[LTPlaylistStore sharedStore] createPlaylistWithName:name];
+        // A playlist that was just created is empty, so nothing can duplicate.
         if (playlist) {
-            for (LTTrack *track in self.tracks) {
-                [[LTPlaylistStore sharedStore] addTrack:track toPlaylist:playlist];
-            }
-            [self showToast:[NSString stringWithFormat:@"Added %d to %@", (int)self.tracks.count, playlist.name]];
+            [LTPlaylistStore addTracks:tracks toPlaylist:playlist confirmingFrom:nil completion:nil];
+            [self showToast:[NSString stringWithFormat:@"Added %d to %@", (int)tracks.count, playlist.name]];
         }
     }];
 }

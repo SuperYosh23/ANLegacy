@@ -14,6 +14,7 @@ TARGET_OS_DEPLOYMENT_VERSION_armv7 = 6.0
 include $(THEOS)/makefiles/common.mk
 
 APPLICATION_NAME = LegacyMusic
+LegacyMusic_RESOURCE_DIRS = resources
 LegacyMusic_FILES = main.m \
 	LTAppDelegate.m \
 	LTModel.m \

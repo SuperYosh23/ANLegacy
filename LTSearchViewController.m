@@ -387,19 +387,27 @@
 }
 
 - (void)showPlaylistPickerForTrack:(LTTrack *)track {
+    __weak LTSearchViewController *weakSelf = self;
     [LTPlaylistPicker presentFromViewController:self
                                      panelTitle:track.title
                                       onPicked:^(LTLocalPlaylist *playlist) {
-        [[LTPlaylistStore sharedStore] addTrack:self.pendingTrack toPlaylist:playlist];
-        [self showToast:[NSString stringWithFormat:@"Added to %@", playlist.name]];
-        self.pendingTrack = nil;
+        // Captured track, not self.pendingTrack: the picker is presented
+        // asynchronously and pendingTrack can be replaced while it is up.
+        [LTPlaylistStore addTrack:track
+                       toPlaylist:playlist
+                    confirmingFrom:weakSelf
+                       completion:^(BOOL added) {
+            if (added) [weakSelf showToast:[NSString stringWithFormat:@"Added to %@", playlist.name]];
+            weakSelf.pendingTrack = nil;
+        }];
     } onCreateNew:^(NSString *name) {
         LTLocalPlaylist *playlist = [[LTPlaylistStore sharedStore] createPlaylistWithName:name];
-        if (playlist && self.pendingTrack) {
-            [[LTPlaylistStore sharedStore] addTrack:self.pendingTrack toPlaylist:playlist];
-            [self showToast:[NSString stringWithFormat:@"Added to %@", playlist.name]];
+        // A playlist that was just created is empty, so nothing can duplicate.
+        if (playlist) {
+            [LTPlaylistStore addTrack:track toPlaylist:playlist confirmingFrom:nil completion:nil];
+            [weakSelf showToast:[NSString stringWithFormat:@"Added to %@", playlist.name]];
         }
-        self.pendingTrack = nil;
+        weakSelf.pendingTrack = nil;
     }];
 }
 

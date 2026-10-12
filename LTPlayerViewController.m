@@ -1037,12 +1037,17 @@ static const CGFloat transportRowButtonSize = 36.0f;
     [LTPlaylistPicker presentFromViewController:self
                                    panelTitle:track.title
                                     onPicked:^(LTLocalPlaylist *playlist) {
-        [[LTPlaylistStore sharedStore] addTrack:track toPlaylist:playlist];
-        [weakSelf showToast:[NSString stringWithFormat:@"Added to %@", playlist.name]];
+        [LTPlaylistStore addTrack:track
+                       toPlaylist:playlist
+                    confirmingFrom:weakSelf
+                       completion:^(BOOL added) {
+            if (added) [weakSelf showToast:[NSString stringWithFormat:@"Added to %@", playlist.name]];
+        }];
     } onCreateNew:^(NSString *name) {
         LTLocalPlaylist *playlist = [[LTPlaylistStore sharedStore] createPlaylistWithName:name];
+        // A playlist that was just created is empty, so nothing can duplicate.
         if (playlist) {
-            [[LTPlaylistStore sharedStore] addTrack:track toPlaylist:playlist];
+            [LTPlaylistStore addTrack:track toPlaylist:playlist confirmingFrom:nil completion:nil];
             [weakSelf showToast:[NSString stringWithFormat:@"Added to %@", playlist.name]];
         }
     }];
