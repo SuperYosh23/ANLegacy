@@ -2,8 +2,6 @@
 #import "LTLog.h"
 #import "LTModel.h"
 #import "LTArtworkPeekViewController.h"
-#import "LTPlayerController.h"
-#import "LTForcePressRecognizer.h"
 #import <objc/message.h>
 
 @interface LTPeekCoordinator ()
@@ -11,10 +9,6 @@
 @property (nonatomic, weak) UIView *sourceView;
 @property (nonatomic, copy) LTPeekProviderBlock provider;
 @property (nonatomic, copy) LTPeekCommitBlock commit;
-// Force past which a press counts as "harder than a peek", and the guard so one
-// press only fires once no matter how many times UIKit calls back.
-@property (nonatomic, assign) CGFloat deepPressForce;
-@property (nonatomic, assign) BOOL deepPressFired;
 @end
 
 @implementation LTPeekCoordinator
@@ -28,10 +22,6 @@
         _sourceView = sourceView;
         _provider = [provider copy];
         _commit = [commit copy];
-        // UITouch.force runs 0..1, where 1 is a fully committed press. The peek
-        // itself appears around half, so anything past this is unambiguously
-        // "pressed harder", not just a press-in.
-        _deepPressForce = 0.95f;
     }
     return self;
 }
@@ -40,18 +30,6 @@
     UIViewController *owner = self.owner;
     UIView *source = self.sourceView;
     if (!owner || !source) return;
-
-    // The deep-press gesture is independent of the peek: it is a recognizer on
-    // the source view rather than a previewing callback, because UIKit does not
-    // report touch force for a plain peek. Installed before the availability
-    // check below, since it is a no-op of its own below iOS 9.
-    if (self.deepPress) {
-        LTForcePressBlock block = self.deepPress;
-        [LTForcePressRecognizer recognizerWithView:source block:^(CGPoint location) {
-            block(location);
-        }];
-        LTLog(@"PEEK force recogniser installed");
-    }
 
     // Available from iOS 9; the app still supports iOS 6, where this selector is
     // absent and peek is simply unavailable.
@@ -91,8 +69,6 @@
 }
 
 - (UIViewController *)peekViewControllerForLocation:(CGPoint)location {
-    // A new press: let it deep-press again.
-    self.deepPressFired = NO;
     UIViewController *peek = self.provider ? self.provider(location) : nil;
     LTLog(@"PEEK %@ at %.0f,%.0f", peek ? @"hit" : @"miss", location.x, location.y);
     return peek;
@@ -122,20 +98,6 @@
         UIImage *image = [LTPeekCoordinator artworkForRowAtIndexPath:indexPath inTableView:tableView];
         return [[LTArtworkPeekViewController alloc] initWithTrack:track image:image];
     } commit:nil];
-    // Pressing harder than a peek starts the song. UITouch.force is watched by a
-    // recognizer rather than by a previewing callback: UIKit only sends
-    // -previewingContext:updatePreviewCommit:transitionProgress: when it is
-    // previewing a context menu, never for a plain peek, so the handler that was
-    // there simply never ran.
-    coordinator.deepPress = ^(CGPoint location) {
-        NSIndexPath *current = [tableView indexPathForRowAtPoint:location];
-        if (!current) return;
-        LTTrack *song = songAtIndexPath(current);
-        if (!song) return;
-        LTLog(@"FORCE play %@", song.title);
-        [LTPlayerController sharedController].queueSourceName = @"iPod";
-        [[LTPlayerController sharedController] playQueue:@[song] atIndex:0];
-    };
 
     [coordinator registerPreview];
     return coordinator;
