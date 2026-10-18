@@ -90,6 +90,29 @@ static NSString *LTFormatCount(id raw) {
     return [NSString stringWithFormat:@"%llu", n];
 }
 
+// Inverse of LTFormatCount: reads back a count token YouTube formatted for
+// display, so a song's "1.2B plays" becomes 1200000000 and can be sorted.
+// Returns -1 for a token it cannot read, which is deliberately distinct from a
+// real zero.
+static long long LTParseCountToken(NSString *token) {
+    if (![token isKindOfClass:[NSString class]]) return -1;
+    token = [token stringByReplacingOccurrencesOfString:@"," withString:@""];
+    token = [token stringByTrimmingCharactersInSet:
+             [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!token.length) return -1;
+
+    double multiplier = 1.0;
+    unichar last = [token characterAtIndex:token.length - 1];
+    if (last == 'K' || last == 'k') { multiplier = 1e3; token = [token substringToIndex:token.length - 1]; }
+    else if (last == 'M' || last == 'm') { multiplier = 1e6; token = [token substringToIndex:token.length - 1]; }
+    else if (last == 'B' || last == 'b') { multiplier = 1e9; token = [token substringToIndex:token.length - 1]; }
+
+    NSCharacterSet *nonNumeric = [[NSCharacterSet decimalDigitCharacterSet] invertedSet];
+    if ([token rangeOfCharacterFromSet:nonNumeric].location != NSNotFound) return -1;
+    if (!token.length) return -1;
+    return (long long)([token doubleValue] * multiplier);
+}
+
 static NSString *LTRunText(id node) {
     if (![node isKindOfClass:[NSDictionary class]]) return nil;
     NSString *simple = [node objectForKey:@"simpleText"];
@@ -565,18 +588,19 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
 }
 
 - (void)browseArtist:(NSString *)browseId
-          completion:(void (^)(NSDictionary *info, NSArray *topSongs, NSArray *albums, NSError *error))completion
+          completion:(void (^)(NSDictionary *info, NSArray *topSongs, NSArray *allSongs, NSArray *albums, NSError *error))completion
           avatarURL:(void (^)(NSString *avatarURL))avatarBlock {
     NSDictionary *body = @{@"context": [self webRemixContext], @"browseId": browseId};
     [self postToHost:@"music.youtube.com" path:@"browse" body:body completion:^(id json, NSError *error) {
         if (error || !json) {
-            if (completion) completion(nil, nil, nil, error);
+            if (completion) completion(nil, nil, nil, nil, error);
             return;
         }
         NSDictionary *info = [self headerInfo:json squareThumbnail:YES];
         NSArray *topSongs = [self artistTopSongs:json];
+        NSArray *allSongs = [self artistSongsSortedByPlays:json];
         NSArray *albums = [self artistAlbums:json];
-        if (completion) completion(info, topSongs, albums, nil);
+        if (completion) completion(info, topSongs, allSongs, albums, nil);
     }];
     if (avatarBlock) {
         [self channelAvatarURLForBrowseId:browseId completion:avatarBlock];
@@ -897,6 +921,85 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
         }
     }
     return track;
+}
+
+// Every song on an artist, most-played first.
+//
+// "Top songs" is only a shelf, and the page's other song shelves overlap it
+// heavily, so the list is assembled from all of them and de-duplicated by
+// video id. Sorting is by parsed play count, descending.
+//
+// A song with no count available keeps its shelf order but sinks below every
+// counted song: an unknown count is not evidence of zero plays, and putting
+// them at the top would be worse than putting them at the bottom.
+- (NSArray *)artistSongsSortedByPlays:(NSDictionary *)json {
+    NSMutableArray *tracks = [NSMutableArray array];
+    NSMutableDictionary *counts = [NSMutableDictionary dictionary];   // videoId -> count
+    NSMutableArray *order = [NSMutableArray array];                  // videoId, shelf order
+
+    [self enumerateRenderersIn:json key:@"musicShelfRenderer" block:^(NSDictionary *shelf) {
+        id contents = [shelf objectForKey:@"contents"];
+        if (![contents isKindOfClass:[NSArray class]]) return;
+        for (id row in contents) {
+            if (![row isKindOfClass:[NSDictionary class]]) continue;
+            NSDictionary *item = [row objectForKey:@"musicResponsiveListItemRenderer"];
+            if (!item) continue;
+            LTTrack *track = [self trackFromItem:item];
+            if (!track || !track.videoId.length) continue;
+            if ([order containsObject:track.videoId]) continue;
+            [order addObject:track.videoId];
+            [tracks addObject:track];
+            long long count = [self playCountFromItem:item];
+            if (count >= 0) [counts setObject:@(count) forKey:track.videoId];
+        }
+    }];
+
+    return [tracks sortedArrayUsingComparator:^NSComparisonResult(LTTrack *a, LTTrack *b) {
+        long long ca = [[counts objectForKey:a.videoId] longLongValue];
+        long long cb = [[counts objectForKey:b.videoId] longLongValue];
+        BOOL ha = [counts objectForKey:a.videoId] != nil;
+        BOOL hb = [counts objectForKey:b.videoId] != nil;
+        if (ha && hb) {
+            if (ca > cb) return NSOrderedAscending;
+            if (ca < cb) return NSOrderedDescending;
+        } else if (ha != hb) {
+            return ha ? NSOrderedAscending : NSOrderedDescending;
+        }
+        // Equal, or neither has a count: keep shelf order.
+        NSUInteger ia = [order indexOfObject:a.videoId];
+        NSUInteger ib = [order indexOfObject:b.videoId];
+        if (ia < ib) return NSOrderedAscending;
+        if (ia > ib) return NSOrderedDescending;
+        return NSOrderedSame;
+    }];
+}
+
+// A song row's play count, parsed from its subtitle, which reads
+// "Artist • 1.2B plays". -1 when the row carries no count.
+- (long long)playCountFromItem:(NSDictionary *)item {
+    NSArray *flex = [item objectForKey:@"flexColumns"];
+    if (![flex isKindOfClass:[NSArray class]] || flex.count < 2) return -1;
+    NSArray *runs = [self runsFromFlexColumn:[flex objectAtIndex:1]];
+    if (![runs isKindOfClass:[NSArray class]]) return -1;
+
+    for (id run in runs) {
+        if (![run isKindOfClass:[NSDictionary class]]) continue;
+        id text = [run objectForKey:@"text"];
+        if (![text isKindOfClass:[NSString class]]) continue;
+        NSRange plays = [(NSString *)text rangeOfString:@"play" options:NSCaseInsensitiveSearch];
+        if (plays.location == NSNotFound) continue;
+        // The number is the token immediately before "plays"; the artist name
+        // sits before the separator and must not be picked up.
+        NSString *head = [(NSString *)text substringToIndex:plays.location];
+        NSString *trimmed = [head stringByTrimmingCharactersInSet:
+                             [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        NSArray *parts = [trimmed componentsSeparatedByString:@" "];
+        for (NSInteger i = (NSInteger)[parts count] - 1; i >= 0; i--) {
+            long long parsed = LTParseCountToken([parts objectAtIndex:(NSUInteger)i]);
+            if (parsed >= 0) return parsed;
+        }
+    }
+    return -1;
 }
 
 - (NSArray *)artistTopSongs:(NSDictionary *)json {

@@ -43,6 +43,7 @@ LegacyMusic_FILES = main.m \
 	LTSearchViewController.m \
 	LTTrackListViewController.m \
 	LTArtistViewController.m \
+	LTArtistSongsViewController.m \
 	LTPlayerViewController.m \
 	LTPlayerController.m \
 	LTQueueViewController.m \

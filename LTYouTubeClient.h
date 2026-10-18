@@ -32,8 +32,11 @@ extern NSString *const LTBrowserUserAgent;
 - (void)browsePlaylist:(NSString *)browseId
             completion:(void (^)(NSDictionary *info, NSArray *tracks, NSError *error))completion;
 
+// `topSongs` is the "Top songs" shelf as YouTube emits it; `allSongs` is every
+// song on the page, de-duplicated across shelves and sorted by play count
+// descending, which is what a "show all" list wants.
 - (void)browseArtist:(NSString *)browseId
-          completion:(void (^)(NSDictionary *info, NSArray *topSongs, NSArray *albums, NSError *error))completion
+          completion:(void (^)(NSDictionary *info, NSArray *topSongs, NSArray *allSongs, NSArray *albums, NSError *error))completion
           avatarURL:(void (^)(NSString *avatarURL))avatarBlock;
 
 - (void)channelAvatarURLForBrowseId:(NSString *)browseId
