@@ -86,7 +86,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     // exactly right in the native theme.
     NSArray *segments = @[@"Playlists", @"Songs", @"Artists", @"Albums"];
     self.segControl = [LTTheme isModern]
-        ? [[LTCardSegmented alloc] initWithItems:segments]
+        ? (UISegmentedControl *)[[LTCardSegmented alloc] initWithItems:segments]
         : [[UISegmentedControl alloc] initWithItems:segments];
     self.segControl.selectedSegmentIndex = 0;
     [self.segControl setTitleTextAttributes:@{UITextAttributeFont: [UIFont boldSystemFontOfSize:11]}

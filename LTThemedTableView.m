@@ -144,11 +144,28 @@ static const void *kLTCellAccessoryTypeKey = &kLTCellAccessoryTypeKey;
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    [self applySeparatorStyle];
     if (![LTTheme isModern]) {
         [self restoreNativeCells];
         return;
     }
     [self applyModernRows];
+}
+
+// Turns the platform's separators off.
+//
+// The inset trick only moves a separator drawn at a cell's edge, and it does
+// nothing for the lines a grouped table draws under a section - which is where
+// the ones in the empty space below the last item came from. The separator
+// style is the setting that actually controls all of them.
+- (void)applySeparatorStyle {
+    if ([LTTheme isModern]) {
+        if (self.separatorStyle != UITableViewCellSeparatorStyleNone) {
+            self.separatorStyle = UITableViewCellSeparatorStyleNone;
+        }
+    } else if (self.separatorStyle != UITableViewCellSeparatorStyleSingleLine) {
+        self.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
+    }
 }
 
 // Puts our own row behind each visible cell, and hides the cell's own chrome.

@@ -82,7 +82,7 @@
         // exactly right in the native theme.
         NSArray *segments = @[@"Songs", @"Videos", @"Albums", @"Artists"];
         self.segControl = [LTTheme isModern]
-            ? [[LTCardSegmented alloc] initWithItems:segments]
+            ? (UISegmentedControl *)[[LTCardSegmented alloc] initWithItems:segments]
             : [[UISegmentedControl alloc] initWithItems:segments];
         self.segControl.selectedSegmentIndex = (NSInteger)defaultIndex;
         [self.segControl addTarget:self action:@selector(segmentChanged:) forControlEvents:UIControlEventValueChanged];

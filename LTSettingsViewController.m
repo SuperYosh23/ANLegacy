@@ -36,11 +36,11 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
 
 @interface LTSettingsViewController () <UITableViewDataSource, UITableViewDelegate, UIAlertViewDelegate, UIActionSheetDelegate>
 @property (nonatomic, strong) UITableView *tableView;
-@property (nonatomic, strong) UISwitch *awakeSwitch;
-@property (nonatomic, strong) UISwitch *kbpsSwitch;
-@property (nonatomic, strong) UISwitch *bgSwitch;
-@property (nonatomic, strong) UISwitch *animSwitch;
-@property (nonatomic, strong) UISwitch *ipodSwitch;
+@property (nonatomic, strong) id<LTToggleControl> awakeSwitch;
+@property (nonatomic, strong) id<LTToggleControl> kbpsSwitch;
+@property (nonatomic, strong) id<LTToggleControl> bgSwitch;
+@property (nonatomic, strong) id<LTToggleControl> animSwitch;
+@property (nonatomic, strong) id<LTToggleControl> ipodSwitch;
 @property (nonatomic, strong) UIAlertView *progressAlert;
 @property (nonatomic, assign) BOOL refreshingMetadata;
 @property (nonatomic, assign) NSInteger versionTapCount;
@@ -85,11 +85,11 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
 
 #pragma mark - Controls
 
-- (UISwitch *)awakeSwitch {
+- (id<LTToggleControl>)awakeSwitch {
     if (!_awakeSwitch) {
         _awakeSwitch = [LTTheme isModern] ? [[LTCardSwitch alloc] init] : [[UISwitch alloc] init];
         _awakeSwitch.on = [[NSUserDefaults standardUserDefaults] boolForKey:@"LTKeepAwake"];
-        [_awakeSwitch addTarget:self action:@selector(awakeChanged:) forControlEvents:UIControlEventValueChanged];
+        [(UIControl *)_awakeSwitch addTarget:self action:@selector(awakeChanged:) forControlEvents:UIControlEventValueChanged];
     }
     return _awakeSwitch;
 }
@@ -100,11 +100,11 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
     [[UIApplication sharedApplication] setIdleTimerDisabled:(self.awakeSwitch.on && playing)];
 }
 
-- (UISwitch *)kbpsSwitch {
+- (id<LTToggleControl>)kbpsSwitch {
     if (!_kbpsSwitch) {
         _kbpsSwitch = [LTTheme isModern] ? [[LTCardSwitch alloc] init] : [[UISwitch alloc] init];
         _kbpsSwitch.on = [[NSUserDefaults standardUserDefaults] boolForKey:@"LTShowKbpsCounter"];
-        [_kbpsSwitch addTarget:self action:@selector(kbpsChanged:) forControlEvents:UIControlEventValueChanged];
+        [(UIControl *)_kbpsSwitch addTarget:self action:@selector(kbpsChanged:) forControlEvents:UIControlEventValueChanged];
     }
     return _kbpsSwitch;
 }
@@ -113,11 +113,11 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
     [[NSUserDefaults standardUserDefaults] setBool:self.kbpsSwitch.on forKey:@"LTShowKbpsCounter"];
 }
 
-- (UISwitch *)bgSwitch {
+- (id<LTToggleControl>)bgSwitch {
     if (!_bgSwitch) {
         _bgSwitch = [LTTheme isModern] ? [[LTCardSwitch alloc] init] : [[UISwitch alloc] init];
         _bgSwitch.on = [self artworkBackgroundEnabled];
-        [_bgSwitch addTarget:self action:@selector(bgChanged:) forControlEvents:UIControlEventValueChanged];
+        [(UIControl *)_bgSwitch addTarget:self action:@selector(bgChanged:) forControlEvents:UIControlEventValueChanged];
     }
     return _bgSwitch;
 }
@@ -138,11 +138,11 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
     return [defaults boolForKey:@"LTPlayerArtworkBackground"];
 }
 
-- (UISwitch *)animSwitch {
+- (id<LTToggleControl>)animSwitch {
     if (!_animSwitch) {
         _animSwitch = [LTTheme isModern] ? [[LTCardSwitch alloc] init] : [[UISwitch alloc] init];
         _animSwitch.on = [LTTransitionSettings animationsEnabled];
-        [_animSwitch addTarget:self action:@selector(animChanged:) forControlEvents:UIControlEventValueChanged];
+        [(UIControl *)_animSwitch addTarget:self action:@selector(animChanged:) forControlEvents:UIControlEventValueChanged];
     }
     return _animSwitch;
 }
@@ -151,11 +151,11 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
     [LTTransitionSettings setAnimationsEnabled:self.animSwitch.on];
 }
 
-- (UISwitch *)ipodSwitch {
+- (id<LTToggleControl>)ipodSwitch {
     if (!_ipodSwitch) {
         _ipodSwitch = [LTTheme isModern] ? [[LTCardSwitch alloc] init] : [[UISwitch alloc] init];
         _ipodSwitch.on = [LTiPodViewController isEnabled];
-        [_ipodSwitch addTarget:self action:@selector(ipodChanged:) forControlEvents:UIControlEventValueChanged];
+        [(UIControl *)_ipodSwitch addTarget:self action:@selector(ipodChanged:) forControlEvents:UIControlEventValueChanged];
     }
     return _ipodSwitch;
 }
@@ -520,10 +520,10 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
         case LTSettingsSectionPlayback: {
             if (indexPath.row == 0) {
                 cell.textLabel.text = @"Keep Screen Awake";
-                cell.accessoryView = [self awakeSwitch];
+                cell.accessoryView = (UIView *)self.awakeSwitch;
             } else if (indexPath.row == 1) {
                 cell.textLabel.text = @"Show kbps Counter";
-                cell.accessoryView = [self kbpsSwitch];
+                cell.accessoryView = (UIView *)self.kbpsSwitch;
             } else if (indexPath.row == 2) {
                 cell.textLabel.text = @"Sleep Timer";
                 cell.detailTextLabel.text = [self sleepTimerLabel];
@@ -556,11 +556,11 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
             } else if (indexPath.row == 0) {
                 cell.textLabel.text = @"Album Art Background";
                 cell.detailTextLabel.text = @"";
-                cell.accessoryView = [self bgSwitch];
+                cell.accessoryView = (UIView *)self.bgSwitch;
             } else if (indexPath.row == 1) {
                 cell.textLabel.text = @"Enable Animations";
                 cell.detailTextLabel.text = @"";
-                cell.accessoryView = [self animSwitch];
+                cell.accessoryView = (UIView *)self.animSwitch;
             } else if (indexPath.row == 2) {
                 cell.textLabel.text = @"Transition Speed";
                 cell.detailTextLabel.text = [self speedLabel];
@@ -569,7 +569,7 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
             } else if (indexPath.row == 3) {
                 cell.textLabel.text = @"iPod Mode";
                 cell.detailTextLabel.text = @"";
-                cell.accessoryView = [self ipodSwitch];
+                cell.accessoryView = (UIView *)self.ipodSwitch;
             } else if (indexPath.row == 4) {
                 cell.textLabel.text = @"Recents Tile Size";
                 cell.detailTextLabel.text = [self tileSizeLabel];
