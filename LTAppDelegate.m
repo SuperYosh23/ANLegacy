@@ -181,6 +181,12 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     if (!nav) {
         LTLog(@"WEB nav fallback: class-based init returned nil");
         nav = [[UINavigationController alloc] initWithRootViewController:root];
+    } else {
+        // initWithNavigationBarClass:toolbarClass: gives the controller its bar
+        // class but leaves it with NO root view controller - unlike
+        // initWithRootViewController:. Without this the navigation controller is
+        // empty, so the tab bar has items but every screen behind them is blank.
+        [nav setViewControllers:@[root] animated:NO];
     }
     return nav;
 }
