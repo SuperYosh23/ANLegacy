@@ -9,6 +9,9 @@
 @synthesize on = _on;
 
 - (id)initWithFrame:(CGRect)frame {
+    // A default size, because a control used as a cell's accessory view is
+    // laid out from its frame, and a zero-sized one is simply not drawn.
+    if (CGRectIsEmpty(frame)) frame = CGRectMake(0.0f, 0.0f, 51.0f, 31.0f);
     self = (self = [super initWithFrame:frame]) ? self : nil;
     if (self) {
         self.backgroundColor = [UIColor clearColor];

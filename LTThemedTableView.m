@@ -142,6 +142,12 @@ static const void *kLTCellAccessoryTypeKey = &kLTCellAccessoryTypeKey;
 
 @implementation LTThemedTableView
 
+- (id)initWithFrame:(CGRect)frame style:(UITableViewStyle)style {
+    self = (self = [super initWithFrame:frame style:style]) ? self : nil;
+    if (self) [self applySeparatorStyle];
+    return self;
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     [self applySeparatorStyle];
@@ -160,11 +166,16 @@ static const void *kLTCellAccessoryTypeKey = &kLTCellAccessoryTypeKey;
 // style is the setting that actually controls all of them.
 - (void)applySeparatorStyle {
     if ([LTTheme isModern]) {
-        if (self.separatorStyle != UITableViewCellSeparatorStyleNone) {
-            self.separatorStyle = UITableViewCellSeparatorStyleNone;
-        }
+        if (self.separatorStyle == UITableViewCellSeparatorStyleNone) return;
+        self.separatorStyle = UITableViewCellSeparatorStyleNone;
+        // Changing the style does not redraw the separators on cells that are
+        // already on screen - they keep theirs until the table reloads. That is
+        // why the lines only went away after visiting another tab and coming
+        // back: the table had been reloaded by then.
+        [self reloadData];
     } else if (self.separatorStyle != UITableViewCellSeparatorStyleSingleLine) {
         self.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
+        [self reloadData];
     }
 }
 
