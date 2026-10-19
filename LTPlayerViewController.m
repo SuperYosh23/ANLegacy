@@ -870,10 +870,50 @@ static BOOL sHasShownSwipeHint = NO;
     self.panSwipeDir = 0;
 }
 
+// Recolours a glyph image to a flat colour.
+//
+// The transport glyphs are bundled PNGs in one fixed colour, so the theme
+// cannot tint them. Drawing the image as a mask over a filled rectangle
+// replaces whatever colour it was with ours, keeping the shape.
+static UIImage *LTTintedImage(UIImage *image, UIColor *color) {
+    if (!image || !color) return image;
+    CGImageRef cg = image.CGImage;
+    if (!cg) return image;
+    size_t width = CGImageGetWidth(cg);
+    size_t height = CGImageGetHeight(cg);
+    if (width == 0 || height == 0) return image;
+
+    UIGraphicsBeginImageContextWithOptions(image.size, NO, image.scale);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    if (!ctx) {
+        UIGraphicsEndImageContext();
+        return image;
+    }
+    [color setFill];
+    UIRectFill(CGRectMake(0.0f, 0.0f, image.size.width, image.size.height));
+    // Keep the filled colour only where the glyph is opaque.
+    CGContextSaveGState(ctx);
+    CGContextSetBlendMode(ctx, kCGBlendModeDestinationIn);
+    [image drawInRect:CGRectMake(0.0f, 0.0f, image.size.width, image.size.height)];
+    CGContextRestoreGState(ctx);
+    UIImage *tinted = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return tinted ?: image;
+}
+
 - (UIButton *)makeIconButton:(NSString *)imageName selectedImage:(NSString *)selectedImageName action:(SEL)action {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
-    [button setImage:[UIImage imageNamed:imageName] forState:UIControlStateNormal];
-    [button setImage:[UIImage imageNamed:selectedImageName] forState:UIControlStateSelected];
+    // The modern themes use the accent colour for the transport glyphs; the
+    // native theme keeps the black the bundled images are drawn in.
+    UIColor *glyph = [LTTheme isModern] ? [LTTheme accent] : nil;
+    UIImage *normal = [UIImage imageNamed:imageName];
+    UIImage *selected = [UIImage imageNamed:selectedImageName];
+    if (glyph) {
+        normal = LTTintedImage(normal, glyph);
+        selected = LTTintedImage(selected, glyph);
+    }
+    [button setImage:normal forState:UIControlStateNormal];
+    [button setImage:selected forState:UIControlStateSelected];
     [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return button;
 }

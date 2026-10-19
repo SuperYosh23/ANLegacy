@@ -75,6 +75,7 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     // The status bar area is painted by the window, so a window that is not the
     // theme's background shows as a black band at the top of the screen.
     self.window.backgroundColor = [LTTheme background];
+    [LTAppDelegate applyStatusBarStyle];
 
     if ([LTiPodViewController isEnabled]) {
         self.window.rootViewController = [[LTiPodViewController alloc] init];
@@ -119,11 +120,20 @@ static void LTUncaughtExceptionHandler(NSException *e) {
 //
 // iPod mode is left alone: it has its own chrome and deliberately does not
 // follow the theme.
+// The status bar's content has to contrast with the theme's background.
++ (void)applyStatusBarStyle {
+    UIStatusBarStyle style = ([LTTheme isModern] && [LTTheme isDark])
+        ? UIStatusBarStyleLightContent
+        : UIStatusBarStyleDefault;
+    [[UIApplication sharedApplication] setStatusBarStyle:style];
+}
+
 - (void)themeDidChange:(NSNotification *)notification {
     if ([LTiPodViewController isEnabled]) return;
     UIViewController *root = [LTAppDelegate rootViewControllerForTheme];
     self.window.rootViewController = root;
     [self.window makeKeyAndVisible];
+    [LTAppDelegate applyStatusBarStyle];
     [LTAppDelegate applyDisplayModeAnimated:NO];
 }
 
