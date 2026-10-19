@@ -79,7 +79,28 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     [self.window makeKeyAndVisible];
     [LTAppDelegate applyDisplayModeAnimated:NO];
     [LTAppDelegate installQuickActions];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(themeDidChange:)
+                                                 name:LTThemeDidChangeNotification
+                                               object:nil];
     return YES;
+}
+
+// Rebuilds the UI so every screen picks up the new theme at once.
+//
+// Recolouring in place would mean finding every view that cached a colour, and
+// missing one shows up as a stray blue label. Rebuilding the root is heavier
+// but it cannot be half-applied, and a theme change is a deliberate action where
+// losing the current navigation stack is an acceptable cost.
+//
+// iPod mode is left alone: it has its own chrome and deliberately does not
+// follow the theme.
+- (void)themeDidChange:(NSNotification *)notification {
+    if ([LTiPodViewController isEnabled]) return;
+    UIViewController *root = [LTAppDelegate standardRootViewController];
+    self.window.rootViewController = root;
+    [self.window makeKeyAndVisible];
+    [LTAppDelegate applyDisplayModeAnimated:NO];
 }
 
 // The standard tab-bar root, wrapped in the iPad split container when running

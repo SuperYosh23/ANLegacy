@@ -1,6 +1,7 @@
 #import "LTArtworkPeekViewController.h"
 #import "LTModel.h"
 #import "LTYouTubeClient.h"
+#import "LTTheme.h"
 
 // The artwork is capped so the card has a height that does not depend on the
 // screen width; only its horizontal position changes.
@@ -43,7 +44,7 @@ static const CGFloat kLTArtworkTop = 20.0f;
     self.artworkView = [[UIImageView alloc] initWithFrame:CGRectZero];
     self.artworkView.contentMode = UIViewContentModeScaleAspectFill;
     self.artworkView.clipsToBounds = YES;
-    self.artworkView.layer.cornerRadius = 6.0f;
+    self.artworkView.layer.cornerRadius = [LTTheme largeCornerRadius];
     self.artworkView.backgroundColor = [UIColor colorWithWhite:0.24f alpha:1.0f];
     self.artworkView.image = self.image;
     [self.view addSubview:self.artworkView];

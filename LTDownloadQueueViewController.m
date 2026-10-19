@@ -1,6 +1,7 @@
 #import "LTDownloadQueueViewController.h"
 #import "LTPlaylistStore.h"
 #import "LTModel.h"
+#import "LTThemedTableView.h"
 
 @interface LTDownloadQueueViewController () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UITableView *tableView;
@@ -79,7 +80,7 @@
 }
 
 - (void)buildTable {
-    self.tableView = [[UITableView alloc] initWithFrame:CGRectMake(0, 58, self.view.bounds.size.width, self.view.bounds.size.height - 58)
+    self.tableView = [[LTThemedTableView alloc] initWithFrame:CGRectMake(0, 58, self.view.bounds.size.width, self.view.bounds.size.height - 58)
                                                   style:UITableViewStylePlain];
     self.tableView.dataSource = self;
     self.tableView.delegate = self;

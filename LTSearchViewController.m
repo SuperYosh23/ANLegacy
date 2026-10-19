@@ -18,6 +18,7 @@
 #import "LTTheme.h"
 #import "LTLog.h"
 #import <QuartzCore/QuartzCore.h>
+#import "LTThemedTableView.h"
 
 @interface LTSearchViewController () <UISearchBarDelegate, UITableViewDataSource, UITableViewDelegate,
                                        UIActionSheetDelegate, UIAlertViewDelegate>
@@ -88,7 +89,7 @@
         self.title = @"Playlists";
     }
 
-    self.tableView = [[UITableView alloc] initWithFrame:CGRectMake(0, tableY, bounds.size.width, bounds.size.height - tableY)
+    self.tableView = [[LTThemedTableView alloc] initWithFrame:CGRectMake(0, tableY, bounds.size.width, bounds.size.height - tableY)
                                                   style:UITableViewStylePlain];
     self.tableView.dataSource = self;
     self.tableView.delegate = self;

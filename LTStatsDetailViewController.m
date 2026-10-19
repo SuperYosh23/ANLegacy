@@ -6,6 +6,7 @@
 #import "LTYouTubeClient.h"
 #import "LTSimpleCell.h"
 #import "LTTheme.h"
+#import "LTThemedTableView.h"
 
 @interface LTStatsDetailViewController ()
 @end
@@ -43,7 +44,7 @@ static NSString *LTDetailFormatDuration(NSTimeInterval seconds) {
     self.view.backgroundColor = [LTTheme groupedBackground];
 
     CGRect bounds = self.view.bounds;
-    _tableView = [[UITableView alloc] initWithFrame:CGRectMake(0, 0, bounds.size.width, bounds.size.height)
+    _tableView = [[LTThemedTableView alloc] initWithFrame:CGRectMake(0, 0, bounds.size.width, bounds.size.height)
                                               style:UITableViewStyleGrouped];
     _tableView.dataSource = self;
     _tableView.delegate = self;

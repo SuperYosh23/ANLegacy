@@ -7,6 +7,7 @@
 #import "LTTabBarController.h"
 #import "LTSongMenu.h"
 #import "LTPlaylistStore.h"
+#import "LTThemedTableView.h"
 
 @interface LTArtistSongsViewController () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, copy) NSString *artistName;
@@ -34,7 +35,7 @@
     }
     self.view.backgroundColor = [LTTheme background];
 
-    self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
+    self.tableView = [[LTThemedTableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
     self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -83,6 +84,18 @@
 
     NSMutableString *detail = [NSMutableString string];
     if (track.album.length) [detail appendString:track.album];
+    // The count is shown here too, so the "most played first" caption above the
+    // list is verifiable rather than a claim.
+    if (track.playCount >= 0) {
+        if (detail.length) [detail appendString:@"   "];
+        long long count = track.playCount;
+        NSString *plays;
+        if (count >= 1000000000LL) plays = [NSString stringWithFormat:@"%.1fB", count / 1000000000.0];
+        else if (count >= 1000000LL) plays = [NSString stringWithFormat:@"%.1fM", count / 1000000.0];
+        else if (count >= 1000LL) plays = [NSString stringWithFormat:@"%.0fK", count / 1000.0];
+        else plays = [NSString stringWithFormat:@"%lld", count];
+        [detail appendString:[plays stringByAppendingString:@" plays"]];
+    }
     if (track.duration > 0) {
         if (detail.length) [detail appendString:@"   "];
         NSInteger seconds = (NSInteger)track.duration;

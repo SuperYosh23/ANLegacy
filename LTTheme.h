@@ -4,9 +4,36 @@
 // dark appearance. The app ships against old SDKs (iOS 9.3 / 11.2), so it cannot
 // use the iOS 13 dynamic system colors: dark mode is detected at runtime and the
 // matching plain color is returned. On iOS 12 and older -isDark is always NO.
+// Three looks. Native is what the app has always shipped: the standard UIKit
+// palette, only going dark when the OS says so. The modern pair is a rounded,
+// card-based look; Modern Dark is the same chrome on a dark canvas.
+typedef NS_ENUM(NSInteger, LTThemeStyle) {
+    LTThemeStyleNative = 0,
+    LTThemeStyleModernLight = 1,
+    LTThemeStyleModernDark = 2,
+};
+
+// Posted after the theme changes, so the UI can rebuild itself. The app
+// rebuilds its root rather than trying to recolour every live view, which
+// would miss anything that cached a colour.
+extern NSString *const LTThemeDidChangeNotification;
+
 @interface LTTheme : NSObject
 
++ (LTThemeStyle)currentTheme;
++ (void)setCurrentTheme:(LTThemeStyle)theme;
+
+// Name for the theme picker.
++ (NSString *)nameForTheme:(LTThemeStyle)theme;
+
+// The dark/light decision, now driven by the selected theme rather than only
+// by the OS. Native still follows the OS; the modern pair is fixed.
 + (BOOL)isDark;
+
+// Modern themes use larger corner radii and a softer accent than native.
++ (BOOL)isModern;
++ (CGFloat)cornerRadius;       // standard corner radius for cards and buttons
++ (CGFloat)largeCornerRadius;  // for larger surfaces (artwork, sheets)
 
 // Drops the cached appearance probe. Call from any trait-collection change
 // callback; +isDark is otherwise cached because it was doing a window walk and

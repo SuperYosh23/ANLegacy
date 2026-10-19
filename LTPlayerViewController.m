@@ -21,6 +21,7 @@
 #import "LTLyricsSettings.h"
 #import "LTPlaylistPicker.h"
 #import "LTPlaylistStore.h"
+#import "LTThemedTableView.h"
 
 static BOOL sHasShownSwipeHint = NO;
 
@@ -1562,7 +1563,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
     self.queueHeader.backgroundColor = [UIColor clearColor];
     [self.queuePane addSubview:self.queueHeader];
 
-    self.queueTable = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
+    self.queueTable = [[LTThemedTableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     self.queueTable.dataSource = self;
     self.queueTable.delegate = self;
     self.queueTable.backgroundColor = [UIColor clearColor];

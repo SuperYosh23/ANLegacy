@@ -3,6 +3,7 @@
 #import "LTLog.h"
 #import "LTSafeArea.h"
 #import <objc/runtime.h>
+#import "LTTheme.h"
 
 static LTPlaylistPicker *activePicker = nil;
 
@@ -60,7 +61,7 @@ static LTPlaylistPicker *activePicker = nil;
                                                               screenH - panelHeight - 12.0f - bottomInset,
                                                               panelWidth, panelHeight)];
     self.panelView.backgroundColor = [UIColor colorWithWhite:0.11f alpha:1.0f];
-    self.panelView.layer.cornerRadius = 12.0f;
+    self.panelView.layer.cornerRadius = [LTTheme largeCornerRadius];
     self.panelView.clipsToBounds = YES;
     self.panelView.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin |
                                       UIViewAutoresizingFlexibleTopMargin;

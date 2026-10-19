@@ -52,7 +52,7 @@
     [button setTitleColor:[LTTheme text] forState:UIControlStateNormal];
     [button setTitleColor:[LTTheme secondaryText] forState:UIControlStateHighlighted];
     button.backgroundColor = [LTTheme fill];
-    button.layer.cornerRadius = 6.0f;
+    button.layer.cornerRadius = [LTTheme cornerRadius];
     button.clipsToBounds = YES;
     return button;
 }

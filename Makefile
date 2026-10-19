@@ -57,6 +57,8 @@ LegacyMusic_FILES = main.m \
 	LTMediaCell.m \
 	LTTextUtils.m \
 	LTTheme.m \
+	LTThemedTableView.m \
+	LTThemePickerViewController.m \
 	LTSafeArea.m \
 	LTSimpleCell.m \
 	LTHeaderView.m \

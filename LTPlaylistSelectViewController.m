@@ -1,6 +1,7 @@
 #import "LTPlaylistSelectViewController.h"
 #import "LTPlaylistStore.h"
 #import "LTSimpleCell.h"
+#import "LTThemedTableView.h"
 
 @interface LTPlaylistSelectViewController ()
 @property (nonatomic, strong) UITableView *tableView;
@@ -51,7 +52,7 @@
     self.footerLabel.textAlignment = NSTextAlignmentCenter;
     [self.view addSubview:self.footerLabel];
 
-    self.tableView = [[UITableView alloc] initWithFrame:CGRectMake(0, top + 52, bounds.size.width, bounds.size.height - top - 52)
+    self.tableView = [[LTThemedTableView alloc] initWithFrame:CGRectMake(0, top + 52, bounds.size.width, bounds.size.height - top - 52)
                                                   style:UITableViewStylePlain];
     self.tableView.dataSource = self;
     self.tableView.delegate = self;

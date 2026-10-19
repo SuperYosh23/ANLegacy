@@ -9,6 +9,16 @@
 #import "LTPlayerController.h"
 #import "LTSongMenu.h"
 #import "LTTheme.h"
+#import "LTThemedTableView.h"
+
+// "1.4B", "363K" - the same shorthand the API used for these, so the number
+// reads the way it does on the site.
+static NSString *LTFormatCountForDisplay(long long n) {
+    if (n >= 1000000000LL) return [NSString stringWithFormat:@"%.1fB", n / 1000000000.0];
+    if (n >= 1000000LL)    return [NSString stringWithFormat:@"%.1fM", n / 1000000.0];
+    if (n >= 1000LL)       return [NSString stringWithFormat:@"%.0fK", n / 1000.0];
+    return [NSString stringWithFormat:@"%lld", n];
+}
 
 @interface LTArtistViewController () <UIActionSheetDelegate>
 @property (nonatomic, copy) NSString *browseId;
@@ -39,7 +49,7 @@
     }
     self.view.backgroundColor = [LTTheme groupedBackground];
 
-    self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleGrouped];
+    self.tableView = [[LTThemedTableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleGrouped];
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
     self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -75,6 +85,19 @@
         }
     }
     return result.count ? result : topSongs;
+}
+
+// Subtitle line for a song row: album, then play count when the page supplied
+// one. Showing the count is what makes the ordering checkable - a list claimed
+// to be sorted by plays that shows no numbers is not much of a claim.
+- (NSString *)detailTextForSong:(LTTrack *)track {
+    NSMutableString *detail = [NSMutableString string];
+    if (track.album.length) [detail appendString:track.album];
+    if (track.playCount >= 0) {
+        if (detail.length) [detail appendString:@"   "];
+        [detail appendString:[LTFormatCountForDisplay(track.playCount) stringByAppendingString:@" plays"]];
+    }
+    return detail.length ? detail : nil;
 }
 
 - (void)updateHeaderActions {
@@ -162,17 +185,17 @@
 }
 
 // A custom header for the songs section so "Show All" can sit on the right.
-// Returns nil for the albums section, which falls back to the plain title.
+// Always offered while there are songs: a predictable way into the full list
+// beats hiding it until the sorted set happens to be longer than the shelf.
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
     if (!(section == 0 && self.topSongs.count)) return nil;
-    // Only worth offering when the sorted list has more behind it.
-    if (self.allSongs.count <= self.topSongs.count) return nil;
+    if (!self.allSongs.count) return nil;
 
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, tableView.bounds.size.width, 32)];
     header.backgroundColor = [UIColor clearColor];
 
     UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(16, 0, 140, 32)];
-    label.text = @"Top Songs";
+    label.text = [NSString stringWithFormat:@"Top Songs (%d)", (int)self.allSongs.count];
     label.font = [UIFont boldSystemFontOfSize:13];
     label.textColor = [LTTheme secondaryText];
     label.backgroundColor = [UIColor clearColor];
@@ -190,7 +213,7 @@
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
-    if (section == 0 && self.topSongs.count && self.allSongs.count > self.topSongs.count) return 32.0f;
+    if (section == 0 && self.topSongs.count && self.allSongs.count) return 32.0f;
     return [self tableView:tableView titleForHeaderInSection:section].length ? 32.0f : 12.0f;
 }
 
@@ -221,11 +244,7 @@
     if (isSongs) {
         LTTrack *track = [self.topSongs objectAtIndex:(NSUInteger)indexPath.row];
         cell.textLabel.text = track.title;
-        if (track.album.length) {
-            cell.detailTextLabel.text = track.album;
-        } else {
-            cell.detailTextLabel.text = nil;
-        }
+        cell.detailTextLabel.text = [self detailTextForSong:track];
         cell.accessoryType = UITableViewCellAccessoryNone;
         UIButton *plus = [UIButton buttonWithType:UIButtonTypeContactAdd];
         plus.tag = (NSInteger)indexPath.row;

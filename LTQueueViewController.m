@@ -4,6 +4,7 @@
 #import "LTGraphics.h"
 #import "LTLog.h"
 #import "LTSimpleCell.h"
+#import "LTThemedTableView.h"
 
 @interface LTQueueViewController () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UITableView *tableView;
@@ -29,7 +30,7 @@
     self.headerLabel.backgroundColor = [UIColor clearColor];
     [self.view addSubview:self.headerLabel];
 
-    self.tableView = [[UITableView alloc] initWithFrame:CGRectMake(0, 36, self.view.bounds.size.width, self.view.bounds.size.height - 36)
+    self.tableView = [[LTThemedTableView alloc] initWithFrame:CGRectMake(0, 36, self.view.bounds.size.width, self.view.bounds.size.height - 36)
                                                   style:UITableViewStylePlain];
     self.tableView.dataSource = self;
     self.tableView.delegate = self;

@@ -12,6 +12,7 @@
 #import "LTTheme.h"
 #import "LTLog.h"
 #import <QuartzCore/QuartzCore.h>
+#import "LTThemedTableView.h"
 
 #define kLTHeaderHeight 96.0f
 #define kLTArtworkSize 80.0f
@@ -55,7 +56,7 @@
     }
     self.view.backgroundColor = [LTTheme background];
 
-    self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
+    self.tableView = [[LTThemedTableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
     self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;

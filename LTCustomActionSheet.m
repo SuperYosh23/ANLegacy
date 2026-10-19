@@ -1,6 +1,7 @@
 #import "LTCustomActionSheet.h"
 #import "LTTransitionSettings.h"
 #import "LTLog.h"
+#import "LTTheme.h"
 
 @interface LTCustomActionSheet ()
 @property (nonatomic, copy) NSString *titleString;
@@ -59,7 +60,7 @@
         CGRect sheet = CGRectMake(0, 0, sheetW, bottom + pad);
         self.frame = sheet;
         self.backgroundColor = [UIColor colorWithRed:0.25f green:0.25f blue:0.25f alpha:1.0f];
-        self.layer.cornerRadius = 12.0f;
+        self.layer.cornerRadius = [LTTheme largeCornerRadius];
         self.clipsToBounds = YES;
     }
     return self;

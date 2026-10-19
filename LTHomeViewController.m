@@ -11,6 +11,7 @@
 #import "LTModel.h"
 #import "LTTheme.h"
 #import <QuartzCore/QuartzCore.h>
+#import "LTThemedTableView.h"
 
 #pragma mark - Recently played horizontal strip
 
@@ -188,7 +189,7 @@ const CGFloat kHomeTileArtRatio = 104.0f / 116.0f;
                                                                             action:@selector(statsTapped:)];
 
     CGRect bounds = self.view.bounds;
-    self.tableView = [[UITableView alloc] initWithFrame:CGRectMake(0, 0, bounds.size.width, bounds.size.height)
+    self.tableView = [[LTThemedTableView alloc] initWithFrame:CGRectMake(0, 0, bounds.size.width, bounds.size.height)
                                                   style:UITableViewStylePlain];
     self.tableView.dataSource = self;
     self.tableView.delegate = self;

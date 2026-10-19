@@ -7,6 +7,7 @@
 #import "LTStatsDetailViewController.h"
 #import "LTSimpleCell.h"
 #import "LTTheme.h"
+#import "LTThemedTableView.h"
 
 @interface LTStatsViewController () <UITableViewDataSource, UITableViewDelegate>
 @end
@@ -41,7 +42,7 @@ static NSString *LTFormatDuration(NSTimeInterval seconds) {
     self.view.backgroundColor = [LTTheme groupedBackground];
 
     CGRect bounds = self.view.bounds;
-    _tableView = [[UITableView alloc] initWithFrame:CGRectMake(0, 0, bounds.size.width, bounds.size.height)
+    _tableView = [[LTThemedTableView alloc] initWithFrame:CGRectMake(0, 0, bounds.size.width, bounds.size.height)
                                               style:UITableViewStyleGrouped];
     _tableView.dataSource = self;
     _tableView.delegate = self;
@@ -65,7 +66,7 @@ static NSString *LTFormatDuration(NSTimeInterval seconds) {
         CGFloat x = margin + (CGFloat)i * (panelW + gap);
         UIView *card = [[UIView alloc] initWithFrame:CGRectMake(x, 8, panelW, 80)];
         card.backgroundColor = [UIColor colorWithRed:0.07f green:0.33f blue:0.68f alpha:1.0f];
-        card.layer.cornerRadius = 10.0f;
+        card.layer.cornerRadius = [LTTheme cornerRadius];
         card.clipsToBounds = YES;
 
         CAGradientLayer *gradient = [CAGradientLayer layer];

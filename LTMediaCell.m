@@ -1,6 +1,7 @@
 #import "LTMediaCell.h"
 #import "LTYouTubeClient.h"
 #import "LTTextUtils.h"
+#import "LTTheme.h"
 
 @implementation LTMediaCell {
     NSString *_cachedFullTitle;
@@ -14,7 +15,7 @@
     if (self) {
         self.imageView.contentMode = UIViewContentModeScaleAspectFill;
         self.imageView.clipsToBounds = YES;
-        self.imageView.layer.cornerRadius = 4.0f;
+        self.imageView.layer.cornerRadius = [LTTheme largeCornerRadius];
     }
     return self;
 }

@@ -3,6 +3,7 @@
 #import "LTDebugSettings.h"
 #import "LTTheme.h"
 #import <QuartzCore/QuartzCore.h>
+#import "LTThemedTableView.h"
 
 // Not declared in these SDKs; the call site is guarded by respondsToSelector:.
 @interface CADisplayLink (LTFPS)
@@ -40,7 +41,7 @@ typedef NS_ENUM(NSInteger, LTDebugSection) {
     [self startFpsCounting];
 
     CGRect bounds = self.view.bounds;
-    self.tableView = [[UITableView alloc] initWithFrame:CGRectMake(0, 0, bounds.size.width, bounds.size.height)
+    self.tableView = [[LTThemedTableView alloc] initWithFrame:CGRectMake(0, 0, bounds.size.width, bounds.size.height)
                                                   style:UITableViewStyleGrouped];
     self.tableView.dataSource = self;
     self.tableView.delegate = self;

@@ -13,6 +13,12 @@ typedef NS_ENUM(NSInteger, LTBrowseKind) {
 @property (nonatomic, copy) NSString *videoId;
 @property (nonatomic, copy) NSString *thumbnailURL;
 @property (nonatomic, assign) NSTimeInterval duration;
+
+// Play count for a track, when the page it came from supplied one (-1 for
+// unknown). Display only: deliberately not part of -dictionaryRepresentation,
+// so it is never written to disk or sent in a sync payload. A count is a
+// property of a listing at a moment in time, not of the song.
+@property (nonatomic, assign) long long playCount;
 - (NSDictionary *)dictionaryRepresentation;
 + (instancetype)trackWithDictionary:(NSDictionary *)dict;
 @end

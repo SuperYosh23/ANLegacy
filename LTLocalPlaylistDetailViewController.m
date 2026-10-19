@@ -10,6 +10,7 @@
 #import "LTSpinnerView.h"
 #import "LTTheme.h"
 #import "LTLog.h"
+#import "LTThemedTableView.h"
 
 #define kHeaderHeight 96.0f
 #define kArtworkSize 80.0f
@@ -51,7 +52,7 @@
     self.title = self.playlist.name;
     self.view.backgroundColor = [LTTheme background];
 
-    self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
+    self.tableView = [[LTThemedTableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
     self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;

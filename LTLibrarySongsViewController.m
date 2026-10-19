@@ -7,6 +7,7 @@
 #import "LTModel.h"
 #import "LTLog.h"
 #import "LTTheme.h"
+#import "LTThemedTableView.h"
 
 @interface LTLibrarySongsViewController () <UITableViewDataSource, UITableViewDelegate, UIAlertViewDelegate>
 @property (nonatomic, strong) NSMutableArray *tracks;
@@ -33,7 +34,7 @@
     }
     self.view.backgroundColor = [LTTheme background];
 
-    self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
+    self.tableView = [[LTThemedTableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
     self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;

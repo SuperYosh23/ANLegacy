@@ -2,6 +2,7 @@
 #import "LTOneHandedMode.h"
 #import "LTAppDelegate.h"
 #import "LTTheme.h"
+#import "LTThemedTableView.h"
 
 @interface LTOneHandedModeViewController () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UITableView *tableView;
@@ -17,7 +18,7 @@
     self.title = @"One-Handed Mode";
     self.view.backgroundColor = [LTTheme groupedBackground];
 
-    self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleGrouped];
+    self.tableView = [[LTThemedTableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleGrouped];
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
     self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;

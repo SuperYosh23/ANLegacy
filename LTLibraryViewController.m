@@ -14,6 +14,7 @@
 #import "LTLog.h"
 #import "LTSimpleCell.h"
 #import "LTTheme.h"
+#import "LTThemedTableView.h"
 
 typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     LTLibrarySegmentPlaylists = 0,
@@ -90,7 +91,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     [self.view addSubview:self.segControl];
 
     CGFloat tableY = 42.0f;
-    self.tableView = [[UITableView alloc] initWithFrame:CGRectMake(0, tableY, bounds.size.width, bounds.size.height - tableY)
+    self.tableView = [[LTThemedTableView alloc] initWithFrame:CGRectMake(0, tableY, bounds.size.width, bounds.size.height - tableY)
                                                   style:UITableViewStylePlain];
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
