@@ -7,7 +7,7 @@ import { ExpandedPlayer } from './ExpandedPlayer';
 import { Search as SearchComponent } from './Search';
 import { Library } from './Library';
 import { Stats } from './Stats';
-import { Settings as SettingsComponent } from './Settings';
+import { MobileSettings } from './MobileSettings';
 import { ArtistPage } from './ArtistPage';
 import { PlaylistPage } from './PlaylistPage';
 import { AlbumPage } from './AlbumPage';
@@ -63,7 +63,7 @@ export const MobileShell = () => {
       case 'search': return <SearchComponent searchQuery={searchQuery} setSearchQuery={setSearchQuery} />;
       case 'library': return <Library />;
       case 'stats': return <Stats />;
-      case 'settings': return <SettingsComponent />;
+      case 'settings': return <MobileSettings />;
       case 'home':
       default: return <MobileHome onOpenSearch={() => handleTabChange('search')} />;
     }

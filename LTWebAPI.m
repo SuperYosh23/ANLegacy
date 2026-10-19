@@ -3,6 +3,13 @@
 #import "LTModel.h"
 #import "LTPlaylistStore.h"
 #import "LTLog.h"
+#import "LTTheme.h"
+#import "LTHaptics.h"
+#import "LTTransitionSettings.h"
+#import "LTOneHandedMode.h"
+#import "LTAppIcon.h"
+#import "LTLyricsSettings.h"
+#import "LTSleepTimer.h"
 
 @implementation LTWebAPI
 
@@ -148,6 +155,12 @@
         LTLog(@"WEBJS %@: %@", [report objectForKey:@"kind"] ?: @"error", message);
         if (extra.length) LTLog(@"WEBJS   at: %@", extra);
         payload = @{@"ok": @YES};
+    } else if ([head isEqualToString:@"settings"]) {
+        if ([method isEqualToString:@"POST"]) {
+            payload = [self applySettingFromBody:body];
+        } else {
+            payload = @{@"settings": [self currentSettings]};
+        }
     } else if ([head isEqualToString:@"local"]) {
         if ([rest isEqualToString:@"playlists"]) {
             payload = @{@"playlists": [self localPlaylists]};
@@ -359,6 +372,91 @@
     }];
     dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC)));
     return out ?: @{@"error": @"timeout"};
+}
+
+#pragma mark - Settings
+
+// The native app's settings, so the web app can show the same list of
+// preferences and change the same ones.
+- (NSDictionary *)currentSettings {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+
+    out[@"keepAwake"] = @([defaults boolForKey:@"LTKeepAwake"]);
+    out[@"showKbpsCounter"] = @([defaults boolForKey:@"LTShowKbpsCounter"]);
+    out[@"albumArtBackground"] = @([defaults boolForKey:@"LTPlayerArtworkBackground"]);
+    out[@"animationsEnabled"] = @([LTTransitionSettings animationsEnabled]);
+    out[@"transitionSpeed"] = @([LTTransitionSettings speedMultiplier]);
+    out[@"iPodModeEnabled"] = @([defaults boolForKey:@"LTiPodModeEnabled"]);
+    out[@"oneHandedMode"] = @([LTOneHandedMode mode]);
+    out[@"oneHandedSupported"] = @([LTOneHandedMode isSupported]);
+    out[@"recentsTileSize"] = @([defaults floatForKey:@"LTHomeTileSize"]);
+    out[@"hapticStrength"] = @([LTHaptics strength]);
+    out[@"hapticStrengthLabel"] = [LTHaptics currentStrengthLabel];
+    out[@"lyricsOffset"] = @(LTLyricsOffset());
+    out[@"appIcon"] = [LTAppIcon currentIconName] ?: @"";
+    out[@"appIconLabel"] = [LTAppIcon currentIconLabel] ?: @"";
+    out[@"appIconPickerSupported"] = @([LTAppIcon isPickerSupported]);
+    out[@"theme"] = @([LTTheme currentTheme]);
+    out[@"themeName"] = [LTTheme nameForTheme:[LTTheme currentTheme]];
+
+    out[@"sleepTimerActive"] = @([[LTSleepTimer shared] isActive]);
+    out[@"sleepTimerMinutes"] = @([[LTSleepTimer shared] remainingMinutes]);
+
+    out[@"offlineDownloads"] = @([[LTPlaylistStore sharedStore] offlineFileCount]);
+    out[@"pendingDownloads"] = @([[LTPlaylistStore sharedStore] pendingDownloadCount]);
+    out[@"playlists"] = @([[LTPlaylistStore sharedStore] playlists].count);
+
+    NSString *version = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleVersion"];
+    out[@"version"] = version ?: @"";
+    return out;
+}
+
+// Applies one setting. Only the simple ones are settable from the web app; the
+// ones that need a native screen (the icon picker, the sleep timer sheet) are
+// left to the native app.
+- (NSDictionary *)applySettingFromBody:(NSData *)body {
+    NSDictionary *request = @{};
+    if (body.length) {
+        id parsed = [NSJSONSerialization JSONObjectWithData:body options:0 error:NULL];
+        if ([parsed isKindOfClass:[NSDictionary class]]) request = parsed;
+    }
+    NSString *key = [request objectForKey:@"key"];
+    id value = [request objectForKey:@"value"];
+    if (!key.length) return @{@"error": @"missing key"};
+
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if ([key isEqualToString:@"keepAwake"]) {
+        [defaults setBool:[value boolValue] forKey:@"LTKeepAwake"];
+    } else if ([key isEqualToString:@"showKbpsCounter"]) {
+        [defaults setBool:[value boolValue] forKey:@"LTShowKbpsCounter"];
+    } else if ([key isEqualToString:@"albumArtBackground"]) {
+        [defaults setBool:[value boolValue] forKey:@"LTPlayerArtworkBackground"];
+    } else if ([key isEqualToString:@"animationsEnabled"]) {
+        [LTTransitionSettings setAnimationsEnabled:[value boolValue]];
+    } else if ([key isEqualToString:@"transitionSpeed"]) {
+        [LTTransitionSettings setSpeedMultiplier:[value doubleValue]];
+    } else if ([key isEqualToString:@"iPodModeEnabled"]) {
+        [defaults setBool:[value boolValue] forKey:@"LTiPodModeEnabled"];
+    } else if ([key isEqualToString:@"oneHandedMode"]) {
+        [LTOneHandedMode setMode:(LTOneHandedCorner)[value integerValue]];
+    } else if ([key isEqualToString:@"hapticStrength"]) {
+        [LTHaptics setStrength:(LTHapticStrength)[value integerValue]];
+    } else if ([key isEqualToString:@"lyricsOffset"]) {
+        LTSetLyricsOffset([value doubleValue]);
+    } else {
+        return @{@"error": [NSString stringWithFormat:@"%@ cannot be changed here", key]};
+    }
+    [defaults synchronize];
+
+    // The sleep timer and the icon picker need native screens.
+    if ([key isEqualToString:@"sleepTimerMinutes"]) {
+        NSInteger minutes = [value integerValue];
+        if (minutes > 0) [[LTSleepTimer shared] startWithMinutes:minutes];
+        else [[LTSleepTimer shared] cancel];
+    }
+
+    return @{@"ok": @YES, @"settings": [self currentSettings]};
 }
 
 #pragma mark - Local content

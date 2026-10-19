@@ -68,7 +68,14 @@
   /home/superyosh23/LegacyMusic/LTYouTubeClient.h \
   /home/superyosh23/LegacyMusic/LTModel.h \
   /home/superyosh23/LegacyMusic/LTPlaylistStore.h \
-  /home/superyosh23/LegacyMusic/LTLog.h
+  /home/superyosh23/LegacyMusic/LTLog.h \
+  /home/superyosh23/LegacyMusic/LTTheme.h \
+  /home/superyosh23/LegacyMusic/LTHaptics.h \
+  /home/superyosh23/LegacyMusic/LTTransitionSettings.h \
+  /home/superyosh23/LegacyMusic/LTOneHandedMode.h \
+  /home/superyosh23/LegacyMusic/LTAppIcon.h \
+  /home/superyosh23/LegacyMusic/LTLyricsSettings.h \
+  /home/superyosh23/LegacyMusic/LTSleepTimer.h
 
 /home/superyosh23/theos/Prefix.pch:
 
@@ -209,3 +216,17 @@
 /home/superyosh23/LegacyMusic/LTPlaylistStore.h:
 
 /home/superyosh23/LegacyMusic/LTLog.h:
+
+/home/superyosh23/LegacyMusic/LTTheme.h:
+
+/home/superyosh23/LegacyMusic/LTHaptics.h:
+
+/home/superyosh23/LegacyMusic/LTTransitionSettings.h:
+
+/home/superyosh23/LegacyMusic/LTOneHandedMode.h:
+
+/home/superyosh23/LegacyMusic/LTAppIcon.h:
+
+/home/superyosh23/LegacyMusic/LTLyricsSettings.h:
+
+/home/superyosh23/LegacyMusic/LTSleepTimer.h:
