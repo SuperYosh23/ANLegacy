@@ -423,7 +423,11 @@ static BOOL LTPhoneDockKeepsTabBarVisible(void) {
     // Above the content, below the tab bar.
     [self.view insertSubview:overlay belowSubview:self.tabBar];
     incoming.alpha = 0.0f;
-    [UIView animateWithDuration:0.2f
+    // The crossfade follows the transition speed setting, like every other
+    // transition in the app. The base is a tenth of a second; the setting
+    // scales it, so the fastest it goes is a twentieth.
+    CGFloat duration = [LTTransitionSettings durationFor:0.1f];
+    [UIView animateWithDuration:duration
                           delay:0.0f
                         options:UIViewAnimationOptionCurveEaseOut
                      animations:^{
