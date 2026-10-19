@@ -5,6 +5,7 @@ import App from './App.jsx'
 import { PlayerProvider } from './context/PlayerContext'
 import { NavigationProvider } from './context/NavigationContext'
 import { loadTheme, applyCurrentTheme, applyOledMode } from './utils/colorScheme'
+import { seedFromNativeLibrary } from './utils/nativeSeed'
 
 // Initialize theme from saved preferences
 //
