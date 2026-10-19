@@ -48,6 +48,31 @@ def run_build() -> bool:
     return True
 
 
+def prune_unreferenced() -> None:
+    """Delete bundle files the page does not reference.
+
+    The mobile build produces an intermediate Vite bundle and then a lowered
+    one, and only the lowered one is referenced by index.html. The intermediate
+    is a couple of hundred kilobytes of source that would otherwise ship in
+    every copy of the app.
+    """
+    index = DEST / "index.html"
+    if not index.is_file():
+        return
+    html = index.read_text()
+    assets = DEST / "assets"
+    if not assets.is_dir():
+        return
+    removed = 0
+    for path in assets.glob("*.js"):
+        if path.name in html:
+            continue
+        path.unlink()
+        removed += 1
+    if removed:
+        print(f"removed {removed} unreferenced bundle file(s)")
+
+
 def fix_script_tag() -> None:
     """Turn the bundle's script tag into a classic one.
 
@@ -97,6 +122,7 @@ def main() -> int:
     if args.build:
         run_build()
     copy_dist()
+    prune_unreferenced()
     fix_script_tag()
 
     if not (DEST / "index.html").is_file():
