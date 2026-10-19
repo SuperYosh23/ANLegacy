@@ -63,6 +63,7 @@
   /home/superyosh23/theos/vendor/include/theos/IOSMacros.h \
   /home/superyosh23/theos/vendor/include/HBLog.h \
   /home/superyosh23/LegacyMusic/LTLyricsOffsetViewController.h \
+  /home/superyosh23/LegacyMusic/LTTheme.h \
   /home/superyosh23/LegacyMusic/LTLyricsSettings.h
 
 /home/superyosh23/theos/Prefix.pch:
@@ -192,5 +193,7 @@
 /home/superyosh23/theos/vendor/include/HBLog.h:
 
 /home/superyosh23/LegacyMusic/LTLyricsOffsetViewController.h:
+
+/home/superyosh23/LegacyMusic/LTTheme.h:
 
 /home/superyosh23/LegacyMusic/LTLyricsSettings.h:

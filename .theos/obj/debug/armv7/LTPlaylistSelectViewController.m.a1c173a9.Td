@@ -65,6 +65,7 @@
   /home/superyosh23/theos/vendor/include/CoreFoundation/CFLogUtilities.h \
   /home/superyosh23/LegacyMusic/LTPlaylistSelectViewController.h \
   /home/superyosh23/LegacyMusic/LTModel.h \
+  /home/superyosh23/LegacyMusic/LTTheme.h \
   /home/superyosh23/LegacyMusic/LTPlaylistStore.h \
   /home/superyosh23/LegacyMusic/LTSimpleCell.h \
   /home/superyosh23/LegacyMusic/LTThemedTableView.h
@@ -200,6 +201,8 @@
 /home/superyosh23/LegacyMusic/LTPlaylistSelectViewController.h:
 
 /home/superyosh23/LegacyMusic/LTModel.h:
+
+/home/superyosh23/LegacyMusic/LTTheme.h:
 
 /home/superyosh23/LegacyMusic/LTPlaylistStore.h:
 

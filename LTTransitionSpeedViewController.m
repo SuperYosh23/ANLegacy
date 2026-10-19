@@ -1,4 +1,5 @@
 #import "LTTransitionSpeedViewController.h"
+#import "LTTheme.h"
 #import "LTTransitionSettings.h"
 
 @interface LTTransitionSpeedViewController ()
@@ -16,7 +17,7 @@
         self.edgesForExtendedLayout = UIRectEdgeNone;
     }
     self.title = @"Transition Speed";
-    self.view.backgroundColor = [UIColor colorWithWhite:0.15f alpha:1.0f];
+    self.view.backgroundColor = [LTTheme background];
 
     CGFloat width = self.view.bounds.size.width;
     CGFloat pad = 20.0f;

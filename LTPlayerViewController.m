@@ -151,7 +151,7 @@ static BOOL sHasShownSwipeHint = NO;
         self.edgesForExtendedLayout = UIRectEdgeNone;
     }
     self.title = @"Now Playing";
-    self.view.backgroundColor = [UIColor colorWithWhite:0.15f alpha:1.0f];
+    self.view.backgroundColor = [LTTheme background];
     // The queue/stats drawers slide in from the edges. Without clipping their
     // closed frames (which sit just outside the view) would render over the
     // tab bar / navigation chrome.
@@ -910,16 +910,8 @@ static UIImage *LTTintedImage(UIImage *image, UIColor *color) {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     UIImage *normal = [UIImage imageNamed:imageName];
     UIImage *selected = [UIImage imageNamed:selectedImageName];
-    if ([LTTheme isModern]) {
-        // The modern themes restyle the glyphs: light on the dark theme, dark
-        // on the light one, and the accent colour when a toggle such as shuffle
-        // or repeat is on.
-        UIColor *resting = [LTTheme isDark] ? [UIColor whiteColor] : [UIColor blackColor];
-        normal = LTTintedImage(normal, resting);
-        selected = LTTintedImage(selected, [LTTheme accent]);
-    }
-    // The native theme keeps the bundled images as they are, including the blue
-    // variants for the toggles that are on.
+    // These are placeholders until -applyTransportImages draws the real glyphs
+    // at the size the layout needs.
     [button setImage:normal forState:UIControlStateNormal];
     [button setImage:selected forState:UIControlStateSelected];
     [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
@@ -2165,6 +2157,16 @@ static const CGFloat transportRowButtonSize = 36.0f;
 - (void)applyTransportImages {
     LTPlayerController *controller = [LTPlayerController sharedController];
 
+    // The glyph colours. The modern themes restyle them: light on the dark
+    // theme, dark on the light one, and the accent colour when shuffle or
+    // repeat is on. The native theme keeps black and its blue.
+    UIColor *resting = [UIColor blackColor];
+    UIColor *highlight = [UIColor colorWithRed:0.349f green:0.678f blue:1.0f alpha:1.0f];
+    if ([LTTheme isModern]) {
+        resting = [LTTheme isDark] ? [UIColor whiteColor] : [UIColor blackColor];
+        highlight = [LTTheme accent];
+    }
+
     if ([self isTallScreen] || [self isSideBySide]) {
         BOOL pad = [self isIPad];
         BOOL sb = [self isSideBySide];
@@ -2173,8 +2175,8 @@ static const CGFloat transportRowButtonSize = 36.0f;
         CGFloat prevNextGlyph = pad ? (sb ? 26.0f : 52.0f) : 34.0f;
         CGFloat smallGlyph = pad ? (sb ? 22.0f : 52.0f) : 34.0f;
         CGFloat playGlyph = pad ? (sb ? 40.0f : 84.0f) : 56.0f;
-        UIColor *normal = [UIColor blackColor];
-        UIColor *highlighted = [UIColor colorWithRed:0.349f green:0.678f blue:1.0f alpha:1.0f];
+        UIColor *normal = resting;
+        UIColor *highlighted = highlight;
 
         [self.prevButton setImage:[LTGraphics glyphIcon:0xF04A size:prevNextGlyph color:normal] forState:UIControlStateNormal];
         [self.nextButton setImage:[LTGraphics glyphIcon:0xF04E size:prevNextGlyph color:normal] forState:UIControlStateNormal];
@@ -2197,6 +2199,14 @@ static const CGFloat transportRowButtonSize = 36.0f;
             repeatOneNormal = [UIImage imageNamed:@"IcoRepeatOne"];
             repeatOneSelected = [UIImage imageNamed:@"IcoRepeatOneBlue"];
         }
+        // The bundled bitmaps are in one fixed colour, so the modern themes
+        // recolour them the same way they recolour the Lucide glyphs.
+        if ([LTTheme isModern]) {
+            repeatNormal = LTTintedImage(repeatNormal, normal);
+            repeatSelected = LTTintedImage(repeatSelected, highlighted);
+            repeatOneNormal = LTTintedImage(repeatOneNormal, normal);
+            repeatOneSelected = LTTintedImage(repeatOneSelected, highlighted);
+        }
         BOOL repeatOne = (controller.repeatMode == LTRepeatModeOne);
         [self.repeatButton setImage:(repeatOne ? repeatOneNormal : repeatNormal) forState:UIControlStateNormal];
         [self.repeatButton setImage:(repeatOne ? repeatOneSelected : repeatSelected) forState:UIControlStateSelected];
@@ -2209,8 +2219,8 @@ static const CGFloat transportRowButtonSize = 36.0f;
     // five discs are the same diameter, so the glyphs are too.
     CGFloat transportGlyph = 27.0f;
     CGFloat smallGlyph = 27.0f;
-    UIColor *black = [UIColor blackColor];
-    UIColor *blue = [UIColor colorWithRed:0.349f green:0.678f blue:1.0f alpha:1.0f];
+    UIColor *black = resting;
+    UIColor *blue = highlight;
 
     if ([controller isPlaying]) {
         [self.playButton setImage:[LTGraphics glyphIcon:0xF04C size:transportGlyph color:black] forState:UIControlStateNormal];

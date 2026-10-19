@@ -63,6 +63,7 @@
   /home/superyosh23/theos/vendor/include/theos/IOSMacros.h \
   /home/superyosh23/theos/vendor/include/HBLog.h \
   /home/superyosh23/LegacyMusic/LTRecentsTileSizeViewController.h \
+  /home/superyosh23/LegacyMusic/LTTheme.h \
   /home/superyosh23/LegacyMusic/LTHomeViewController.h
 
 /home/superyosh23/theos/Prefix.pch:
@@ -192,5 +193,7 @@
 /home/superyosh23/theos/vendor/include/HBLog.h:
 
 /home/superyosh23/LegacyMusic/LTRecentsTileSizeViewController.h:
+
+/home/superyosh23/LegacyMusic/LTTheme.h:
 
 /home/superyosh23/LegacyMusic/LTHomeViewController.h:

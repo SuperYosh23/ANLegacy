@@ -1,4 +1,5 @@
 #import "LTPlaylistSelectViewController.h"
+#import "LTTheme.h"
 #import "LTPlaylistStore.h"
 #import "LTSimpleCell.h"
 #import "LTThemedTableView.h"
@@ -33,7 +34,7 @@
         self.edgesForExtendedLayout = UIRectEdgeNone;
     }
     self.title = @"Include Playlists";
-    self.view.backgroundColor = [UIColor colorWithWhite:0.11f alpha:1.0f];
+    self.view.backgroundColor = [LTTheme background];
 
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemCancel

@@ -1,4 +1,5 @@
 #import "LTPlaylistPeekViewController.h"
+#import "LTTheme.h"
 #import "LTModel.h"
 #import "LTYouTubeClient.h"
 
@@ -49,7 +50,7 @@ static const CGFloat kLTPeekSideMargin = 16.0f;
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor colorWithWhite:0.13f alpha:1.0f];
+    self.view.backgroundColor = [LTTheme background];
 
     // Cover on the left, as in the playlist rows themselves.
     self.coverView = [[UIImageView alloc] initWithFrame:CGRectMake(kLTPeekSideMargin, kLTPeekSideMargin,

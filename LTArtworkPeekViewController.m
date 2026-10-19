@@ -39,7 +39,7 @@ static const CGFloat kLTArtworkTop = 20.0f;
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor colorWithWhite:0.11f alpha:1.0f];
+    self.view.backgroundColor = [LTTheme background];
 
     self.artworkView = [[UIImageView alloc] initWithFrame:CGRectZero];
     self.artworkView.contentMode = UIViewContentModeScaleAspectFill;

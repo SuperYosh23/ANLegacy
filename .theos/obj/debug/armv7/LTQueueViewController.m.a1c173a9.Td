@@ -64,6 +64,7 @@
   /home/superyosh23/theos/vendor/include/HBLog.h \
   /home/superyosh23/theos/vendor/include/CoreFoundation/CFLogUtilities.h \
   /home/superyosh23/LegacyMusic/LTQueueViewController.h \
+  /home/superyosh23/LegacyMusic/LTTheme.h \
   /home/superyosh23/LegacyMusic/LTPlayerController.h \
   /home/superyosh23/LegacyMusic/LTModel.h \
   /home/superyosh23/LegacyMusic/LTYouTubeClient.h \
@@ -201,6 +202,8 @@
 /home/superyosh23/theos/vendor/include/CoreFoundation/CFLogUtilities.h:
 
 /home/superyosh23/LegacyMusic/LTQueueViewController.h:
+
+/home/superyosh23/LegacyMusic/LTTheme.h:
 
 /home/superyosh23/LegacyMusic/LTPlayerController.h:
 

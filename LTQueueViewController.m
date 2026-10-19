@@ -1,4 +1,5 @@
 #import "LTQueueViewController.h"
+#import "LTTheme.h"
 #import "LTPlayerController.h"
 #import "LTYouTubeClient.h"
 #import "LTGraphics.h"
@@ -22,7 +23,7 @@
         self.edgesForExtendedLayout = UIRectEdgeNone;
     }
     self.title = @"Queue";
-    self.view.backgroundColor = [UIColor colorWithWhite:0.15f alpha:1.0f];
+    self.view.backgroundColor = [LTTheme background];
 
     self.headerLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 8, self.view.bounds.size.width - 32, 24)];
     self.headerLabel.font = [UIFont boldSystemFontOfSize:15];
