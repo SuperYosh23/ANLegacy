@@ -82,6 +82,9 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     } else {
         self.window.rootViewController = [LTAppDelegate rootViewControllerForTheme];
     }
+    // The root view fills the window, so it - not the window - is what shows
+    // behind the status bar. Without this the bar sits on a black band.
+    self.window.rootViewController.view.backgroundColor = [LTTheme background];
     [self.window makeKeyAndVisible];
     [LTAppDelegate applyDisplayModeAnimated:NO];
     [LTAppDelegate installQuickActions];
@@ -132,6 +135,9 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     if ([LTiPodViewController isEnabled]) return;
     UIViewController *root = [LTAppDelegate rootViewControllerForTheme];
     self.window.rootViewController = root;
+    // The root view fills the window, so it - not the window - is what shows
+    // behind the status bar. Without this the bar sits on a black band.
+    root.view.backgroundColor = [LTTheme background];
     [self.window makeKeyAndVisible];
     [LTAppDelegate applyStatusBarStyle];
     [LTAppDelegate applyDisplayModeAnimated:NO];

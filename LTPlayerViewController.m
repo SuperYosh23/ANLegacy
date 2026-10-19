@@ -308,7 +308,12 @@ static BOOL sHasShownSwipeHint = NO;
     // Halo for the held key. A soft accent tint rather than white, because the
     // row is already a white pill and a white glow on white would be invisible.
     self.pressGlow = [[UIView alloc] initWithFrame:CGRectZero];
-    self.pressGlow.backgroundColor = [UIColor colorWithRed:0.42f green:0.62f blue:0.95f alpha:0.30f];
+    // A soft accent tint rather than white, because the row is already a pill
+    // and a white glow on white would be invisible. The modern themes use the
+    // accent colour; the native one keeps its blue.
+    self.pressGlow.backgroundColor = [LTTheme isModern]
+        ? [[LTTheme accent] colorWithAlphaComponent:0.30f]
+        : [UIColor colorWithRed:0.42f green:0.62f blue:0.95f alpha:0.30f];
     self.pressGlow.userInteractionEnabled = NO;
     self.pressGlow.hidden = YES;
     [self.mainPane insertSubview:self.pressGlow belowSubview:self.prevButton];
@@ -903,15 +908,18 @@ static UIImage *LTTintedImage(UIImage *image, UIColor *color) {
 
 - (UIButton *)makeIconButton:(NSString *)imageName selectedImage:(NSString *)selectedImageName action:(SEL)action {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
-    // The modern themes use the accent colour for the transport glyphs; the
-    // native theme keeps the black the bundled images are drawn in.
-    UIColor *glyph = [LTTheme isModern] ? [LTTheme accent] : nil;
     UIImage *normal = [UIImage imageNamed:imageName];
     UIImage *selected = [UIImage imageNamed:selectedImageName];
-    if (glyph) {
-        normal = LTTintedImage(normal, glyph);
-        selected = LTTintedImage(selected, glyph);
+    if ([LTTheme isModern]) {
+        // The modern themes restyle the glyphs: light on the dark theme, dark
+        // on the light one, and the accent colour when a toggle such as shuffle
+        // or repeat is on.
+        UIColor *resting = [LTTheme isDark] ? [UIColor whiteColor] : [UIColor blackColor];
+        normal = LTTintedImage(normal, resting);
+        selected = LTTintedImage(selected, [LTTheme accent]);
     }
+    // The native theme keeps the bundled images as they are, including the blue
+    // variants for the toggles that are on.
     [button setImage:normal forState:UIControlStateNormal];
     [button setImage:selected forState:UIControlStateSelected];
     [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
