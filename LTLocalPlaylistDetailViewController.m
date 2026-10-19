@@ -139,6 +139,10 @@
     // Playlist name
     _playlistNameLabel = [[UILabel alloc] initWithFrame:CGRectMake(textX, y, textW, 20)];
     _playlistNameLabel.font = [UIFont boldSystemFontOfSize:16];
+    // Without this the title is UIKit's default, which is black on every iOS
+    // before 13 - the app paints its own dark background but the platform's
+    // labels stay black on it.
+    _playlistNameLabel.textColor = [LTTheme text];
     _playlistNameLabel.text = self.playlist.name;
     [container addSubview:_playlistNameLabel];
 

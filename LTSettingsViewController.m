@@ -87,7 +87,7 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
 
 - (id<LTToggleControl>)awakeSwitch {
     if (!_awakeSwitch) {
-        _awakeSwitch = [LTTheme isModern] ? [[LTCardSwitch alloc] init] : [[UISwitch alloc] init];
+        _awakeSwitch = [[UISwitch alloc] init];
         _awakeSwitch.on = [[NSUserDefaults standardUserDefaults] boolForKey:@"LTKeepAwake"];
         [(UIControl *)_awakeSwitch addTarget:self action:@selector(awakeChanged:) forControlEvents:UIControlEventValueChanged];
     }
@@ -102,7 +102,7 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
 
 - (id<LTToggleControl>)kbpsSwitch {
     if (!_kbpsSwitch) {
-        _kbpsSwitch = [LTTheme isModern] ? [[LTCardSwitch alloc] init] : [[UISwitch alloc] init];
+        _kbpsSwitch = [[UISwitch alloc] init];
         _kbpsSwitch.on = [[NSUserDefaults standardUserDefaults] boolForKey:@"LTShowKbpsCounter"];
         [(UIControl *)_kbpsSwitch addTarget:self action:@selector(kbpsChanged:) forControlEvents:UIControlEventValueChanged];
     }
@@ -115,7 +115,7 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
 
 - (id<LTToggleControl>)bgSwitch {
     if (!_bgSwitch) {
-        _bgSwitch = [LTTheme isModern] ? [[LTCardSwitch alloc] init] : [[UISwitch alloc] init];
+        _bgSwitch = [[UISwitch alloc] init];
         _bgSwitch.on = [self artworkBackgroundEnabled];
         [(UIControl *)_bgSwitch addTarget:self action:@selector(bgChanged:) forControlEvents:UIControlEventValueChanged];
     }
@@ -140,7 +140,7 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
 
 - (id<LTToggleControl>)animSwitch {
     if (!_animSwitch) {
-        _animSwitch = [LTTheme isModern] ? [[LTCardSwitch alloc] init] : [[UISwitch alloc] init];
+        _animSwitch = [[UISwitch alloc] init];
         _animSwitch.on = [LTTransitionSettings animationsEnabled];
         [(UIControl *)_animSwitch addTarget:self action:@selector(animChanged:) forControlEvents:UIControlEventValueChanged];
     }
@@ -153,7 +153,7 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
 
 - (id<LTToggleControl>)ipodSwitch {
     if (!_ipodSwitch) {
-        _ipodSwitch = [LTTheme isModern] ? [[LTCardSwitch alloc] init] : [[UISwitch alloc] init];
+        _ipodSwitch = [[UISwitch alloc] init];
         _ipodSwitch.on = [LTiPodViewController isEnabled];
         [(UIControl *)_ipodSwitch addTarget:self action:@selector(ipodChanged:) forControlEvents:UIControlEventValueChanged];
     }

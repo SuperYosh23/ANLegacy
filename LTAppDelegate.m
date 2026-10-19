@@ -72,6 +72,9 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     [self becomeFirstResponder];
 
     self.window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
+    // The status bar area is painted by the window, so a window that is not the
+    // theme's background shows as a black band at the top of the screen.
+    self.window.backgroundColor = [LTTheme background];
 
     if ([LTiPodViewController isEnabled]) {
         self.window.rootViewController = [[LTiPodViewController alloc] init];
@@ -282,7 +285,9 @@ static void LTUncaughtExceptionHandler(NSException *e) {
         root.autoresizingMask = UIViewAutoresizingNone;
     } else {
         root.frame = window.bounds;
-        window.backgroundColor = nil;
+        // The window's colour shows in the status bar area, so it has to be the
+        // theme's background rather than nothing, which is black.
+        window.backgroundColor = [LTTheme background];
         root.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     }
 }

@@ -121,6 +121,9 @@
 
     self.titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(textX, y, textW, 20)];
     self.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+    // Same as the playlist name: UIKit's default label colour is black on the
+    // older systems this app supports.
+    self.titleLabel.textColor = [LTTheme text];
     [container addSubview:self.titleLabel];
 
     y += 22.0f;

@@ -22,6 +22,9 @@
         _titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(LT_PADDING, 162, width - LT_PADDING * 2, 20)];
         _titleLabel.textAlignment = NSTextAlignmentCenter;
         _titleLabel.font = [UIFont boldSystemFontOfSize:17];
+        // UIKit's default label colour is black on every iOS before 13, so on
+        // the modern dark theme the artist's name was black on a dark canvas.
+        _titleLabel.textColor = [LTTheme text];
         _titleLabel.backgroundColor = [UIColor clearColor];
         [self addSubview:_titleLabel];
 

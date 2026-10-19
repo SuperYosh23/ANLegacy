@@ -33,6 +33,13 @@
     return self;
 }
 
+// The status bar has to be legible against the theme's background: light
+// content on the dark theme, dark content on the light one.
+- (UIStatusBarStyle)preferredStatusBarStyle {
+    if ([LTTheme isModern] && [LTTheme isDark]) return UIStatusBarStyleLightContent;
+    return UIStatusBarStyleDefault;
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.delegate = self;
