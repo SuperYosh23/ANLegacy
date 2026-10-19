@@ -81,6 +81,7 @@
   /home/superyosh23/LegacyMusic/LTGraphics.h \
   /home/superyosh23/LegacyMusic/LTSimpleCell.h \
   /home/superyosh23/LegacyMusic/LTTheme.h \
+  /home/superyosh23/LegacyMusic/LTCardControls.h \
   /home/superyosh23/LegacyMusic/LTLog.h \
   /home/superyosh23/LegacyMusic/LTThemedTableView.h
 
@@ -247,6 +248,8 @@
 /home/superyosh23/LegacyMusic/LTSimpleCell.h:
 
 /home/superyosh23/LegacyMusic/LTTheme.h:
+
+/home/superyosh23/LegacyMusic/LTCardControls.h:
 
 /home/superyosh23/LegacyMusic/LTLog.h:
 

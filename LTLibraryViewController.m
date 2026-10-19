@@ -14,6 +14,7 @@
 #import "LTLog.h"
 #import "LTSimpleCell.h"
 #import "LTTheme.h"
+#import "LTCardControls.h"
 #import "LTThemedTableView.h"
 
 typedef NS_ENUM(NSInteger, LTLibrarySegment) {
@@ -81,7 +82,12 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     self.attemptedArtistAvatars = [NSMutableSet set];
 
     CGRect bounds = self.view.bounds;
-    self.segControl = [[UISegmentedControl alloc] initWithItems:@[@"Playlists", @"Songs", @"Artists", @"Albums"]];
+    // The modern theme draws its own segmented control; the native one is
+    // exactly right in the native theme.
+    NSArray *segments = @[@"Playlists", @"Songs", @"Artists", @"Albums"];
+    self.segControl = [LTTheme isModern]
+        ? [[LTCardSegmented alloc] initWithItems:segments]
+        : [[UISegmentedControl alloc] initWithItems:segments];
     self.segControl.selectedSegmentIndex = 0;
     [self.segControl setTitleTextAttributes:@{UITextAttributeFont: [UIFont boldSystemFontOfSize:11]}
                                    forState:UIControlStateNormal];

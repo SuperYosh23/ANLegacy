@@ -58,6 +58,7 @@ LegacyMusic_FILES = main.m \
 	LTTextUtils.m \
 	LTTheme.m \
 	LTThemedTableView.m \
+	LTCardControls.m \
 	LTWebServer.m \
 	LTWebAPI.m \
 	LTWebShellViewController.m \

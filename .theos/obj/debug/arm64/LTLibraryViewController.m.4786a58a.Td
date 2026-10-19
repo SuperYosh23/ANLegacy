@@ -78,6 +78,7 @@
   /home/superyosh23/LegacyMusic/LTLog.h \
   /home/superyosh23/LegacyMusic/LTSimpleCell.h \
   /home/superyosh23/LegacyMusic/LTTheme.h \
+  /home/superyosh23/LegacyMusic/LTCardControls.h \
   /home/superyosh23/LegacyMusic/LTThemedTableView.h
 
 /home/superyosh23/theos/Prefix.pch:
@@ -237,5 +238,7 @@
 /home/superyosh23/LegacyMusic/LTSimpleCell.h:
 
 /home/superyosh23/LegacyMusic/LTTheme.h:
+
+/home/superyosh23/LegacyMusic/LTCardControls.h:
 
 /home/superyosh23/LegacyMusic/LTThemedTableView.h:

@@ -79,6 +79,7 @@
   /home/superyosh23/LegacyMusic/LTLyricsSettings.h \
   /home/superyosh23/LegacyMusic/LTLyricsOffsetViewController.h \
   /home/superyosh23/LegacyMusic/LTTheme.h \
+  /home/superyosh23/LegacyMusic/LTCardControls.h \
   /home/superyosh23/LegacyMusic/LTThemePickerViewController.h \
   /home/superyosh23/LegacyMusic/LTOneHandedModeViewController.h \
   /home/superyosh23/LegacyMusic/LTWebExporter.h \
@@ -249,6 +250,8 @@
 /home/superyosh23/LegacyMusic/LTLyricsOffsetViewController.h:
 
 /home/superyosh23/LegacyMusic/LTTheme.h:
+
+/home/superyosh23/LegacyMusic/LTCardControls.h:
 
 /home/superyosh23/LegacyMusic/LTThemePickerViewController.h:
 

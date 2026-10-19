@@ -16,6 +16,7 @@
 #import "LTGraphics.h"
 #import "LTSimpleCell.h"
 #import "LTTheme.h"
+#import "LTCardControls.h"
 #import "LTLog.h"
 #import <QuartzCore/QuartzCore.h>
 #import "LTThemedTableView.h"
@@ -77,7 +78,12 @@
         NSArray *types = @[@"songs", @"videos", @"albums", @"artists"];
         NSUInteger defaultIndex = [types indexOfObject:self.type];
         if (defaultIndex == NSNotFound) defaultIndex = 0;
-        self.segControl = [[UISegmentedControl alloc] initWithItems:@[@"Songs", @"Videos", @"Albums", @"Artists"]];
+        // The modern theme draws its own segmented control; the native one is
+        // exactly right in the native theme.
+        NSArray *segments = @[@"Songs", @"Videos", @"Albums", @"Artists"];
+        self.segControl = [LTTheme isModern]
+            ? [[LTCardSegmented alloc] initWithItems:segments]
+            : [[UISegmentedControl alloc] initWithItems:segments];
         self.segControl.selectedSegmentIndex = (NSInteger)defaultIndex;
         [self.segControl addTarget:self action:@selector(segmentChanged:) forControlEvents:UIControlEventValueChanged];
         self.segControl.frame = CGRectMake(8, 50, bounds.size.width - 16, 32);
