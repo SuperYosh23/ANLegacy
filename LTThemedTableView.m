@@ -2,11 +2,14 @@
 #import "LTTheme.h"
 #import <objc/runtime.h>
 
-// Horizontal inset of a card from the edge of the table.
-static const CGFloat LTCardInset = 8.0f;
-// Gap between the card's edge and the separator line, so the separator lines up
+// Horizontal inset of a card from the edge of the table. Material 3 uses 16pt
+// of side padding on a phone.
+static const CGFloat LTCardInset = 16.0f;
+// Gap above a card, so two groups do not read as one.
+static const CGFloat LTCardGap = 6.0f;
+// Distance from the card's edge to the divider line, so the divider lines up
 // with the text rather than with the card.
-static const CGFloat LTCardSeparatorInset = 8.0f;
+static const CGFloat LTCardDividerInset = 16.0f;
 
 // Draws the card behind a cell, rounding only the corners that face away from
 // the rest of its group: the first row of a section rounds its top, the last
@@ -15,7 +18,7 @@ static const CGFloat LTCardSeparatorInset = 8.0f;
 @interface LTRoundedCardView : UIView
 @property (nonatomic, assign) BOOL roundsTop;
 @property (nonatomic, assign) BOOL roundsBottom;
-@property (nonatomic, assign) BOOL drawsSeparator;
+@property (nonatomic, assign) BOOL drawsDivider;
 @end
 
 @implementation LTRoundedCardView
@@ -32,9 +35,9 @@ static const CGFloat LTCardSeparatorInset = 8.0f;
     [self setNeedsDisplay];
 }
 
-- (void)setDrawsSeparator:(BOOL)value {
-    if (_drawsSeparator == value) return;
-    _drawsSeparator = value;
+- (void)setDrawsDivider:(BOOL)value {
+    if (_drawsDivider == value) return;
+    _drawsDivider = value;
     [self setNeedsDisplay];
 }
 
@@ -88,11 +91,11 @@ static const CGFloat LTCardSeparatorInset = 8.0f;
     [[LTTheme cellBackground] setFill];
     [path fill];
 
-    if (self.drawsSeparator) {
+    if (self.drawsDivider) {
         UIBezierPath *line = [UIBezierPath bezierPath];
         CGFloat y = maxY - 0.5f;
-        [line moveToPoint:CGPointMake(minX + LTCardSeparatorInset, y)];
-        [line addLineToPoint:CGPointMake(maxX - LTCardSeparatorInset, y)];
+        [line moveToPoint:CGPointMake(minX + LTCardDividerInset, y)];
+        [line addLineToPoint:CGPointMake(maxX - LTCardDividerInset, y)];
         line.lineWidth = 1.0f / [UIScreen mainScreen].scale;
         [[LTTheme separator] setStroke];
         [line stroke];
@@ -123,27 +126,27 @@ static const void *kLTCellOriginalBackgroundKey = &kLTCellOriginalBackgroundKey;
         NSIndexPath *indexPath = [self indexPathForCell:cell];
         if (!indexPath) continue;
 
-        // Grouped tables have a header above the first row, so the first row of
-        // a section needs a little space above it for the card to read as
-        // separate.
+        NSInteger rows = [self numberOfRowsInSection:indexPath.section];
         BOOL first = (indexPath.row == 0);
-        BOOL last = (indexPath.row >= [self numberOfRowsInSection:indexPath.section] - 1);
+        BOOL last = (indexPath.row >= rows - 1);
 
         LTRoundedCardView *card = [self cardViewForCell:cell];
         card.roundsTop = first;
         card.roundsBottom = last;
-        card.drawsSeparator = !last;
-        card.backgroundColor = [UIColor clearColor];
+        card.drawsDivider = !last;
         [card setNeedsDisplay];
 
         CGRect frame = cell.bounds;
         frame.origin.x = LTCardInset;
         frame.size.width -= LTCardInset * 2.0f;
-        // A hair of vertical breathing room so the card does not touch the
-        // section header above it.
+        // A gap above the first row of a group, so two groups do not run
+        // together, and none below the last.
         if (first) {
-            frame.origin.y += 4.0f;
-            frame.size.height -= 4.0f;
+            frame.origin.y += LTCardGap;
+            frame.size.height -= LTCardGap;
+        }
+        if (last && !first) {
+            frame.size.height -= LTCardGap;
         }
         card.frame = frame;
 

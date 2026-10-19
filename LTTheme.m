@@ -101,70 +101,83 @@ static BOOL LTIsDarkCacheValid = NO;
 }
 
 + (CGFloat)largeCornerRadius {
-    return [self isModern] ? 20.0f : 8.0f;
+    return [self isModern] ? 16.0f : 8.0f;
 }
 
 // MARK: - Colors
 
+// The modern pair uses the desktop app's Material 3 tokens verbatim, so the
+// two look the same rather than merely similar. The values are the ones from
+// the desktop app's @theme block: surface-dim, surface-container,
+// surface-container-high, surface-container-highest, on-surface,
+// on-surface-variant, outline-variant and primary.
+static UIColor *LTRGB(int hex) {
+    return [UIColor colorWithRed:((hex >> 16) & 0xFF) / 255.0f
+                           green:((hex >> 8) & 0xFF) / 255.0f
+                            blue:(hex & 0xFF) / 255.0f
+                           alpha:1.0f];
+}
+
 + (UIColor *)background {
     LTThemeStyle t = [self currentTheme];
-    if (t == LTThemeStyleModernLight) return [UIColor colorWithRed:0.95f green:0.95f blue:0.97f alpha:1.0f];
-    if (t == LTThemeStyleModernDark) return [UIColor colorWithRed:0.11f green:0.11f blue:0.12f alpha:1.0f];
+    if (t == LTThemeStyleModernLight) return LTRGB(0xFEF7FF);   // surface-dim
+    if (t == LTThemeStyleModernDark) return LTRGB(0x141218);    // surface-dim
     return [self isDark] ? [UIColor blackColor] : [UIColor whiteColor];
 }
 
 + (UIColor *)groupedBackground {
     LTThemeStyle t = [self currentTheme];
-    if (t == LTThemeStyleModernLight) return [UIColor colorWithRed:0.94f green:0.94f blue:0.96f alpha:1.0f];
-    if (t == LTThemeStyleModernDark) return [UIColor colorWithRed:0.08f green:0.08f blue:0.09f alpha:1.0f];
+    if (t == LTThemeStyleModernLight) return LTRGB(0xFEF7FF);   // surface-dim
+    if (t == LTThemeStyleModernDark) return LTRGB(0x141218);    // surface-dim
     return [self isDark] ? [UIColor blackColor] : [UIColor colorWithWhite:0.937f alpha:1.0f];
 }
 
 + (UIColor *)cellBackground {
     LTThemeStyle t = [self currentTheme];
-    if (t == LTThemeStyleModernLight) return [UIColor whiteColor];
-    if (t == LTThemeStyleModernDark) return [UIColor colorWithRed:0.18f green:0.18f blue:0.19f alpha:1.0f];
+    if (t == LTThemeStyleModernLight) return LTRGB(0xF0E9F1);   // surface-container
+    if (t == LTThemeStyleModernDark) return LTRGB(0x211F26);    // surface-container
     return [self isDark] ? [UIColor colorWithWhite:0.11f alpha:1.0f] : [UIColor whiteColor];
 }
 
 + (UIColor *)fill {
     LTThemeStyle t = [self currentTheme];
-    if (t == LTThemeStyleModernLight) return [UIColor colorWithRed:0.92f green:0.92f blue:0.94f alpha:1.0f];
-    if (t == LTThemeStyleModernDark) return [UIColor colorWithRed:0.22f green:0.22f blue:0.24f alpha:1.0f];
+    if (t == LTThemeStyleModernLight) return LTRGB(0xE6E0E9);   // surface-container-high
+    if (t == LTThemeStyleModernDark) return LTRGB(0x2B2930);    // surface-container-high
     return [self isDark] ? [UIColor colorWithWhite:0.17f alpha:1.0f] : [UIColor colorWithWhite:0.95f alpha:1.0f];
 }
 
 + (UIColor *)placeholder {
     LTThemeStyle t = [self currentTheme];
-    if (t == LTThemeStyleModernLight) return [UIColor colorWithRed:0.90f green:0.90f blue:0.92f alpha:1.0f];
-    if (t == LTThemeStyleModernDark) return [UIColor colorWithRed:0.20f green:0.20f blue:0.22f alpha:1.0f];
+    if (t == LTThemeStyleModernLight) return LTRGB(0xDCD6DE);   // surface-container-highest
+    if (t == LTThemeStyleModernDark) return LTRGB(0x36343B);    // surface-container-highest
     return [self isDark] ? [UIColor colorWithWhite:0.18f alpha:1.0f] : [UIColor colorWithWhite:0.92f alpha:1.0f];
 }
 
 + (UIColor *)text {
     LTThemeStyle t = [self currentTheme];
-    if (t == LTThemeStyleModernLight) return [UIColor colorWithRed:0.10f green:0.10f blue:0.12f alpha:1.0f];
-    if (t == LTThemeStyleModernDark) return [UIColor colorWithRed:0.96f green:0.96f blue:0.98f alpha:1.0f];
+    if (t == LTThemeStyleModernLight) return LTRGB(0x1D1B20);   // on-surface
+    if (t == LTThemeStyleModernDark) return LTRGB(0xE6E0E9);    // on-surface
     return [self isDark] ? [UIColor whiteColor] : [UIColor blackColor];
 }
 
 + (UIColor *)secondaryText {
     LTThemeStyle t = [self currentTheme];
-    if (t == LTThemeStyleModernLight) return [UIColor colorWithRed:0.45f green:0.45f blue:0.50f alpha:1.0f];
-    if (t == LTThemeStyleModernDark) return [UIColor colorWithRed:0.62f green:0.62f blue:0.67f alpha:1.0f];
+    if (t == LTThemeStyleModernLight) return LTRGB(0x49454F);   // on-surface-variant
+    if (t == LTThemeStyleModernDark) return LTRGB(0xCAC4D0);    // on-surface-variant
     return [self isDark] ? [UIColor colorWithWhite:0.92f alpha:0.6f] : [UIColor colorWithWhite:0.24f alpha:0.6f];
 }
 
 + (UIColor *)separator {
     LTThemeStyle t = [self currentTheme];
-    if (t == LTThemeStyleModernLight) return [UIColor colorWithRed:0.80f green:0.80f blue:0.84f alpha:0.6f];
-    if (t == LTThemeStyleModernDark) return [UIColor colorWithRed:0.30f green:0.30f blue:0.33f alpha:0.6f];
+    if (t == LTThemeStyleModernLight) return LTRGB(0xCAC4D0);   // outline-variant
+    if (t == LTThemeStyleModernDark) return LTRGB(0x49454F);    // outline-variant
     return [self isDark] ? [UIColor colorWithWhite:0.33f alpha:0.6f] : [UIColor colorWithWhite:0.24f alpha:0.29f];
 }
 
 + (UIColor *)accent {
     LTThemeStyle t = [self currentTheme];
-    if (t == LTThemeStyleModernLight || t == LTThemeStyleModernDark) return [UIColor colorWithRed:0.35f green:0.60f blue:0.95f alpha:1.0f];
+    if (t == LTThemeStyleModernLight) return LTRGB(0xB8475E);   // primary
+    if (t == LTThemeStyleModernDark) return LTRGB(0xFF8A9B);    // primary
     return [UIColor colorWithRed:0.1f green:0.4f blue:0.85f alpha:1.0f];
 }
 

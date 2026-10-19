@@ -96,12 +96,12 @@ static void LTUncaughtExceptionHandler(NSException *e) {
 // iPod mode is not a theme and is handled by the caller, not here: it has its
 // own chrome and deliberately does not follow the theme.
 + (UIViewController *)rootViewControllerForTheme {
-    LTThemeStyle theme = [LTTheme currentTheme];
-    if (theme != LTThemeStyleNative && [LTTheme supportsModernThemes]) {
-        LTWebShellViewController *shell = [[LTWebShellViewController alloc] init];
-        shell.darkAppearance = (theme == LTThemeStyleModernDark);
-        return shell;
-    }
+    // The modern themes are the native app, restyled. They used to be the
+    // desktop app's web UI served in a web view, which was abandoned: iOS 9's
+    // WebKit has no CSS custom properties, no modules, no fetch and no flexbox
+    // gap, and every one of those had to be worked around. The native screens
+    // already exist and already work, so they are simply painted with the
+    // desktop app's Material 3 palette instead.
     return [LTAppDelegate standardRootViewController];
 }
 
