@@ -64,6 +64,7 @@
   /home/superyosh23/theos/vendor/include/HBLog.h \
   /home/superyosh23/theos/vendor/include/CoreFoundation/CFLogUtilities.h \
   /home/superyosh23/LegacyMusic/LTPeekCoordinator.h \
+  /home/superyosh23/LegacyMusic/LTTheme.h \
   /home/superyosh23/LegacyMusic/LTPlaylistPeekViewController.h \
   /home/superyosh23/LegacyMusic/LTSplitContainerViewController.h \
   /home/superyosh23/LegacyMusic/LTTabBarController.h \
@@ -203,6 +204,8 @@
 /home/superyosh23/theos/vendor/include/CoreFoundation/CFLogUtilities.h:
 
 /home/superyosh23/LegacyMusic/LTPeekCoordinator.h:
+
+/home/superyosh23/LegacyMusic/LTTheme.h:
 
 /home/superyosh23/LegacyMusic/LTPlaylistPeekViewController.h:
 

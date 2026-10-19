@@ -31,7 +31,7 @@ static UIImage *LTNavFlatImage(CGSize size, UIColor *color) {
     // typography, none of which can be recoloured.
     self.translucent = NO;
     self.barTintColor = [LTTheme background];
-    self.tintColor = [LTTheme accent];
+    [LTTheme setTintColor:[LTTheme accent] onView:self];
 
     [self setBackgroundImage:LTNavFlatImage(CGSizeMake(320.0f, 44.0f), [LTTheme background])
                 forBarMetrics:UIBarMetricsDefault];

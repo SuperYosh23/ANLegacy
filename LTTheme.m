@@ -167,6 +167,12 @@ static UIColor *LTRGB(int hex) {
     return [self isDark] ? [UIColor colorWithWhite:0.33f alpha:0.6f] : [UIColor colorWithWhite:0.24f alpha:0.29f];
 }
 
++ (void)setTintColor:(UIColor *)color onView:(UIView *)view {
+    if (!view || !color) return;
+    if (![view respondsToSelector:@selector(setTintColor:)]) return;
+    [view setTintColor:color];
+}
+
 + (UIColor *)shade:(UIColor *)color by:(CGFloat)factor {
     CGFloat r = 0.0f, g = 0.0f, b = 0.0f, a = 1.0f;
     if (![color getRed:&r green:&g blue:&b alpha:&a]) return color;

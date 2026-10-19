@@ -300,7 +300,7 @@ static BOOL sHasShownSwipeHint = NO;
     self.transportBar.backgroundColor = [UIColor whiteColor];
     // The pill and the glyphs sitting on it are one unit, so they change
     // together: a dark surface needs light glyphs, a light one needs dark ones.
-    self.transportBar.tintColor = [LTTheme text];
+    [LTTheme setTintColor:[LTTheme text] onView:self.transportBar];
     self.transportBar.userInteractionEnabled = NO; // taps go to the buttons
     self.transportBar.hidden = YES;
     [self.mainPane insertSubview:self.transportBar belowSubview:self.prevButton];

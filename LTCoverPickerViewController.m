@@ -1,4 +1,5 @@
 #import "LTCoverPickerViewController.h"
+#import "LTTheme.h"
 #import "LTLog.h"
 #import <AssetsLibrary/AssetsLibrary.h>
 
@@ -258,7 +259,7 @@
     nav.navigationBar.barStyle = UIBarStyleBlack;
     nav.navigationBar.translucent = NO;
     nav.navigationBar.barTintColor = [UIColor colorWithRed:0.11f green:0.11f blue:0.11f alpha:1.0f];
-    nav.navigationBar.tintColor = [UIColor colorWithRed:0.35f green:0.68f blue:0.88f alpha:1.0f];
+    [LTTheme setTintColor:[UIColor colorWithRed:0.35f green:0.68f blue:0.88f alpha:1.0f] onView:nav.navigationBar];
     nav.navigationBar.titleTextAttributes = @{UITextAttributeTextColor: [UIColor whiteColor]};
     [viewController presentViewController:nav animated:YES completion:nil];
 }

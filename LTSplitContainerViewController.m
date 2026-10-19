@@ -1,4 +1,5 @@
 #import "LTPeekCoordinator.h"
+#import "LTTheme.h"
 #import "LTPlaylistPeekViewController.h"
 #import "LTSplitContainerViewController.h"
 #import "LTTabBarController.h"
@@ -290,8 +291,8 @@ typedef NS_ENUM(NSInteger, LTSidebarMode) {
     UIImage *templateIcon = [[self sidebarIconImage:glyph tint:selectedColor] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
     [button setImage:normalIcon forState:UIControlStateNormal];
     [button setImage:templateIcon forState:UIControlStateSelected];
-    button.imageView.tintColor = selectedColor;
-    button.tintColor = selectedColor;
+    [LTTheme setTintColor:selectedColor onView:button.imageView];
+    [LTTheme setTintColor:selectedColor onView:button];
 
     [button setTitle:title forState:UIControlStateNormal];
     [button setTitleColor:normalColor forState:UIControlStateNormal];

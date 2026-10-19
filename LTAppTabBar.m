@@ -40,7 +40,7 @@ static UIImage *LTBarFlatImage(CGSize size, UIColor *color) {
         void (*setTint)(id, SEL, UIColor *) = (void (*)(id, SEL, UIColor *))objc_msgSend;
         setTint(self, selector, [LTTheme secondaryText]);
     }
-    self.tintColor = [LTTheme accent];
+    [LTTheme setTintColor:[LTTheme accent] onView:self];
 
     // The item carries its own title attributes; the bar has no setter for
     // them.

@@ -51,6 +51,11 @@ SOURCE_RULES = [
     (r"CFReadStreamSetProperty.*kCFStreamPropertySSL", "private TLS API"),
     (r"\.containsString:", "iOS 8+; use rangeOfString:"),
     (r"\bcomponentsMatchedByPredicate", "iOS 8+; check availability"),
+    # iOS 7+ properties. Sending one of these on iOS 6 is an unrecognised
+    # selector, which is a crash on launch rather than a missing feature.
+    (r"\.layoutMargins\b", "iOS 7+; check availability"),
+    (r"automaticallyAdjustsScrollViewInsets", "iOS 7+; check availability"),
+    (r"preferredFontForTextStyle", "iOS 7+; check availability"),
 ]
 
 # APIs that are iOS 7+ but are safe when reached only behind a dynamic
@@ -62,6 +67,15 @@ SOURCE_RULES = [
 # which is safe on iOS 6. An unguarded use would crash, so check for the guard.
 GUARDED_RULES = [
     (r"\bNSURLSession\b", 'NSClassFromString(@"NSURLSession")'),
+    # iOS 7+ properties. Sending one of these on iOS 6 is an unrecognised
+    # selector, which is a crash on launch rather than a missing feature - so
+    # they are only allowed where the code checks first.
+    (r"\.tintColor\s*=", "setTintColor:onView:"),
+    (r"\.separatorInset\s*=", "respondsToSelector:@selector(setSeparatorInset:)"),
+    (r"drawViewHierarchyInRect:", "respondsToSelector:@selector(drawViewHierarchyInRect:afterScreenUpdates:)"),
+    (r"\.layoutMargins\b", "respondsToSelector:@selector(setLayoutMargins:)"),
+    (r"automaticallyAdjustsScrollViewInsets", "respondsToSelector:@selector(setAutomaticallyAdjustsScrollViewInsets:)"),
+    (r"preferredFontForTextStyle", "respondsToSelector:@selector(preferredFontForTextStyle:)"),
 ]
 
 # Undefined symbols that must NOT appear in the armv7 slice for iOS 6 support.

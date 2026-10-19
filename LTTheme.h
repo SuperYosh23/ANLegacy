@@ -56,6 +56,13 @@ extern NSString *const LTThemeDidChangeNotification;
 + (UIColor *)separator;
 + (UIColor *)accent;
 
+// Sets a view's tint colour, where the platform has one.
+//
+// -tintColor arrived in iOS 7 and the 3GS runs 6.1.6, where sending it is an
+// unrecognised selector and a crash on launch. Anything that tints a view has
+// to go through here.
++ (void)setTintColor:(UIColor *)color onView:(UIView *)view;
+
 // A colour scaled towards black (factor below 1) or towards white (above 1).
 // Used for the gradient stops, where an alpha cannot do the job: the stops have
 // to stay opaque or the card shows the background through them.
