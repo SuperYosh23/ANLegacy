@@ -34,9 +34,9 @@ def run_build() -> bool:
     if not shutil.which("npm"):
         print("npm not on PATH; keeping the bundled copy")
         return False
-    print(f"==> building web app in {SOURCE}")
+    print(f"==> building web app (mobile config) in {SOURCE}")
     try:
-        result = subprocess.run(["npm", "run", "build"], cwd=str(SOURCE),
+        result = subprocess.run(["npm", "run", "build:mobile"], cwd=str(SOURCE),
                                 capture_output=True, text=True, timeout=600)
     except (OSError, subprocess.SubprocessError) as exc:
         print(f"build failed: {exc}")
@@ -46,6 +46,33 @@ def run_build() -> bool:
         print(result.stderr[-2000:])
         return False
     return True
+
+
+def fix_script_tag() -> None:
+    """Turn the bundle's script tag into a classic one.
+
+    The phone runs iOS 9, whose WebKit has no support for ES modules - Safari
+    only gained them in iOS 10.3 - and a `type="module"` script there is
+    silently ignored, leaving a blank page.
+
+    The mobile build already emits the bundle as one classic IIFE with no
+    import or export statements, so all that is needed is for the tag to stop
+    claiming to be a module. Vite keeps writing `type="module"` regardless of
+    the output format, so the tag is rewritten here.
+    """
+    index = DEST / "index.html"
+    if not index.is_file():
+        return
+    text = index.read_text()
+    before = text
+    text = text.replace('<script type="module" crossorigin ',
+                        '<script ')
+    text = text.replace('<script type="module" ',
+                        '<script ')
+    text = text.replace(' crossorigin src="./assets/', ' src="./assets/')
+    if text != before:
+        index.write_text(text)
+        print("rewrote the bundle's script tag as a classic script")
 
 
 def copy_dist() -> bool:
@@ -70,6 +97,7 @@ def main() -> int:
     if args.build:
         run_build()
     copy_dist()
+    fix_script_tag()
 
     if not (DEST / "index.html").is_file():
         print("FAIL: no web app bundle in Resources/webapp")

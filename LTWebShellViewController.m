@@ -65,7 +65,11 @@ static const NSInteger kLTWebPort = 3614;
     self.webView.scrollView.bounces = NO;
     [self.view addSubview:self.webView];
 
-    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%ld/", (long)kLTWebPort]];
+    // The page is told it is on a phone with a query parameter rather than a
+    // script: evaluateJavaScript: after loadRequest: runs against the previous
+    // page's context, so a flag set that way is gone by the time the new page
+    // runs its first script.
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%ld/?mobile=1", (long)kLTWebPort]];
     NSURLRequest *request = [NSURLRequest requestWithURL:url];
     [self.webView loadRequest:request];
 }

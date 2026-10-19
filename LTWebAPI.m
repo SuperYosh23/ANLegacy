@@ -103,7 +103,10 @@
     } else if ([head isEqualToString:@"artist"]) {
         payload = [self artistForBrowseId:rest];
     } else if ([head isEqualToString:@"playlist"]) {
-        payload = [self playlistForBrowseId:rest];
+        // A local playlist wins over a YouTube one with the same id: the
+        // phone's own playlists are what the web app's playlist list holds.
+        NSDictionary *local = [self localPlaylistWithIdentifier:rest];
+        payload = local ?: [self playlistForBrowseId:rest];
     } else if ([head isEqualToString:@"song"]) {
         payload = [self songForVideoId:rest];
     } else if ([head isEqualToString:@"lyrics"]) {
@@ -134,6 +137,8 @@
             payload = @{@"playlists": [self localPlaylists]};
         } else if ([rest isEqualToString:@"library"]) {
             payload = @{@"tracks": [self localLibrary]};
+        } else if ([rest isEqualToString:@"recents"]) {
+            payload = @{@"tracks": [self localRecents]};
         } else {
             code = 404;
             payload = @{@"error": @"unknown local route"};
@@ -342,6 +347,29 @@
 
 #pragma mark - Local content
 
+- (NSDictionary *)localPlaylistWithIdentifier:(NSString *)identifier {
+    if (!identifier.length) return nil;
+    for (LTLocalPlaylist *playlist in [[LTPlaylistStore sharedStore] playlists]) {
+        if (![playlist.identifier isEqualToString:identifier]) continue;
+        NSMutableArray *tracks = [NSMutableArray array];
+        for (LTTrack *track in playlist.tracks) {
+            [tracks addObject:[LTWebAPI dictionaryForTrack:track]];
+        }
+        NSMutableArray *thumbnails = [NSMutableArray array];
+        if (playlist.coverPath.length) {
+            [thumbnails addObject:@{@"url": [NSString stringWithFormat:@"file://%@", playlist.coverPath]}];
+        }
+        return @{
+            @"title": playlist.name ?: @"",
+            @"owner": @{@"name": @""},
+            @"thumbnails": thumbnails,
+            @"trackCount": @(tracks.count),
+            @"tracks": tracks,
+        };
+    }
+    return nil;
+}
+
 - (NSArray *)localPlaylists {
     NSMutableArray *out = [NSMutableArray array];
     for (LTLocalPlaylist *playlist in [[LTPlaylistStore sharedStore] playlists]) {
@@ -366,6 +394,14 @@
 - (NSArray *)localLibrary {
     NSMutableArray *out = [NSMutableArray array];
     for (LTTrack *track in [[LTPlaylistStore sharedStore] libraryTracks]) {
+        [out addObject:[LTWebAPI dictionaryForTrack:track]];
+    }
+    return out;
+}
+
+- (NSArray *)localRecents {
+    NSMutableArray *out = [NSMutableArray array];
+    for (LTTrack *track in [[LTPlaylistStore sharedStore] recentTracks]) {
         [out addObject:[LTWebAPI dictionaryForTrack:track]];
     }
     return out;
