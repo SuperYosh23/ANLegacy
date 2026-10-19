@@ -149,6 +149,36 @@ function patchStylesheet(path) {
 
   css = css.replace(/:where\(([^()]*(?:\([^()]*\)[^()]*)*)\)/g, '$1');
 
+  // Transforms.
+  //
+  // Tailwind builds every transform out of CSS custom properties:
+  //   transform: translate(var(--tw-translate-x), var(--tw-translate-y)) ...
+  // A browser without custom property support drops the whole declaration, so
+  // on the phone no transform ran at all: the settings switches' knobs could
+  // not move, the entrance animations lost their movement, and artwork zoom
+  // did nothing. The fallback syntax cannot save it either - var() itself is
+  // what is unsupported, not just the value.
+  //
+  // So each rule's transform is rebuilt with literal numbers, taken from the
+  // --tw-* values that rule itself sets and the defaults for the rest.
+  const TRANSFORM_TEMPLATE =
+    /transform:\s*translate\(var\(--tw-translate-x\),\s*var\(--tw-translate-y\)\)\s*rotate\(var\(--tw-rotate\)\)\s*skewX\(var\(--tw-skew-x\)\)\s*skewY\(var\(--tw-skew-y\)\)\s*scaleX\(var\(--tw-scale-x\)\)\s*scaleY\(var\(--tw-scale-y\)\);/g;
+
+  css = css.replace(/([^{}]+)\{([^{}]*)\}/g, (match, selector, body) => {
+    if (!body.includes('transform:') || !body.includes('var(--tw-translate-x)')) return match;
+    const values = { 'tw-translate-x': '0', 'tw-translate-y': '0', 'tw-rotate': '0', 'tw-skew-x': '0', 'tw-skew-y': '0', 'tw-scale-x': '1', 'tw-scale-y': '1' };
+    for (const [name, value] of Object.entries(values)) {
+      const found = new RegExp(`--${name}\\s*:\\s*([^;]+);`).exec(body);
+      if (found) values[name] = found[1].trim();
+    }
+    const concrete =
+      `transform: translate(${values['tw-translate-x']}, ${values['tw-translate-y']}) ` +
+      `rotate(${values['tw-rotate']}) skewX(${values['tw-skew-x']}) skewY(${values['tw-skew-y']}) ` +
+      `scaleX(${values['tw-scale-x']}) scaleY(${values['tw-scale-y']});`;
+    const replaced = body.replace(TRANSFORM_TEMPLATE, concrete);
+    return `${selector}{${replaced}}`;
+  });
+
   // Colours.
   //
   // Tailwind writes a colour as rgb(R G B / var(--tw-bg-opacity, 1)). Two

@@ -25,7 +25,8 @@ const Section = ({ title, children }) => (
 
 const Row = ({ label, value, onClick, children, last }) => (
   <div
-    className={`flex items-center justify-between px-4 py-3 ${last ? '' : 'border-b border-outline-variant'}`}
+    onClick={onClick}
+    className={`flex items-center justify-between px-4 py-3 ${last ? '' : 'border-b border-outline-variant'} ${onClick ? 'active:bg-surface-container-high' : ''}`}
   >
     <span className="text-sm text-on-surface">{label}</span>
     {children}
@@ -92,6 +93,11 @@ export const MobileSettings = () => {
     return <div className="p-4 text-sm text-on-surface-variant">Loading settings…</div>;
   }
 
+  // The theme row cycles. The native picker is not reachable from inside the
+  // web app, so without this the modern themes would be a one-way door - there
+  // would be no way back to the native app at all.
+  const nextTheme = (current) => (Number(current) + 1) % 3;
+
   const hapticLabels = ['Off', 'Light', 'Medium', 'Strong'];
   const haptic = settings.hapticStrength || 0;
   const sleepTimer = settings.sleepTimerActive
@@ -143,7 +149,8 @@ export const MobileSettings = () => {
           <Row label="One-Handed Mode" value={settings.oneHandedMode === 0 ? 'Off' : 'On'} />
         ) : null}
         <Row label="App Icon" value={settings.appIconLabel} />
-        <Row label="Theme" value={settings.themeName} last />
+        <Row label="Theme" value={settings.themeName} last
+             onClick={() => set('theme', nextTheme(settings.theme))} />
       </Section>
 
       <Section title="Data management">

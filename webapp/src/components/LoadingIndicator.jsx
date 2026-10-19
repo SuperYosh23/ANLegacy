@@ -3,7 +3,10 @@ import { M3LoadingIndicator } from '@alerix/m3-loading-indicator/react';
 function getPrimaryColor() {
   if (typeof document === 'undefined') return '#FF8A9B';
   const style = getComputedStyle(document.documentElement);
-  return style.getPropertyValue('--color-primary').trim() || '#FF8A9B';
+  // null on a browser without CSS custom property support, so the same guard
+  // as the progress bar's.
+  const raw = style.getPropertyValue('--color-primary');
+  return (raw || '').trim() || '#FF8A9B';
 }
 
 export const LoadingIndicator = ({ size = 'md', className = '', color, contained = false }) => {

@@ -253,6 +253,13 @@
     if ([path hasPrefix:@"/api/"] || [path hasPrefix:@"/audio/"]) {
         LTLog(@"WEBREQ %@ %@ -> %ld (%lu bytes)", method, path, (long)status,
               (unsigned long)response.length);
+        // The audio route's answer decides whether the player can play at all,
+        // so its body is worth seeing when it says there was no stream.
+        if ([path hasPrefix:@"/api/audio/"]) {
+            NSString *body = [[NSString alloc] initWithData:response encoding:NSISOLatin1StringEncoding];
+            if (body.length > 300) body = [body substringToIndex:300];
+            LTLog(@"WEBREQ   body: %@", body);
+        }
     }
 
     [self sendResponse:response

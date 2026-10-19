@@ -2,7 +2,12 @@ import { useRef, useEffect, useState } from 'react';
 
 function resolveColor(variable, fallback) {
   if (typeof document === 'undefined') return fallback;
-  return getComputedStyle(document.documentElement).getPropertyValue(variable).trim() || fallback;
+  // getComputedStyle().getPropertyValue() returns null for a custom property on
+  // a browser without CSS variable support - iOS 9, which is what the phone
+  // runs. Calling .trim() on that null threw while the player's progress bar
+  // was rendering, which took the whole screen down the moment a song started.
+  const raw = getComputedStyle(document.documentElement).getPropertyValue(variable);
+  return (raw || '').trim() || fallback;
 }
 
 export const WavyProgressBar = ({ progress = 0, height, onSeek }) => {

@@ -499,6 +499,12 @@ static const NSInteger kLTWebAudioPort = 3614;
         [LTHaptics setStrength:(LTHapticStrength)[value integerValue]];
     } else if ([key isEqualToString:@"lyricsOffset"]) {
         LTSetLyricsOffset([value doubleValue]);
+    } else if ([key isEqualToString:@"theme"]) {
+        // Setting the theme posts LTThemeDidChangeNotification, and the app
+        // delegate rebuilds the root - which is how the web app hands control
+        // back to the native one. Without this the modern themes are a one-way
+        // door: the native picker is not reachable from inside the web app.
+        [LTTheme setCurrentTheme:(LTThemeStyle)[value integerValue]];
     } else {
         return @{@"error": [NSString stringWithFormat:@"%@ cannot be changed here", key]};
     }
