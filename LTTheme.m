@@ -24,11 +24,18 @@ static BOOL LTIsDarkCacheValid = NO;
 + (LTThemeStyle)currentTheme {
     NSInteger raw = [[NSUserDefaults standardUserDefaults] integerForKey:(NSString *)kLTThemeKey];
     if (raw < 0 || raw > LTThemeStyleModernDark) return LTThemeStyleNative;
+    // A modern theme that was chosen on a newer device must not be carried
+    // onto one that cannot run it: the stored choice is kept, but the app
+    // falls back to the native theme here.
+    if (raw != LTThemeStyleNative && ![self supportsModernThemes]) return LTThemeStyleNative;
     return (LTThemeStyle)raw;
 }
 
 + (void)setCurrentTheme:(LTThemeStyle)theme {
     if (theme < 0 || theme > LTThemeStyleModernDark) theme = LTThemeStyleNative;
+    // Belt and braces: the theme row is hidden where the modern themes cannot
+    // run, but nothing should be able to select one here either.
+    if (theme != LTThemeStyleNative && ![self supportsModernThemes]) theme = LTThemeStyleNative;
     if (theme == [self currentTheme]) return;
     [[NSUserDefaults standardUserDefaults] setInteger:theme forKey:(NSString *)kLTThemeKey];
     [self refreshAppearance];
@@ -36,11 +43,19 @@ static BOOL LTIsDarkCacheValid = NO;
 }
 
 + (BOOL)supportsModernThemes {
-    // Every device can run the modern themes now. The things that used to
-    // hold it back were web view features, and the modern theme is drawn with
-    // UIKit rather than served as a web page, so there is no longer a web
-    // view in the way.
-    return YES;
+    // The modern themes need iOS 7.
+    //
+    // They are drawn with UIKit rather than served as a web page, so the old
+    // limits - a WKWebView, which needs iOS 9, and a screen big enough for
+    // the desktop layout - no longer apply. What does apply is iOS 7 itself:
+    // the modern theme reaches for properties and classes that arrived with
+    // it, and on iOS 6 those are unrecognised selectors, which is a crash
+    // rather than a missing feature.
+    //
+    // The version is read from the device rather than the SDK, since this app
+    // runs on far older systems than it compiles against.
+    NSInteger major = [[[UIDevice currentDevice] systemVersion] integerValue];
+    return major >= 7;
 }
 
 + (NSString *)nameForTheme:(LTThemeStyle)theme {

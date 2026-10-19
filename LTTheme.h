@@ -22,8 +22,13 @@ extern NSString *const LTThemeDidChangeNotification;
 
 // Whether this device can run the modern themes.
 //
-// Always true now: the modern theme is drawn with UIKit rather than served as
-// a web page, so there is nothing about the device that can rule it out.
+// They need iOS 7. The modern theme is drawn with UIKit rather than served as
+// a web page, so it is not the web view that rules it out any more - it is
+// that the theme reaches for properties and classes which arrived with iOS 7,
+// and on iOS 6 those are unrecognised selectors.
+//
+// Where this is false, the theme row is hidden and the app stays on the native
+// theme even if a modern one was chosen elsewhere.
 + (BOOL)supportsModernThemes;
 
 + (LTThemeStyle)currentTheme;
