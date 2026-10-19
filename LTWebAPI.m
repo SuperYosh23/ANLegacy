@@ -132,6 +132,17 @@
         payload = @{@"tracks": @[]};
     } else if ([head isEqualToString:@"download"]) {
         payload = @{@"status": @"unsupported", @"message": @"Downloading is only available in the native app."};
+    } else if ([head isEqualToString:@"log"]) {
+        // The web page posts uncaught JavaScript errors here. A blank page on
+        // the phone is otherwise invisible: no crash, no console, nothing.
+        NSDictionary *report = @{};
+        if (body.length) {
+            id parsed = [NSJSONSerialization JSONObjectWithData:body options:0 error:NULL];
+            if ([parsed isKindOfClass:[NSDictionary class]]) report = parsed;
+        }
+        LTLog(@"WEBJS %@: %@ %@", [report objectForKey:@"kind"] ?: @"error",
+              [report objectForKey:@"message"] ?: @"", [report objectForKey:@"extra"] ?: @"");
+        payload = @{@"ok": @YES};
     } else if ([head isEqualToString:@"local"]) {
         if ([rest isEqualToString:@"playlists"]) {
             payload = @{@"playlists": [self localPlaylists]};
