@@ -11,6 +11,9 @@
 #import "LTLyricsSettings.h"
 #import "LTSleepTimer.h"
 
+// The port the embedded server listens on. Must match LTWebShellViewController.
+static const NSInteger kLTWebAudioPort = 3614;
+
 @implementation LTWebAPI
 
 #pragma mark - Shapes
@@ -358,8 +361,47 @@
     return out;
 }
 
+// The web app's own track shape.
+//
+// The phone's track shape and the web app's differ: the web app wants a flat
+// `thumbnail` string and `artists` with an `artistId` key, where the phone
+// has a `thumbnails` array and `artists` with `id`. The web app's own toSong()
+// maps one into the other, so the phone's API is given the shape that mapper
+// expects to be handed.
++ (NSDictionary *)webSongDictionaryForTrack:(LTTrack *)track {
+    NSMutableArray *artists = [NSMutableArray array];
+    if (track.artist.length) {
+        [artists addObject:@{@"name": track.artist, @"artistId": @""}];
+    }
+    NSString *thumb = track.thumbnailURL;
+    return @{
+        @"videoId": track.videoId ?: @"",
+        @"title": track.title ?: @"",
+        @"artists": artists,
+        @"channelTitle": track.artist ?: @"",
+        @"channelId": @"",
+        @"thumbnail": thumb ?: @"",
+        @"duration": @(track.duration),
+        @"album": track.album ?: @"",
+        @"albumId": @"",
+    };
+}
+
 - (NSDictionary *)audioForVideoId:(NSString *)videoId {
     if (!videoId.length) return @{@"error": @"missing video id"};
+
+    // A downloaded track is served from the phone, so playback works with no
+    // network at all and does not depend on a stream URL staying valid.
+    NSString *localPath = [[LTPlaylistStore sharedStore] localFilePathForVideoId:videoId];
+    if (localPath.length && [[NSFileManager defaultManager] fileExistsAtPath:localPath]) {
+        return @{
+            @"url": [NSString stringWithFormat:@"http://127.0.0.1:%ld/audio/%@", (long)kLTWebAudioPort, videoId],
+            @"title": @"",
+            @"duration": @(0),
+            @"local": @YES,
+        };
+    }
+
     __block NSDictionary *out = nil;
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     [[LTYouTubeClient sharedClient] streamURLForVideo:videoId completion:^(NSString *streamURL, BOOL muxed, NSInteger bitrate, NSError *error) {
@@ -372,6 +414,19 @@
     }];
     dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC)));
     return out ?: @{@"error": @"timeout"};
+}
+
+// The bytes of a downloaded track, for the /audio/<videoId> route.
+- (NSData *)fileDataForPath:(NSString *)path {
+    return [LTWebAPI audioFileDataForVideoId:path];
+}
+
++ (NSData *)audioFileDataForVideoId:(NSString *)videoId {
+    if (!videoId.length) return nil;
+    NSString *path = [[LTPlaylistStore sharedStore] localFilePathForVideoId:videoId];
+    if (!path.length) return nil;
+    if (![[NSFileManager defaultManager] fileExistsAtPath:path]) return nil;
+    return [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:NULL];
 }
 
 #pragma mark - Settings
@@ -486,20 +541,21 @@
 
 - (NSArray *)localPlaylists {
     NSMutableArray *out = [NSMutableArray array];
+    NSString *stamp = [[NSDate date] description];
     for (LTLocalPlaylist *playlist in [[LTPlaylistStore sharedStore] playlists]) {
-        NSMutableArray *tracks = [NSMutableArray array];
+        NSMutableArray *songs = [NSMutableArray array];
         for (LTTrack *track in playlist.tracks) {
-            [tracks addObject:[LTWebAPI dictionaryForTrack:track]];
+            [songs addObject:[LTWebAPI webSongDictionaryForTrack:track]];
         }
-        NSMutableArray *thumbnails = [NSMutableArray array];
-        if (playlist.coverPath.length) {
-            [thumbnails addObject:@{@"url": [NSString stringWithFormat:@"file://%@", playlist.coverPath]}];
-        }
+        // The web app's own playlist shape, so its existing code can use this
+        // without needing to know where it came from.
         [out addObject:@{
             @"id": playlist.identifier ?: @"",
             @"name": playlist.name ?: @"",
-            @"cover": [thumbnails firstObject] ?: [NSNull null],
-            @"tracks": tracks,
+            @"description": @"",
+            @"songs": songs,
+            @"createdAt": stamp,
+            @"updatedAt": stamp,
         }];
     }
     return out;

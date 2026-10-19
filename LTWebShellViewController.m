@@ -44,6 +44,7 @@ static const NSInteger kLTWebPort = 3614;
     self.server = [[LTWebServer alloc] init];
     self.server.staticRoot = root;
     self.server.api = self.api;
+    self.server.fileProvider = self.api;
     if (![self.server startOnPort:kLTWebPort]) {
         LTLog(@"WEB shell could not start server");
     }

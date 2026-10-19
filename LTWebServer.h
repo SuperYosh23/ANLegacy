@@ -11,6 +11,14 @@
 
 @end
 
+// Answers a request for a file's bytes. Implemented by LTWebAPI, which serves
+// the phone's downloaded tracks.
+@protocol LTWebFileResponding <NSObject>
+
+- (NSData *)fileDataForPath:(NSString *)path;
+
+@end
+
 // A minimal HTTP/1.1 server on the loopback interface.
 //
 // WHY: the desktop app's UI is a web app that talks to a local backend over
@@ -33,6 +41,10 @@
 
 // Set this to answer /api requests. When nil, /api paths are 404.
 @property (nonatomic, strong) id<LTWebAPIResponding> api;
+
+// Set this to answer /audio/<videoId> requests with the bytes of a file. When
+// nil, those paths are 404.
+@property (nonatomic, strong) id<LTWebFileResponding> fileProvider;
 
 // Content type for a static file, by extension. Defaults to a sane guess.
 - (NSString *)contentTypeForPath:(NSString *)path;

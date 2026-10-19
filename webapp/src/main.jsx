@@ -33,6 +33,10 @@ if (savedTheme) {
   applyCurrentTheme(savedTheme);
 }
 
+// On the phone the library lives in the native app, so it is copied into the
+// web app's own storage before the first render. Otherwise the Library and
+// Playlists tabs start out empty.
+seedFromNativeLibrary().then(() => {
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <NavigationProvider>
@@ -42,3 +46,4 @@ createRoot(document.getElementById('root')).render(
     </NavigationProvider>
   </StrictMode>,
 )
+});

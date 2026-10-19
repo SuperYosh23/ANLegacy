@@ -11,7 +11,7 @@
 //
 // Track shapes match what the desktop backend returns, because the web app's
 // own mappers (toSong / toAlbum) expect that shape.
-@interface LTWebAPI : NSObject <LTWebAPIResponding>
+@interface LTWebAPI : NSObject <LTWebAPIResponding, LTWebFileResponding>
 
 // Answers a request. Returns the JSON body; `status` receives the HTTP status.
 - (NSData *)handleMethod:(NSString *)method
@@ -22,5 +22,8 @@
 
 // The shape a track is presented in.
 + (NSDictionary *)dictionaryForTrack:(LTTrack *)track;
+
+// The bytes of a downloaded track, for the /audio/<videoId> route.
++ (NSData *)audioFileDataForVideoId:(NSString *)videoId;
 
 @end

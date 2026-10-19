@@ -215,6 +215,21 @@
             response = result;
         }
         contentType = @"application/json; charset=utf-8";
+    } else if ([path hasPrefix:@"/audio/"]) {
+        // The bytes of a downloaded track, so the web app can play it without
+        // a network round trip to YouTube.
+        NSString *videoId = [path substringFromIndex:7];
+        id provider = self.fileProvider;
+        if (provider && [provider respondsToSelector:@selector(fileDataForPath:)]) {
+            response = [provider fileDataForPath:videoId];
+        }
+        if (response) {
+            contentType = @"audio/mp4";
+        } else {
+            status = 404;
+            response = [self notFoundBody];
+            contentType = @"text/plain; charset=utf-8";
+        }
     } else {
         response = [self staticFileForPath:path];
         if (response) {
@@ -230,6 +245,14 @@
         status = 500;
         response = [self errorBody:@"error"];
         contentType = @"application/json; charset=utf-8";
+    }
+
+    // Every request is logged. The web app failing silently was the hardest
+    // thing to debug - a request that 404s or answers with the wrong shape
+    // looks exactly like a request that never happened.
+    if ([path hasPrefix:@"/api/"] || [path hasPrefix:@"/audio/"]) {
+        LTLog(@"WEBREQ %@ %@ -> %ld (%lu bytes)", method, path, (long)status,
+              (unsigned long)response.length);
     }
 
     [self sendResponse:response
