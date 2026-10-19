@@ -174,6 +174,22 @@ static UIColor *LTRGB(int hex) {
     return [self isDark] ? [UIColor colorWithWhite:0.33f alpha:0.6f] : [UIColor colorWithWhite:0.24f alpha:0.29f];
 }
 
++ (UIColor *)shade:(UIColor *)color by:(CGFloat)factor {
+    CGFloat r = 0.0f, g = 0.0f, b = 0.0f, a = 1.0f;
+    if (![color getRed:&r green:&g blue:&b alpha:&a]) return color;
+    if (factor >= 1.0f) {
+        CGFloat t = factor - 1.0f;
+        r += (1.0f - r) * t;
+        g += (1.0f - g) * t;
+        b += (1.0f - b) * t;
+    } else {
+        r *= factor;
+        g *= factor;
+        b *= factor;
+    }
+    return [UIColor colorWithRed:r green:g blue:b alpha:a];
+}
+
 + (UIColor *)accent {
     LTThemeStyle t = [self currentTheme];
     if (t == LTThemeStyleModernLight) return LTRGB(0xB8475E);   // primary

@@ -78,10 +78,12 @@ static NSString *LTFormatDuration(NSTimeInterval seconds) {
         CAGradientLayer *gradient = [CAGradientLayer layer];
         gradient.frame = card.bounds;
         if ([LTTheme isModern]) {
-            // A darker version of the accent for the bottom of the gradient.
+            // A darker version of the accent at the bottom of the gradient.
+            // (Setting an alpha and then another one does not darken anything -
+            // the second replaces the first, and both stops end up identical.)
             gradient.colors = @[
-                (id)[cardColour colorWithAlphaComponent:1.0f].CGColor,
-                (id)[[cardColour colorWithAlphaComponent:0.65f] colorWithAlphaComponent:1.0f].CGColor,
+                (id)[[LTTheme shade:cardColour by:1.0f] CGColor],
+                (id)[[LTTheme shade:cardColour by:0.68f] CGColor],
             ];
         } else {
             gradient.colors = @[

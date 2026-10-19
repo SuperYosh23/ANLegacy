@@ -226,11 +226,16 @@ const CGFloat kHomeTileArtRatio = 104.0f / 116.0f;
     CGFloat width = self.view.bounds.size.width;
     UIView *banner = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 92)];
 
+    // The banner takes the theme's accent colour, so the modern themes get the
+    // amber rather than the fixed blue the native theme has always used.
+    UIColor *bannerColour = [LTTheme isModern]
+        ? [LTTheme accent]
+        : [UIColor colorWithRed:0.0f green:0.42f blue:0.85f alpha:1.0f];
     CAGradientLayer *gradient = [CAGradientLayer layer];
     gradient.frame = banner.bounds;
     gradient.colors = @[
-        (id)[UIColor colorWithRed:0.06f green:0.22f blue:0.46f alpha:1.0f].CGColor,
-        (id)[UIColor colorWithRed:0.0f green:0.42f blue:0.85f alpha:1.0f].CGColor,
+        (id)[[LTTheme shade:bannerColour by:0.55f] CGColor],
+        (id)[[LTTheme shade:bannerColour by:1.0f] CGColor],
     ];
     [banner.layer insertSublayer:gradient atIndex:0];
 

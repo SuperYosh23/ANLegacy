@@ -10,7 +10,7 @@
 @interface LTTabBarController () <UITabBarControllerDelegate>
 @property (nonatomic, strong) UIImageView *contentSnapshot;
 @property (nonatomic, assign) NSInteger slideFromIndex;
-@property (nonatomic, strong) UIView *outgoingContentView;
+@property (nonatomic, strong) UIImageView *outgoingOverlay;
 @property (nonatomic, assign) NSInteger slideToIndex;
 @property (nonatomic, assign) BOOL fading;
 @property (nonatomic, assign) CGRect slideContentRect;
@@ -380,9 +380,11 @@ static BOOL LTPhoneDockKeepsTabBarVisible(void) {
     self.slideFromIndex = (NSInteger)tabBarController.selectedIndex;
     self.slideToIndex = (NSInteger)[tabBarController.viewControllers indexOfObject:viewController];
     self.slideContentRect = [self contentRectForTabBarController:tabBarController];
-    // Kept for the modern themes' crossfade, which needs the outgoing view
-    // before the tab controller swaps it out.
-    self.outgoingContentView = fromView;
+    // The modern themes' crossfade needs the outgoing screen captured while it
+    // is still on screen. By the time the selection changes, the tab controller
+    // has already taken the view out of the hierarchy, so there is nothing
+    // left to capture.
+    self.outgoingOverlay = [self snapshotOverlayForView:fromView];
     return YES;
 }
 
@@ -412,9 +414,8 @@ static BOOL LTPhoneDockKeepsTabBarVisible(void) {
 // The modern themes crossfade between tabs: the outgoing screen fades out
 // while the incoming one fades in, over a fifth of a second. The native theme
 // keeps the instant switch it has always had.
-- (void)crossfadeFrom:(UIView *)outgoing to:(UIView *)incoming {
-    if (!outgoing || !incoming) return;
-    UIImageView *overlay = [self snapshotOverlayForView:outgoing];
+- (void)crossfadeWithOverlay:(UIImageView *)overlay to:(UIView *)incoming {
+    if (!incoming) return;
     if (!overlay) {
         incoming.alpha = 1.0f;
         return;
@@ -456,9 +457,9 @@ static BOOL LTPhoneDockKeepsTabBarVisible(void) {
 
     // The modern themes crossfade; the native theme switches instantly.
     if ([LTTheme isModern]) {
-        UIView *outgoing = self.outgoingContentView;
-        self.outgoingContentView = nil;
-        [self crossfadeFrom:outgoing to:viewController.view];
+        UIImageView *overlay = self.outgoingOverlay;
+        self.outgoingOverlay = nil;
+        [self crossfadeWithOverlay:overlay to:viewController.view];
     }
     LTLog(@"TABPROF switch %ld->%ld total=%.0fms", (long)fromIndex, (long)toIndex,
           (CFAbsoluteTimeGetCurrent() - tEnter) * 1000.0);

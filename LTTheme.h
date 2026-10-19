@@ -58,4 +58,9 @@ extern NSString *const LTThemeDidChangeNotification;
 + (UIColor *)separator;
 + (UIColor *)accent;
 
+// A colour scaled towards black (factor below 1) or towards white (above 1).
+// Used for the gradient stops, where an alpha cannot do the job: the stops have
+// to stay opaque or the card shows the background through them.
++ (UIColor *)shade:(UIColor *)color by:(CGFloat)factor;
+
 @end
