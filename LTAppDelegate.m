@@ -81,6 +81,7 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     [self.window makeKeyAndVisible];
     [LTAppDelegate applyDisplayModeAnimated:NO];
     [LTAppDelegate installQuickActions];
+    [self logRootHierarchy];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(themeDidChange:)
                                                  name:LTThemeDidChangeNotification
@@ -140,12 +141,48 @@ static void LTUncaughtExceptionHandler(NSException *e) {
 // swapping the bar afterwards is too late, because the controller has already
 // laid out around the one it made. initWithNavigationBarClass: is iOS 5, so
 // this needs no availability guard.
+// Logs what is actually in the window, so a blank screen can be diagnosed
+// rather than guessed at. A nil child or a zero-sized view looks identical to
+// the user and very different in a log.
+- (void)logRootHierarchy {
+    UIViewController *root = self.window.rootViewController;
+    LTLog(@"ROOT %@ view=%@ bounds=%@",
+          NSStringFromClass([root class]),
+          root.view ? NSStringFromCGRect(root.view.frame) : @"nil",
+          root.view ? NSStringFromCGRect(root.view.bounds) : @"nil");
+    if (![root isKindOfClass:[UITabBarController class]]) return;
+    UITabBarController *tabs = (UITabBarController *)root;
+    LTLog(@"ROOT tabs=%d selected=%d barItems=%d barFrame=%@",
+          (int)tabs.viewControllers.count, (int)tabs.selectedIndex,
+          (int)tabs.tabBar.items.count, NSStringFromCGRect(tabs.tabBar.frame));
+    for (UIViewController *child in tabs.viewControllers) {
+        LTLog(@"ROOT  child=%@ view=%@", NSStringFromClass([child class]),
+              child.view ? NSStringFromCGRect(child.view.frame) : @"nil");
+        if (![child isKindOfClass:[UINavigationController class]]) continue;
+        UINavigationController *nav = (UINavigationController *)child;
+        UIViewController *top = nav.topViewController;
+        LTLog(@"ROOT   bar=%@ top=%@ topView=%@",
+              NSStringFromClass([nav.navigationBar class]),
+              NSStringFromClass([top class]),
+              top.view ? NSStringFromCGRect(top.view.frame) : @"nil");
+    }
+}
+
 + (UINavigationController *)navControllerForRoot:(UIViewController *)root {
     if (![LTTheme isModern]) {
         return [[UINavigationController alloc] initWithRootViewController:root];
     }
-    return [[UINavigationController alloc] initWithNavigationBarClass:[LTCardNavBar class]
-                                                        toolbarClass:[UIToolbar class]];
+    UINavigationController *nav =
+        [[UINavigationController alloc] initWithNavigationBarClass:[LTCardNavBar class]
+                                                    toolbarClass:[UIToolbar class]];
+    // If the class-based initialiser did not produce a controller, fall back
+    // rather than handing the tab controller a nil child - which would leave the
+    // tab bar with no items and the screen with no content.
+    if (!nav) {
+        LTLog(@"WEB nav fallback: class-based init returned nil");
+        nav = [[UINavigationController alloc] initWithRootViewController:root];
+    }
+    return nav;
 }
 
 + (LTTabBarController *)makeTabBarController {
