@@ -111,15 +111,18 @@ static LTPlaylistPicker *activePicker = nil;
                       yOffset:y
                         block:^{ [weakSelf promptForName]; }];
     for (LTLocalPlaylist *playlist in playlists) {
-        y = [weakSelf addRowWithTitle:playlist.name
-                             subtitle:[weakSelf detailTextForPlaylist:playlist]
-                                accent:NO
-                                 cover:[weakSelf coverImageForPlaylist:playlist]
-                              yOffset:y
-                                block:^{
+        // A stable copy of the loop variable: the block outlives this
+        // iteration, and the for-in variable is the same one every time.
+        LTLocalPlaylist *item = playlist;
+        y = [self addRowWithTitle:item.name
+                         subtitle:[self detailTextForPlaylist:item]
+                            accent:NO
+                             cover:[self coverImageForPlaylist:item]
+                           yOffset:y
+                             block:^{
             LTPlaylistPicker *strongSelf = weakSelf;
             if (!strongSelf) return;
-            if (strongSelf.onPicked) strongSelf.onPicked(playlist);
+            if (strongSelf.onPicked) strongSelf.onPicked(item);
             [strongSelf dismiss];
         }];
     }

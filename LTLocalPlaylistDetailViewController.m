@@ -189,7 +189,10 @@
 }
 
 - (UIButton *)headerButtonWithIcon:(UIImage *)icon frame:(CGRect)frame {
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    // A custom button, not a system one: a system button treats its image as a
+    // template and paints it in the tint colour, which put the blue back over
+    // the themed glyph.
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     button.frame = frame;
     [button setImage:[self scaledIcon:icon] forState:UIControlStateNormal];
     button.imageView.contentMode = UIViewContentModeCenter;
