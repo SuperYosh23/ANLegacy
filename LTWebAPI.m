@@ -140,8 +140,13 @@
             id parsed = [NSJSONSerialization JSONObjectWithData:body options:0 error:NULL];
             if ([parsed isKindOfClass:[NSDictionary class]]) report = parsed;
         }
-        LTLog(@"WEBJS %@: %@ %@", [report objectForKey:@"kind"] ?: @"error",
-              [report objectForKey:@"message"] ?: @"", [report objectForKey:@"extra"] ?: @"");
+        // Newlines are flattened: the log is line-based, and a stack that spans
+        // lines puts the error message somewhere other than where the reader is
+        // looking.
+        NSString *message = [[report objectForKey:@"message"] ?: @"" stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+        NSString *extra = [[report objectForKey:@"extra"] ?: @"" stringByReplacingOccurrencesOfString:@"\n" withString:@" | "];
+        LTLog(@"WEBJS %@: %@", [report objectForKey:@"kind"] ?: @"error", message);
+        if (extra.length) LTLog(@"WEBJS   at: %@", extra);
         payload = @{@"ok": @YES};
     } else if ([head isEqualToString:@"local"]) {
         if ([rest isEqualToString:@"playlists"]) {

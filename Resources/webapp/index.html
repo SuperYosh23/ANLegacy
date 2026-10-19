@@ -16,7 +16,20 @@
          always installed before the app looks for them. -->
     <script defer src="./legacy-polyfills.js"></script>
     <script defer src="./assets/index-legacy.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/style-prN-C8bP.css">
+    <link rel="stylesheet" href="./assets/theme-light.css" id="theme-light">
+    <link rel="stylesheet" href="./assets/theme-dark.css" id="theme-dark">
+    <script>
+      (function () {
+        var theme = 'dark';
+        var match = /[?&]theme=([^&]*)/.exec(window.location.search);
+        if (match && match[1] === 'light') theme = 'light';
+        var light = document.getElementById('theme-light');
+        var dark = document.getElementById('theme-dark');
+        if (light) light.disabled = (theme !== 'light');
+        if (dark) dark.disabled = (theme === 'light');
+        document.documentElement.setAttribute('data-theme', theme);
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

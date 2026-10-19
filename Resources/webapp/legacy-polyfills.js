@@ -80,6 +80,95 @@
     };
   }
 
+  // --- Object.entries / Object.values / getOwnPropertyDescriptors -----------
+  // ES2017, so Safari 10.1 and later. iOS 9 has none of them.
+  if (!Object.entries) {
+    Object.entries = function (object) {
+      var out = [];
+      if (object == null) return out;
+      Object.keys(Object(object)).forEach(function (key) {
+        out.push([key, object[key]]);
+      });
+      return out;
+    };
+  }
+  if (!Object.values) {
+    Object.values = function (object) {
+      var out = [];
+      if (object == null) return out;
+      Object.keys(Object(object)).forEach(function (key) {
+        out.push(object[key]);
+      });
+      return out;
+    };
+  }
+  if (!Object.getOwnPropertyDescriptors) {
+    Object.getOwnPropertyDescriptors = function (object) {
+      var out = {};
+      if (object == null) return out;
+      Object.keys(Object(object)).forEach(function (key) {
+        out[key] = Object.getOwnPropertyDescriptor(object, key);
+      });
+      return out;
+    };
+  }
+  if (!Object.fromEntries) {
+    Object.fromEntries = function (entries) {
+      var out = {};
+      (entries || []).forEach(function (pair) {
+        if (!pair) return;
+        out[pair[0]] = pair[1];
+      });
+      return out;
+    };
+  }
+  if (!Object.hasOwn) {
+    Object.hasOwn = function (object, key) {
+      return object != null && Object.prototype.hasOwnProperty.call(object, key);
+    };
+  }
+
+  // --- Promise.allSettled / Promise.any ---------------------------------------
+  // ES2020 and ES2021. iOS 9 has neither.
+  if (!Promise.allSettled) {
+    Promise.allSettled = function (promises) {
+      return Promise.all((promises || []).map(function (promise) {
+        return Promise.resolve(promise).then(
+          function (value) { return { status: 'fulfilled', value: value }; },
+          function (reason) { return { status: 'rejected', reason: reason }; }
+        );
+      }));
+    };
+  }
+  if (!Promise.any) {
+    Promise.any = function (promises) {
+      return new Promise(function (resolve, reject) {
+        var errors = [];
+        var left = (promises || []).length;
+        if (!left) {
+          reject(new Error('All promises were rejected'));
+          return;
+        }
+        (promises || []).forEach(function (promise, index) {
+          Promise.resolve(promise).then(resolve, function (reason) {
+            errors[index] = reason;
+            left -= 1;
+            if (!left) reject(errors);
+          });
+        });
+      });
+    };
+  }
+
+  // --- queueMicrotask ---------------------------------------------------------
+  // Safari 12.1. The app guards its own use of it, but a stub keeps any
+  // library that reaches for it working.
+  if (!window.queueMicrotask) {
+    window.queueMicrotask = function (callback) {
+      Promise.resolve().then(callback);
+    };
+  }
+
   // --- URLSearchParams -------------------------------------------------------
   if (typeof window.URLSearchParams !== 'function') {
     window.URLSearchParams = function (init) {
@@ -199,17 +288,38 @@
       this._elements = [];
     };
   }
-
   // --- Error reporting -------------------------------------------------------
   // Post anything that goes wrong to the phone, which writes it to the app's
   // log. A blank page with no log entry is the hardest kind of bug to chase.
+  //
+  // Messages and stacks are sent separately and both are bounded. A minified
+  // bundle's stack is thousands of characters of opaque frame names, and
+  // sending it whole buried the one line that mattered - the error message -
+  // under pages of noise.
+  var clip = function (text, max) {
+    if (text == null) return '';
+    text = String(text);
+    return text.length > max ? text.slice(0, max) + '...' : text;
+  };
+
   var report = function (kind, message, extra) {
     try {
       var xhr = new XMLHttpRequest();
       xhr.open('POST', '/api/log', true);
       xhr.setRequestHeader('Content-Type', 'application/json');
-      xhr.send(JSON.stringify({ kind: kind, message: String(message), extra: extra || '' }));
+      xhr.send(JSON.stringify({
+        kind: kind,
+        message: clip(message, 400),
+        extra: clip(extra, 400),
+      }));
     } catch (e) {}
+  };
+
+  // The first few frames of a stack, with the newlines flattened so the whole
+  // thing arrives on one line.
+  var frames = function (error) {
+    if (!error || !error.stack) return '';
+    return String(error.stack).split('\n').slice(0, 4).join(' | ');
   };
 
   window.addEventListener('error', function (event) {
@@ -223,16 +333,26 @@
 
   window.addEventListener('unhandledrejection', function (event) {
     var reason = event.reason;
-    report('promise', (reason && reason.message) || reason, (reason && reason.stack) || '');
+    var message = (reason && reason.message) ? reason.message : String(reason);
+    report('promise', message, frames(reason));
   });
 
   var originalError = window.console && window.console.error;
   if (originalError) {
     window.console.error = function () {
-      var text = Array.prototype.map.call(arguments, function (a) {
-        return (a && a.stack) ? a.stack : String(a);
-      }).join(' ');
-      report('console', text);
+      var args = Array.prototype.slice.call(arguments);
+      var first = args[0];
+      // An Error carries its message; anything else is stringified.
+      var message = (first && first.message) ? first.message
+                    : (first && first.stack) ? first.stack
+                    : args.map(function (a) {
+                        return (a && a.message) ? a.message : String(a);
+                      }).join(' ');
+      var extra = frames(first);
+      if (!extra && args.length > 1) {
+        extra = args.slice(1).map(function (a) { return String(a); }).join(' ');
+      }
+      report('console', message, extra);
       originalError.apply(window.console, arguments);
     };
   }
