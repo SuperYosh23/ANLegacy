@@ -82,7 +82,8 @@
   /home/superyosh23/LegacyMusic/LTAppIcon.h \
   /home/superyosh23/LegacyMusic/LTLog.h \
   /home/superyosh23/LegacyMusic/LTFilePaths.h \
-  /home/superyosh23/LegacyMusic/LTTheme.h
+  /home/superyosh23/LegacyMusic/LTTheme.h \
+  /home/superyosh23/LegacyMusic/LTCardNavBar.h
 
 /home/superyosh23/theos/Prefix.pch:
 
@@ -251,3 +252,5 @@
 /home/superyosh23/LegacyMusic/LTFilePaths.h:
 
 /home/superyosh23/LegacyMusic/LTTheme.h:
+
+/home/superyosh23/LegacyMusic/LTCardNavBar.h:

@@ -20,6 +20,7 @@
 #import "LTFilePaths.h"
 // For LTTheme refreshAppearance, which invalidates the cached appearance probe.
 #import "LTTheme.h"
+#import "LTCardNavBar.h"
 #import <AVFoundation/AVFoundation.h>
 #import <MediaPlayer/MediaPlayer.h>
 
@@ -132,34 +133,49 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     return tabBar;
 }
 
+// Builds a navigation controller for one of the tabs.
+//
+// The modern theme needs its own navigation bar, and the only way to give a
+// navigation controller a different bar class is to say so when it is created -
+// swapping the bar afterwards is too late, because the controller has already
+// laid out around the one it made. initWithNavigationBarClass: is iOS 5, so
+// this needs no availability guard.
++ (UINavigationController *)navControllerForRoot:(UIViewController *)root {
+    if (![LTTheme isModern]) {
+        return [LTAppDelegate navControllerForRoot:root];
+    }
+    return [[UINavigationController alloc] initWithNavigationBarClass:[LTCardNavBar class]
+                                                        toolbarClass:[UIToolbar class]];
+}
+
 + (LTTabBarController *)makeTabBarController {
     NSMutableArray *controllers = [NSMutableArray array];
 
     LTHomeViewController *home = [[LTHomeViewController alloc] init];
     home.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Home" image:[LTGraphics homeIcon] tag:0];
-    UINavigationController *homeNav = [[UINavigationController alloc] initWithRootViewController:home];
+    UINavigationController *homeNav = [LTAppDelegate navControllerForRoot:home];
     [controllers addObject:homeNav];
 
     LTSearchViewController *search = [[LTSearchViewController alloc] initWithType:@"songs"];
     search.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Search" image:[LTGraphics searchIcon] tag:0];
-    UINavigationController *searchNav = [[UINavigationController alloc] initWithRootViewController:search];
+    UINavigationController *searchNav = [LTAppDelegate navControllerForRoot:search];
     [controllers addObject:searchNav];
 
     LTLibraryViewController *library = [[LTLibraryViewController alloc] init];
     library.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Library" image:[LTGraphics libraryIcon] tag:0];
-    UINavigationController *libraryNav = [[UINavigationController alloc] initWithRootViewController:library];
+    UINavigationController *libraryNav = [LTAppDelegate navControllerForRoot:library];
     [controllers addObject:libraryNav];
 
     LTSettingsViewController *settings = [[LTSettingsViewController alloc] init];
     settings.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Settings" image:[LTGraphics settingsIcon] tag:0];
-    UINavigationController *settingsNav = [[UINavigationController alloc] initWithRootViewController:settings];
+    UINavigationController *settingsNav = [LTAppDelegate navControllerForRoot:settings];
     [controllers addObject:settingsNav];
 
     LTPlayerViewController *nowPlaying = [[LTPlayerViewController alloc] init];
     nowPlaying.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Now Playing"
                                                           image:[LTGraphics playIcon]
                                                             tag:0];
-    UINavigationController *nowPlayingNav = [[UINavigationController alloc] initWithRootViewController:nowPlaying];
+    UINavigationController *nowPlayingNav = [LTAppDelegate navControllerForRoot:nowPlaying];
     [controllers addObject:nowPlayingNav];
 
     LTTabBarController *tabBar = [[LTTabBarController alloc] init];

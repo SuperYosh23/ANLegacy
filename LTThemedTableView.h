@@ -1,16 +1,18 @@
 #import <UIKit/UIKit.h>
 
-// A table view that adopts the modern rounded-card look when a modern theme is
-// selected, and stays exactly as the app has always looked when the theme is
-// Native.
+// A list drawn by us, rather than a UITableView with native cells.
 //
-// The card treatment is done here rather than per screen because the look has
-// to be identical everywhere, and because the cell geometry is not something a
-// cell can do on its own: a rounded card is a background inset from the cell's
-// edges, and UITableView lays cells out edge to edge.
+// WHY: the native table cell cannot be made to look like the desktop app's
+// list. Its background, its grouped-style rounded corners at the edges, its
+// separator, its selection highlight and its text layout are all the platform's
+// own, and none of them can be recoloured on iOS 6 through 11. Bolting a
+// rounded shape behind each native cell - which is what this replaces - left
+// the native cell's own chrome showing through, so the list still read as an
+// iOS list.
 //
-// Only the visible cells are touched, and only on layout, so scrolling costs
-// the same as before.
+// So the rows are drawn here: a card, its artwork, its title and subtitle, and
+// its trailing accessory, all in the theme's colours. The table view remains
+// for scrolling and for hit testing, but it draws nothing of its own.
 @interface LTThemedTableView : UITableView
 
 @end

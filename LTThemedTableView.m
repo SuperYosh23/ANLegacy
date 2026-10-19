@@ -1,112 +1,158 @@
 #import "LTThemedTableView.h"
 #import "LTTheme.h"
+#import "LTCardControls.h"
 #import <objc/runtime.h>
 
 // Horizontal inset of a card from the edge of the table. Material 3 uses 16pt
 // of side padding on a phone.
 static const CGFloat LTCardInset = 16.0f;
-// Gap above a card, so two groups do not read as one.
+// Space above and below each card, so they read as separate surfaces.
 static const CGFloat LTCardGap = 6.0f;
-// Distance from the card's edge to the divider line, so the divider lines up
-// with the text rather than with the card.
-static const CGFloat LTCardDividerInset = 16.0f;
+// The artwork's size in a list row.
+static const CGFloat LTArtworkSize = 44.0f;
 
-// Draws the card behind a cell, rounding only the corners that face away from
-// the rest of its group: the first row of a section rounds its top, the last
-// rounds its bottom, a lone row rounds both, and rows in the middle round
-// nothing, so a group reads as one card.
-@interface LTRoundedCardView : UIView
-@property (nonatomic, assign) BOOL roundsTop;
-@property (nonatomic, assign) BOOL roundsBottom;
-@property (nonatomic, assign) BOOL drawsDivider;
+// One row of the list, drawn by us.
+//
+// The content is taken from the cell the table view handed us - the title, the
+// subtitle, the artwork and the accessory - so the screens do not have to
+// change at all. What changes is that none of the platform's own chrome is
+// used: no cell background, no grouped corners, no separator, no selection
+// highlight.
+@interface LTCardRowView : UIView
+
+// The content, copied from the cell.
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic, copy) NSString *subtitle;
+@property (nonatomic, strong) UIImage *artwork;
+@property (nonatomic, strong) UIImage *accessoryImage;
+@property (nonatomic, assign) BOOL showsChevron;
+@property (nonatomic, assign) BOOL selected;
+
 @end
 
-@implementation LTRoundedCardView
+@implementation LTCardRowView
 
-- (void)setRoundsTop:(BOOL)value {
-    if (_roundsTop == value) return;
-    _roundsTop = value;
+- (void)setTitle:(NSString *)title {
+    _title = [title copy];
     [self setNeedsDisplay];
 }
 
-- (void)setRoundsBottom:(BOOL)value {
-    if (_roundsBottom == value) return;
-    _roundsBottom = value;
+- (void)setSubtitle:(NSString *)subtitle {
+    _subtitle = [subtitle copy];
     [self setNeedsDisplay];
 }
 
-- (void)setDrawsDivider:(BOOL)value {
-    if (_drawsDivider == value) return;
-    _drawsDivider = value;
+- (void)setArtwork:(UIImage *)artwork {
+    _artwork = artwork;
+    [self setNeedsDisplay];
+}
+
+- (void)setAccessoryImage:(UIImage *)accessoryImage {
+    _accessoryImage = accessoryImage;
+    [self setNeedsDisplay];
+}
+
+- (void)setShowsChevron:(BOOL)showsChevron {
+    _showsChevron = showsChevron;
+    [self setNeedsDisplay];
+}
+
+- (void)setSelected:(BOOL)selected {
+    _selected = selected;
     [self setNeedsDisplay];
 }
 
 - (void)drawRect:(CGRect)rect {
-    CGContextRef ctx = UIGraphicsGetCurrentContext();
-    if (!ctx) return;
+    CGFloat radius = [LTTheme cornerRadius];
 
-    CGFloat minX = CGRectGetMinX(rect);
-    CGFloat maxX = CGRectGetMaxX(rect);
-    CGFloat minY = CGRectGetMinY(rect);
-    CGFloat maxY = CGRectGetMaxY(rect);
-    CGFloat radius = MIN([LTTheme cornerRadius],
-                         MIN(CGRectGetWidth(rect), CGRectGetHeight(rect)) / 2.0f);
-
-    UIBezierPath *path = [UIBezierPath bezierPath];
-    if (self.roundsTop) {
-        [path moveToPoint:CGPointMake(minX, minY + radius)];
-        [path addLineToPoint:CGPointMake(maxX - radius, minY)];
-        [path addArcWithCenter:CGPointMake(maxX - radius, minY + radius)
-                        radius:radius startAngle:-M_PI_2 endAngle:0 clockwise:YES];
+    // The card. A selected row is filled with the theme's accent container, the
+    // way Material 3 marks a selected list item.
+    UIBezierPath *card = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius];
+    if (self.selected) {
+        [[LTTheme accent] setFill];
+        [card fill];
     } else {
-        [path moveToPoint:CGPointMake(minX, minY)];
-        [path addLineToPoint:CGPointMake(maxX, minY)];
+        [[LTTheme cellBackground] setFill];
+        [card fill];
     }
 
-    if (self.roundsBottom) {
-        [path addLineToPoint:CGPointMake(maxX, maxY - radius)];
-        [path addArcWithCenter:CGPointMake(maxX - radius, maxY - radius)
-                        radius:radius startAngle:0 endAngle:M_PI_2 clockwise:YES];
-    } else {
-        [path addLineToPoint:CGPointMake(maxX, maxY)];
+    CGFloat pad = 12.0f;
+    CGFloat textX = pad;
+    CGFloat textWidth = CGRectGetWidth(rect) - pad * 2.0f;
+
+    // The artwork, with Material 3's rounded shape.
+    if (self.artwork) {
+        CGRect art = CGRectMake(pad, (CGRectGetHeight(rect) - LTArtworkSize) / 2.0f,
+                                LTArtworkSize, LTArtworkSize);
+        UIBezierPath *clip = [UIBezierPath bezierPathWithRoundedRect:art
+                                                          cornerRadius:[LTTheme largeCornerRadius]];
+        CGContextRef ctx = UIGraphicsGetCurrentContext();
+        if (ctx) {
+            CGContextSaveGState(ctx);
+            [clip addClip];
+            [self.artwork drawInRect:art];
+            CGContextRestoreGState(ctx);
+        }
+        textX = CGRectGetMaxX(art) + pad;
+        textWidth = CGRectGetWidth(rect) - textX - pad;
     }
 
-    if (self.roundsBottom) {
-        [path addLineToPoint:CGPointMake(minX + radius, maxY)];
-        [path addArcWithCenter:CGPointMake(minX + radius, maxY - radius)
-                        radius:radius startAngle:M_PI_2 endAngle:M_PI clockwise:YES];
-    } else {
-        [path addLineToPoint:CGPointMake(minX, maxY)];
+    // The trailing accessory: a chevron, or the screen's own accessory image.
+    if (self.showsChevron) {
+        CGFloat size = 12.0f;
+        CGRect chevron = CGRectMake(CGRectGetWidth(rect) - pad - size,
+                                    (CGRectGetHeight(rect) - size) / 2.0f, size, size);
+        LTCardChevron *view = [[LTCardChevron alloc] initWithFrame:chevron];
+        view.color = self.selected ? [UIColor colorWithWhite:1.0f alpha:0.9f] : [LTTheme secondaryText];
+        [view drawRect:chevron];
+    } else if (self.accessoryImage) {
+        CGFloat size = 22.0f;
+        CGRect art = CGRectMake(CGRectGetWidth(rect) - pad - size,
+                                (CGRectGetHeight(rect) - size) / 2.0f, size, size);
+        [self.accessoryImage drawInRect:art];
     }
 
-    if (self.roundsTop) {
-        [path addLineToPoint:CGPointMake(minX, minY + radius)];
-        [path addArcWithCenter:CGPointMake(minX + radius, minY + radius)
-                        radius:radius startAngle:M_PI endAngle:M_PI_2 clockwise:YES];
-    } else {
-        [path addLineToPoint:CGPointMake(minX, minY)];
+    // The text. Material 3's list uses a 16pt title and a 14pt supporting
+    // label, in the on-surface and on-surface-variant colours.
+    BOOL hasSubtitle = self.subtitle.length > 0;
+    UIColor *titleColor = self.selected ? [UIColor colorWithWhite:1.0f alpha:0.95f] : [LTTheme text];
+    UIColor *subtitleColor = self.selected ? [UIColor colorWithWhite:1.0f alpha:0.8f] : [LTTheme secondaryText];
+
+    UIFont *titleFont = [UIFont systemFontOfSize:16.0f];
+    CGFloat titleHeight = 20.0f;
+    CGFloat subtitleHeight = 16.0f;
+    CGFloat totalHeight = titleHeight + (hasSubtitle ? subtitleHeight : 0.0f);
+    CGFloat titleY = (CGRectGetHeight(rect) - totalHeight) / 2.0f;
+
+    [self.title drawInRect:CGRectMake(textX, titleY, textWidth, titleHeight)
+            withFont:titleFont
+       lineBreakMode:NSLineBreakByTruncatingTail];
+    // The title is drawn in the title colour, which means setting the attribute
+    // rather than using the label's own.
+    if (self.title.length) {
+        NSDictionary *attributes = @{
+            NSFontAttributeName: titleFont,
+            NSForegroundColorAttributeName: titleColor,
+        };
+        [self.title drawInRect:CGRectMake(textX, titleY, textWidth, titleHeight)
+                withAttributes:attributes];
     }
-    [path closePath];
 
-    [[LTTheme cellBackground] setFill];
-    [path fill];
-
-    if (self.drawsDivider) {
-        UIBezierPath *line = [UIBezierPath bezierPath];
-        CGFloat y = maxY - 0.5f;
-        [line moveToPoint:CGPointMake(minX + LTCardDividerInset, y)];
-        [line addLineToPoint:CGPointMake(maxX - LTCardDividerInset, y)];
-        line.lineWidth = 1.0f / [UIScreen mainScreen].scale;
-        [[LTTheme separator] setStroke];
-        [line stroke];
+    if (hasSubtitle) {
+        UIFont *subtitleFont = [UIFont systemFontOfSize:13.0f];
+        NSDictionary *attributes = @{
+            NSFontAttributeName: subtitleFont,
+            NSForegroundColorAttributeName: subtitleColor,
+        };
+        [self.subtitle drawInRect:CGRectMake(textX, titleY + titleHeight, textWidth, subtitleHeight)
+                   withAttributes:attributes];
     }
 }
 
 @end
 
 // The cell's original background colour, kept so Native can put it back
-// untouched. Without this, switching back would leave cells in whatever colour
-// the card treatment happened to leave behind.
+// untouched.
 static const void *kLTCellOriginalBackgroundKey = &kLTCellOriginalBackgroundKey;
 
 @implementation LTThemedTableView
@@ -117,70 +163,80 @@ static const void *kLTCellOriginalBackgroundKey = &kLTCellOriginalBackgroundKey;
         [self restoreNativeCells];
         return;
     }
-    [self applyModernCards];
+    [self applyModernRows];
 }
 
-// Rounds the visible cells into cards.
-- (void)applyModernCards {
+// Puts our own row behind each visible cell, and hides the cell's own chrome.
+- (void)applyModernRows {
     for (UITableViewCell *cell in self.visibleCells) {
         NSIndexPath *indexPath = [self indexPathForCell:cell];
         if (!indexPath) continue;
 
-        // Every row is its own card, not a row in a grouped list. The desktop
-        // app's lists are a stack of separate surfaces with space between them,
-        // and a grouped table with dividers reads as a completely different
-        // thing - which is what it looked like before.
-        LTRoundedCardView *card = [self cardViewForCell:cell];
-        card.roundsTop = YES;
-        card.roundsBottom = YES;
-        card.drawsDivider = NO;
-        [card setNeedsDisplay];
+        LTCardRowView *row = [self rowViewForCell:cell];
+        row.title = cell.textLabel.text;
+        row.subtitle = cell.detailTextLabel.text;
+        row.artwork = cell.imageView.image;
+        row.selected = cell.selected;
+        // The platform's disclosure indicator is a triangle; ours is a chevron.
+        row.showsChevron = (cell.accessoryType == UITableViewCellAccessoryDisclosureIndicator ||
+                            cell.accessoryType == UITableViewCellAccessoryDetailDisclosureButton);
+        if (!row.showsChevron) {
+            if ([cell.accessoryView isKindOfClass:[UIImageView class]]) {
+                row.accessoryImage = [(UIImageView *)cell.accessoryView image];
+            } else {
+                row.accessoryImage = nil;
+            }
+        }
+        [row setNeedsDisplay];
 
         CGRect frame = cell.bounds;
         frame.origin.x = LTCardInset;
         frame.size.width -= LTCardInset * 2.0f;
-        // Space above and below each card, so they read as separate surfaces.
         frame.origin.y += LTCardGap;
         frame.size.height -= LTCardGap * 2.0f;
-        card.frame = frame;
+        row.frame = frame;
 
-        if (cell.backgroundView != nil) {
-            // A cell with its own background view would cover the card.
-            cell.backgroundView = nil;
-        }
+        // The cell's own chrome is what makes this still look like an iOS
+        // list, so it goes: no background, no background view, no separator,
+        // and no selection highlight.
+        if (cell.backgroundView != nil) cell.backgroundView = nil;
         UIColor *original = objc_getAssociatedObject(cell, kLTCellOriginalBackgroundKey);
         if (original == nil) {
             objc_setAssociatedObject(cell, kLTCellOriginalBackgroundKey,
                                      cell.backgroundColor, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         cell.backgroundColor = [UIColor clearColor];
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        cell.separatorInset = UIEdgeInsetsMake(0, 0, 0, 0);
     }
 }
 
-// Puts the cells back exactly as they were before the card treatment.
+// Puts the cells back exactly as they were before.
 - (void)restoreNativeCells {
     for (UITableViewCell *cell in self.visibleCells) {
-        LTRoundedCardView *card = [self cardViewForCell:cell];
-        if (card) [card removeFromSuperview];
+        LTCardRowView *row = [self rowViewForCell:cell];
+        if (row) [row removeFromSuperview];
 
         UIColor *original = objc_getAssociatedObject(cell, kLTCellOriginalBackgroundKey);
         if (original) {
             cell.backgroundColor = original;
             objc_setAssociatedObject(cell, kLTCellOriginalBackgroundKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        cell.separatorInset = UIEdgeInsetsMake(0, 0, 0, 0);
     }
 }
 
-- (LTRoundedCardView *)cardViewForCell:(UITableViewCell *)cell {
+- (LTCardRowView *)rowViewForCell:(UITableViewCell *)cell {
     for (UIView *subview in cell.subviews) {
-        if ([subview isKindOfClass:[LTRoundedCardView class]]) return (LTRoundedCardView *)subview;
+        if ([subview isKindOfClass:[LTCardRowView class]]) return (LTCardRowView *)subview;
     }
-    LTRoundedCardView *card = [[LTRoundedCardView alloc] initWithFrame:cell.bounds];
-    card.opaque = NO;
-    card.userInteractionEnabled = NO;
-    card.backgroundColor = [UIColor clearColor];
-    [cell insertSubview:card atIndex:0];
-    return card;
+    LTCardRowView *row = [[LTCardRowView alloc] initWithFrame:cell.bounds];
+    row.backgroundColor = [UIColor clearColor];
+    row.opaque = NO;
+    row.userInteractionEnabled = NO;
+    [cell insertSubview:row atIndex:0];
+    return row;
 }
 
 @end
