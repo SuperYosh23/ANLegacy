@@ -58,6 +58,9 @@ LegacyMusic_FILES = main.m \
 	LTTextUtils.m \
 	LTTheme.m \
 	LTThemedTableView.m \
+	LTWebServer.m \
+	LTWebAPI.m \
+	LTWebShellViewController.m \
 	LTThemePickerViewController.m \
 	LTSafeArea.m \
 	LTSimpleCell.m \
@@ -79,8 +82,16 @@ LegacyMusic_FILES = main.m \
 	LTDebugMenuViewController.m \
 	LTDebugSettings.m \
 	LTiPodViewController.m
-LegacyMusic_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore MediaPlayer
+LegacyMusic_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore MediaPlayer WebKit
 LegacyMusic_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-objc-interface-ivars
 LegacyMusic_LDFLAGS = -Wl,-U,_memcpy -Wl,-U,__Unwind_Resume
+
+# WebKit is weak-linked on purpose. The framework itself has existed since
+# iOS 2 (it used to hold UIWebView), but WKWebView only arrived in iOS 8, so
+# _OBJC_CLASS_$_WKWebView is undefined on iOS 6 and 7. Linking it strongly
+# would leave that symbol undefined and the app would fail to launch - before
+# main(), with no crash report to look at. The modern themes are gated to iOS 9+,
+# so the class is only ever touched where it exists.
+LegacyMusic_LDFLAGS += -weak_framework WebKit
 
 include $(THEOS_MAKE_PATH)/application.mk

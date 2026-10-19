@@ -11,6 +11,7 @@
 #import "LTGraphics.h"
 #import "LTDebugSettings.h"
 #import "LTiPodViewController.h"
+#import "LTWebShellViewController.h"
 #import "LTOneHandedMode.h"
 #import "LTAppIcon.h"
 #import "LTLog.h"
@@ -74,7 +75,7 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     if ([LTiPodViewController isEnabled]) {
         self.window.rootViewController = [[LTiPodViewController alloc] init];
     } else {
-        self.window.rootViewController = [LTAppDelegate standardRootViewController];
+        self.window.rootViewController = [LTAppDelegate rootViewControllerForTheme];
     }
     [self.window makeKeyAndVisible];
     [LTAppDelegate applyDisplayModeAnimated:NO];
@@ -84,6 +85,24 @@ static void LTUncaughtExceptionHandler(NSException *e) {
                                                  name:LTThemeDidChangeNotification
                                                object:nil];
     return YES;
+}
+
+// The root for the selected theme.
+//
+// Native is the app as it has always been. The modern pair are served by a web
+// view running the desktop app's UI, which is why the modern themes are gated
+// to devices that can run one.
+//
+// iPod mode is not a theme and is handled by the caller, not here: it has its
+// own chrome and deliberately does not follow the theme.
++ (UIViewController *)rootViewControllerForTheme {
+    LTThemeStyle theme = [LTTheme currentTheme];
+    if (theme != LTThemeStyleNative && [LTTheme supportsModernThemes]) {
+        LTWebShellViewController *shell = [[LTWebShellViewController alloc] init];
+        shell.darkAppearance = (theme == LTThemeStyleModernDark);
+        return shell;
+    }
+    return [LTAppDelegate standardRootViewController];
 }
 
 // Rebuilds the UI so every screen picks up the new theme at once.
@@ -97,7 +116,7 @@ static void LTUncaughtExceptionHandler(NSException *e) {
 // follow the theme.
 - (void)themeDidChange:(NSNotification *)notification {
     if ([LTiPodViewController isEnabled]) return;
-    UIViewController *root = [LTAppDelegate standardRootViewController];
+    UIViewController *root = [LTAppDelegate rootViewControllerForTheme];
     self.window.rootViewController = root;
     [self.window makeKeyAndVisible];
     [LTAppDelegate applyDisplayModeAnimated:NO];

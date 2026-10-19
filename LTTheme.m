@@ -28,6 +28,21 @@ static BOOL LTIsDarkCacheValid = NO;
     [[NSNotificationCenter defaultCenter] postNotificationName:LTThemeDidChangeNotification object:nil];
 }
 
++ (BOOL)supportsModernThemes {
+    // iOS 9 is the first with a WKWebView worth using. The version is read
+    // from the device rather than the SDK, since this app runs on far older
+    // systems than it compiles against.
+    NSInteger major = [[[UIDevice currentDevice] systemVersion] integerValue];
+    if (major < 9) return NO;
+
+    // An iPhone 5 or later: 568pt of height is the 4" screen, and anything
+    // shorter is too cramped for the desktop layout.
+    CGRect screen = [[UIScreen mainScreen] bounds];
+    if (screen.size.height < 568.0f && screen.size.width < 568.0f) return NO;
+
+    return YES;
+}
+
 + (NSString *)nameForTheme:(LTThemeStyle)theme {
     switch (theme) {
         case LTThemeStyleModernLight: return @"Modern Light";

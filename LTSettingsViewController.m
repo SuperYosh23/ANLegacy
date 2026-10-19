@@ -463,12 +463,15 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
 - (NSInteger)appearanceRowCount {
     NSInteger count = [LTOneHandedMode isSupported] ? 6 : 5;
     if ([LTAppIcon isPickerSupported]) count += 1;
-    count += 1;  // Theme
+    // The theme row only exists where a modern theme can actually run.
+    if ([LTTheme supportsModernThemes]) count += 1;
     return count;
 }
 
-// Index of the theme row, always last.
+// Index of the theme row, when there is one. -1 otherwise, which never matches
+// a real row.
 - (NSInteger)themeRowIndex {
+    if (![LTTheme supportsModernThemes]) return -1;
     return [self appearanceRowCount] - 1;
 }
 

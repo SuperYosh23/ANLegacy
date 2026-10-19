@@ -1,0 +1,103 @@
+#import "LTWebShellViewController.h"
+#import "LTWebServer.h"
+#import "LTWebAPI.h"
+#import "LTTheme.h"
+#import "LTLog.h"
+
+// WebKit's API is declared by hand - see LTWebKitShim.h for why the SDK's
+// headers cannot be imported.
+#import "LTWebKitShim.h"
+
+// The port the embedded server listens on. Matches the desktop backend's port
+// so the same bundle works in both places.
+static const NSInteger kLTWebPort = 3614;
+
+@interface LTWebShellViewController ()
+@property (nonatomic, strong) LTWebServer *server;
+@property (nonatomic, strong) WKWebView *webView;
+@property (nonatomic, strong) LTWebAPI *api;
+@end
+
+@implementation LTWebShellViewController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor blackColor];
+
+    self.api = [[LTWebAPI alloc] init];
+
+    // Serve the bundled web app.
+    NSString *root = [[NSBundle mainBundle] pathForResource:@"webapp" ofType:nil];
+    if (!root) {
+        // The bundle resource is missing; say so rather than showing a blank
+        // screen, because a blank screen gives no clue what went wrong.
+        UILabel *label = [[UILabel alloc] initWithFrame:self.view.bounds];
+        label.text = @"Web app missing from bundle";
+        label.textAlignment = NSTextAlignmentCenter;
+        label.textColor = [UIColor whiteColor];
+        label.numberOfLines = 0;
+        label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self.view addSubview:label];
+        return;
+    }
+
+    self.server = [[LTWebServer alloc] init];
+    self.server.staticRoot = root;
+    self.server.api = self.api;
+    if (![self.server startOnPort:kLTWebPort]) {
+        LTLog(@"WEB shell could not start server");
+    }
+
+    WKWebViewConfiguration *config = [[WKWebViewConfiguration alloc] init];
+    // Media playback without a user gesture is blocked by default, and the
+    // player starts a track as soon as it is chosen.
+    config.allowsInlineMediaPlayback = YES;
+    // iOS 10 and later only; setting it on iOS 9 would be an unrecognised
+    // selector.
+    SEL selector = @selector(setMediaTypesRequiringUserActionForPlayback:);
+    if ([config respondsToSelector:selector]) {
+        config.mediaTypesRequiringUserActionForPlayback = LTWKAudiovisualMediaTypeNone;
+    }
+
+    self.webView = [[WKWebView alloc] initWithFrame:self.view.bounds configuration:config];
+    self.webView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.webView.backgroundColor = [UIColor blackColor];
+    self.webView.scrollView.bounces = NO;
+    [self.view addSubview:self.webView];
+
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%ld/", (long)kLTWebPort]];
+    NSURLRequest *request = [NSURLRequest requestWithURL:url];
+    [self.webView loadRequest:request];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self applyAppearance];
+}
+
+// The web app picks its palette from a data-theme attribute on the root
+// element, and the desktop app already supports both. Applying it here rather
+// than in the web app's own settings means the native theme picker and the web
+// app's own preference cannot disagree.
+- (void)applyAppearance {
+    if (!self.webView) return;
+    NSString *js = self.darkAppearance
+        ? @"document.documentElement.removeAttribute('data-theme');"
+        : @"document.documentElement.setAttribute('data-theme','light');";
+    [self.webView evaluateJavaScript:js completionHandler:nil];
+}
+
+- (void)setDarkAppearance:(BOOL)darkAppearance {
+    _darkAppearance = darkAppearance;
+    [self applyAppearance];
+}
+
+- (BOOL)prefersStatusBarHidden {
+    return YES;
+}
+
+- (void)dealloc {
+    [self.server stop];
+}
+
+@end

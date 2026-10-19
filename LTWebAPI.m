@@ -1,0 +1,392 @@
+#import "LTWebAPI.h"
+#import "LTYouTubeClient.h"
+#import "LTModel.h"
+#import "LTPlaylistStore.h"
+#import "LTLog.h"
+
+@implementation LTWebAPI
+
+#pragma mark - Shapes
+
+// The shape the web app's toSong() expects.
++ (NSDictionary *)dictionaryForTrack:(LTTrack *)track {
+    NSMutableArray *artists = [NSMutableArray array];
+    if (track.artist.length) {
+        [artists addObject:@{@"name": track.artist, @"id": @""}];
+    }
+    NSMutableArray *thumbnails = [NSMutableArray array];
+    NSString *thumb = track.thumbnailURL;
+    if (thumb.length) [thumbnails addObject:@{@"url": thumb}];
+
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    out[@"videoId"] = track.videoId ?: @"";
+    out[@"title"] = track.title ?: @"";
+    out[@"artists"] = artists;
+    out[@"channelTitle"] = track.artist ?: @"";
+    out[@"channelId"] = @"";
+    out[@"thumbnails"] = thumbnails;
+    out[@"duration_seconds"] = @(track.duration);
+    out[@"album"] = @{@"name": track.album ?: @"", @"id": @""};
+    return out;
+}
+
++ (NSDictionary *)dictionaryForBrowseItem:(LTBrowseItem *)item {
+    NSMutableArray *artists = [NSMutableArray array];
+    if (item.subtitle.length) [artists addObject:@{@"name": item.subtitle, @"id": @""}];
+    NSMutableArray *thumbnails = [NSMutableArray array];
+    if (item.thumbnailURL.length) [thumbnails addObject:@{@"url": item.thumbnailURL}];
+
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    out[@"type"] = @"album";
+    out[@"browseId"] = item.browseId ?: @"";
+    out[@"playlistId"] = item.browseId ?: @"";
+    out[@"title"] = item.title ?: @"";
+    out[@"artist"] = item.subtitle ?: @"";
+    out[@"channelTitle"] = item.subtitle ?: @"";
+    out[@"channelId"] = @"";
+    out[@"thumbnails"] = thumbnails;
+    out[@"itemCount"] = @(0);
+    out[@"trackCount"] = @(0);
+    out[@"year"] = @"";
+    return out;
+}
+
+#pragma mark - Dispatch
+
+- (NSData *)handleMethod:(NSString *)method
+                    path:(NSString *)path
+                   query:(NSString *)query
+                    body:(NSData *)body
+                  status:(NSInteger *)status {
+    NSInteger code = 200;
+    NSDictionary *payload = nil;
+    NSArray *items = nil;
+
+    NSString *tail = [path hasPrefix:@"/api/"] ? [path substringFromIndex:5] : path;
+    NSString *head = [[tail componentsSeparatedByString:@"/"] firstObject];
+    NSString *rest = @"";
+    NSArray *segments = [tail componentsSeparatedByString:@"/"];
+    if (segments.count > 1) {
+        rest = [[segments subarrayWithRange:NSMakeRange(1, segments.count - 1)] componentsJoinedByString:@"/"];
+    }
+
+    NSDictionary *params = [self parseQuery:query];
+
+    if ([head isEqualToString:@"search"]) {
+        NSString *kind = [segments count] > 1 ? [segments objectAtIndex:1] : @"songs";
+        NSString *q = [params objectForKey:@"q"] ?: @"";
+        NSInteger limit = [[params objectForKey:@"limit"] integerValue];
+        if (limit <= 0) limit = 20;
+        items = [self search:q kind:kind limit:limit];
+        payload = @{@"results": items ?: @[]};
+    } else if ([head isEqualToString:@"artist"]) {
+        // Artist search, as opposed to /api/artist/<id> which is one artist's
+        // page. The two share a prefix, so the browse form is distinguished by
+        // having an id after it.
+        if (rest.length) {
+            payload = [self artistForBrowseId:rest];
+        } else {
+            NSString *q = [params objectForKey:@"q"] ?: @"";
+            NSInteger limit = [[params objectForKey:@"limit"] integerValue];
+            if (limit <= 0) limit = 10;
+            payload = @{@"results": [self search:q kind:@"artists" limit:limit] ?: @[]};
+        }
+    } else if ([head isEqualToString:@"album"]) {
+        if (rest.length) {
+            payload = [self albumForBrowseId:rest];
+        } else {
+            NSString *q = [params objectForKey:@"q"] ?: @"";
+            NSInteger limit = [[params objectForKey:@"limit"] integerValue];
+            if (limit <= 0) limit = 10;
+            payload = @{@"results": [self search:q kind:@"albums" limit:limit] ?: @[]};
+        }
+    } else if ([head isEqualToString:@"artist"]) {
+        payload = [self artistForBrowseId:rest];
+    } else if ([head isEqualToString:@"playlist"]) {
+        payload = [self playlistForBrowseId:rest];
+    } else if ([head isEqualToString:@"song"]) {
+        payload = [self songForVideoId:rest];
+    } else if ([head isEqualToString:@"lyrics"]) {
+        if ([rest hasPrefix:@"check/"]) {
+            NSString *videoId = [rest substringFromIndex:6];
+            payload = @{@"available": @([self hasLyricsForVideoId:videoId])};
+        } else {
+            payload = [self lyricsForVideoId:rest];
+            if (![payload isKindOfClass:[NSDictionary class]] || [payload objectForKey:@"error"]) code = 404;
+        }
+    } else if ([head isEqualToString:@"audio"]) {
+        payload = [self audioForVideoId:rest];
+        if (![payload isKindOfClass:[NSDictionary class]]) code = 404;
+    } else if ([head isEqualToString:@"albumart"]) {
+        // Best-effort: the desktop app asks Deezer for cover art by title and
+        // artist. The phone already has artwork for most tracks it knows, but
+        // it has no equivalent service, so this answers with nothing rather
+        // than failing the request.
+        payload = @{@"url": [NSNull null]};
+    } else if ([head isEqualToString:@"recommendations"]) {
+        // Not implemented on the phone. An empty list lets the UI render
+        // without the section rather than erroring out.
+        payload = @{@"tracks": @[]};
+    } else if ([head isEqualToString:@"download"]) {
+        payload = @{@"status": @"unsupported", @"message": @"Downloading is only available in the native app."};
+    } else if ([head isEqualToString:@"local"]) {
+        if ([rest isEqualToString:@"playlists"]) {
+            payload = @{@"playlists": [self localPlaylists]};
+        } else if ([rest isEqualToString:@"library"]) {
+            payload = @{@"tracks": [self localLibrary]};
+        } else {
+            code = 404;
+            payload = @{@"error": @"unknown local route"};
+        }
+    } else {
+        code = 404;
+        payload = @{@"error": @"unknown route"};
+    }
+
+    if (status) *status = code;
+
+    if (!payload) {
+        payload = @{@"error": @"failed"};
+        if (status) *status = 500;
+    }
+    NSData *json = [NSJSONSerialization dataWithJSONObject:payload options:0 error:NULL];
+    return json ?: [NSData data];
+}
+
+#pragma mark - Routes
+
+- (NSArray *)search:(NSString *)query kind:(NSString *)kind limit:(NSInteger)limit {
+    if (!query.length) return @[];
+
+    // The web app asks for "songs" and "albums"; the iOS client uses the same
+    // type names.
+    __block NSArray *results = @[];
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [[LTYouTubeClient sharedClient] searchWithQuery:query type:kind completion:^(NSArray *items, NSError *error) {
+        NSMutableArray *mapped = [NSMutableArray array];
+        for (id item in items) {
+            if ([item isKindOfClass:[LTTrack class]]) {
+                [mapped addObject:[LTWebAPI dictionaryForTrack:(LTTrack *)item]];
+            } else if ([item isKindOfClass:[LTBrowseItem class]]) {
+                [mapped addObject:[LTWebAPI dictionaryForBrowseItem:(LTBrowseItem *)item]];
+            }
+            if ((NSInteger)mapped.count >= limit) break;
+        }
+        results = mapped;
+        dispatch_semaphore_signal(done);
+    }];
+    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC)));
+    return results;
+}
+
+- (NSDictionary *)albumForBrowseId:(NSString *)browseId {
+    if (!browseId.length) return @{@"error": @"missing browse id"};
+    __block NSDictionary *out = nil;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [[LTYouTubeClient sharedClient] browseAlbum:browseId completion:^(NSDictionary *info, NSArray *tracks, NSError *error) {
+        if (error) {
+            out = @{@"error": error.localizedDescription ?: @"failed"};
+        } else {
+            NSMutableArray *trackDicts = [NSMutableArray array];
+            for (LTTrack *track in tracks) {
+                NSMutableDictionary *d = [[LTWebAPI dictionaryForTrack:track] mutableCopy];
+                d[@"album"] = @{@"name": info[@"title"] ?: track.album ?: @"", @"id": browseId};
+                [trackDicts addObject:d];
+            }
+            NSMutableArray *thumbnails = [NSMutableArray array];
+            NSString *thumb = info[@"thumbnail"];
+            if (thumb.length) [thumbnails addObject:@{@"url": thumb}];
+            out = @{
+                @"title": info[@"title"] ?: @"",
+                @"artists": @[@{@"name": info[@"subtitle"] ?: @"", @"id": @""}],
+                @"year": info[@"year"] ?: @"",
+                @"thumbnails": thumbnails,
+                @"tracks": trackDicts,
+            };
+        }
+        dispatch_semaphore_signal(done);
+    }];
+    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC)));
+    return out ?: @{@"error": @"timeout"};
+}
+
+- (NSDictionary *)artistForBrowseId:(NSString *)browseId {
+    if (!browseId.length) return @{@"error": @"missing browse id"};
+    __block NSDictionary *out = nil;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [[LTYouTubeClient sharedClient] browseArtist:browseId
+                                         completion:^(NSDictionary *info, NSArray *topSongs, NSArray *allSongs, NSArray *albums, NSError *error) {
+        if (error) {
+            out = @{@"error": error.localizedDescription ?: @"failed"};
+        } else {
+            NSMutableArray *trackDicts = [NSMutableArray array];
+            for (LTTrack *track in allSongs.count ? allSongs : topSongs) {
+                [trackDicts addObject:[LTWebAPI dictionaryForTrack:track]];
+            }
+            NSMutableArray *albumDicts = [NSMutableArray array];
+            for (LTBrowseItem *album in albums) {
+                [albumDicts addObject:[LTWebAPI dictionaryForBrowseItem:album]];
+            }
+            NSMutableArray *thumbnails = [NSMutableArray array];
+            NSString *thumb = info[@"thumbnail"];
+            if (thumb.length) [thumbnails addObject:@{@"url": thumb}];
+            out = @{
+                @"title": info[@"title"] ?: @"",
+                @"artists": @[@{@"name": info[@"title"] ?: @"", @"id": browseId}],
+                @"thumbnails": thumbnails,
+                @"tracks": trackDicts,
+                @"albums": albumDicts,
+            };
+        }
+        dispatch_semaphore_signal(done);
+    } avatarURL:nil];
+    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC)));
+    return out ?: @{@"error": @"timeout"};
+}
+
+- (NSDictionary *)playlistForBrowseId:(NSString *)browseId {
+    if (!browseId.length) return @{@"error": @"missing playlist id"};
+    __block NSDictionary *out = nil;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [[LTYouTubeClient sharedClient] browsePlaylist:browseId completion:^(NSDictionary *info, NSArray *tracks, NSError *error) {
+        if (error) {
+            out = @{@"error": error.localizedDescription ?: @"failed"};
+        } else {
+            NSMutableArray *trackDicts = [NSMutableArray array];
+            for (LTTrack *track in tracks) {
+                [trackDicts addObject:[LTWebAPI dictionaryForTrack:track]];
+            }
+            NSMutableArray *thumbnails = [NSMutableArray array];
+            NSString *thumb = info[@"thumbnail"];
+            if (thumb.length) [thumbnails addObject:@{@"url": thumb}];
+            out = @{
+                @"title": info[@"title"] ?: @"",
+                @"owner": @{@"name": info[@"subtitle"] ?: @""},
+                @"thumbnails": thumbnails,
+                @"trackCount": @(tracks.count),
+                @"tracks": trackDicts,
+            };
+        }
+        dispatch_semaphore_signal(done);
+    }];
+    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC)));
+    return out ?: @{@"error": @"timeout"};
+}
+
+- (NSDictionary *)songForVideoId:(NSString *)videoId {
+    if (!videoId.length) return @{@"error": @"missing video id"};
+    __block NSDictionary *out = nil;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [[LTYouTubeClient sharedClient] fetchVideoGeneralInfoForVideoId:videoId completion:^(NSDictionary *info, NSError *error) {
+        if (error) {
+            out = @{@"error": error.localizedDescription ?: @"failed"};
+        } else {
+            NSMutableArray *thumbnails = [NSMutableArray array];
+            out = @{
+                @"videoDetails": @{
+                    @"videoId": videoId,
+                    @"title": info[@"title"] ?: @"",
+                    @"author": info[@"uploader"] ?: @"",
+                    @"channelId": info[@"channelId"] ?: @"",
+                    @"lengthSeconds": @((int)([info[@"durationSeconds"] doubleValue])),
+                    @"shortDescription": @"",
+                    @"thumbnail": @{@"thumbnails": thumbnails},
+                },
+                @"microformat": @{},
+            };
+        }
+        dispatch_semaphore_signal(done);
+    }];
+    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC)));
+    return out ?: @{@"error": @"timeout"};
+}
+
+- (BOOL)hasLyricsForVideoId:(NSString *)videoId {
+    __block BOOL available = NO;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [[LTYouTubeClient sharedClient] fetchTimedLyricsForVideoId:videoId completion:^(NSDictionary *result, NSError *error) {
+        available = (result != nil && [result count] > 0);
+        dispatch_semaphore_signal(done);
+    }];
+    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20 * NSEC_PER_SEC)));
+    return available;
+}
+
+- (NSDictionary *)lyricsForVideoId:(NSString *)videoId {
+    __block NSDictionary *out = nil;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [[LTYouTubeClient sharedClient] fetchTimedLyricsForVideoId:videoId completion:^(NSDictionary *result, NSError *error) {
+        out = result;
+        dispatch_semaphore_signal(done);
+    }];
+    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20 * NSEC_PER_SEC)));
+    if (![out isKindOfClass:[NSDictionary class]]) return @{@"error": @"no lyrics available"};
+    return out;
+}
+
+- (NSDictionary *)audioForVideoId:(NSString *)videoId {
+    if (!videoId.length) return @{@"error": @"missing video id"};
+    __block NSDictionary *out = nil;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [[LTYouTubeClient sharedClient] streamURLForVideo:videoId completion:^(NSString *streamURL, BOOL muxed, NSInteger bitrate, NSError *error) {
+        if (streamURL.length) {
+            out = @{@"url": streamURL, @"title": @"", @"duration": @(0)};
+        } else {
+            out = @{@"error": error.localizedDescription ?: @"No audio stream found"};
+        }
+        dispatch_semaphore_signal(done);
+    }];
+    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC)));
+    return out ?: @{@"error": @"timeout"};
+}
+
+#pragma mark - Local content
+
+- (NSArray *)localPlaylists {
+    NSMutableArray *out = [NSMutableArray array];
+    for (LTLocalPlaylist *playlist in [[LTPlaylistStore sharedStore] playlists]) {
+        NSMutableArray *tracks = [NSMutableArray array];
+        for (LTTrack *track in playlist.tracks) {
+            [tracks addObject:[LTWebAPI dictionaryForTrack:track]];
+        }
+        NSMutableArray *thumbnails = [NSMutableArray array];
+        if (playlist.coverPath.length) {
+            [thumbnails addObject:@{@"url": [NSString stringWithFormat:@"file://%@", playlist.coverPath]}];
+        }
+        [out addObject:@{
+            @"id": playlist.identifier ?: @"",
+            @"name": playlist.name ?: @"",
+            @"cover": [thumbnails firstObject] ?: [NSNull null],
+            @"tracks": tracks,
+        }];
+    }
+    return out;
+}
+
+- (NSArray *)localLibrary {
+    NSMutableArray *out = [NSMutableArray array];
+    for (LTTrack *track in [[LTPlaylistStore sharedStore] libraryTracks]) {
+        [out addObject:[LTWebAPI dictionaryForTrack:track]];
+    }
+    return out;
+}
+
+#pragma mark - Helpers
+
+- (NSDictionary *)parseQuery:(NSString *)query {
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    if (!query.length) return out;
+    for (NSString *pair in [query componentsSeparatedByString:@"&"]) {
+        NSRange eq = [pair rangeOfString:@"="];
+        if (eq.location == NSNotFound) continue;
+        NSString *key = [pair substringToIndex:eq.location];
+        NSString *value = [pair substringFromIndex:eq.location + 1];
+        // The server already percent-decodes the whole query string; values can
+        // still carry a '+' meaning a space.
+        value = [value stringByReplacingOccurrencesOfString:@"+" withString:@" "];
+        [out setObject:value forKey:key];
+    }
+    return out;
+}
+
+@end

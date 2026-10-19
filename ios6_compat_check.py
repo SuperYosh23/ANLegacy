@@ -150,6 +150,72 @@ def check_source(verbose=True):
     return violations
 
 
+# Frameworks that only exist from a later iOS, paired with the class symbols
+# that come from them. Referencing one of these classes without weak-linking its
+# framework makes dyld fail to launch on the old OS - before main(), so there is
+# no crash report and no log, only a device that will not open the app.
+#
+# WebKit is the one that bites: it has existed since iOS 2 (UIWebView), so the
+# framework is always present, but WKWebView only arrived in iOS 8. Linking
+# WebKit strongly and mentioning WKWebView leaves _OBJC_CLASS_$_WKWebView
+# undefined and the app dies at launch on iOS 6 and 7.
+WEAK_FRAMEWORK_CLASSES = {
+    "_OBJC_CLASS_$_WKWebView": "WebKit",
+    "_OBJC_CLASS_$_WKWebViewConfiguration": "WebKit",
+    "_OBJC_CLASS_$_WKUserContentController": "WebKit",
+    "_OBJC_CLASS_$_WKScriptMessage": "WebKit",
+    "_OBJC_CLASS_$_WKWebViewPreferences": "WebKit",
+}
+
+
+def check_weak_linking(binary, otool=None):
+    """Return list of (symbol, why) for newer-OS classes in strongly linked frameworks."""
+    import subprocess
+    if otool is None:
+        otool = str(ROOT.parent / "theos/toolchain/linux/iphone/bin/otool")
+    try:
+        out = subprocess.run([otool, "-l", str(binary)],
+                             capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+
+    # Collect the frameworks that are loaded WEAKLY and the ones loaded
+    # strongly. A weak load is the load command LC_LOAD_WEAK_DYLIB.
+    weak = set()
+    strong = set()
+    current = None
+    for line in out.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("cmd LC_LOAD_WEAK_DYLIB"):
+            current = "weak"
+            continue
+        if stripped.startswith("cmd LC_LOAD_DYLIB"):
+            current = "strong"
+            continue
+        if current and "name " in stripped:
+            name = stripped.split("name ", 1)[1].strip().strip("()")
+            (weak if current == "weak" else strong).add(name)
+            current = None
+
+    try:
+        nm_out = subprocess.run(
+            [str(ROOT.parent / "theos/toolchain/linux/iphone/bin/nm"), "-u", str(binary)],
+            capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    undef = {line.split()[-1] for line in nm_out.splitlines() if line.split()}
+
+    bad = []
+    for symbol, framework in WEAK_FRAMEWORK_CLASSES.items():
+        if symbol not in undef:
+            continue
+        if framework in weak:
+            continue
+        if framework in strong:
+            bad.append((symbol, f"{framework} is linked strongly; add -weak_framework {framework}"))
+    return bad
+
+
 def check_symbols(binary, nm=None):
     """Return list of (symbol, why) for denied symbols present in `binary`."""
     import subprocess
@@ -185,6 +251,14 @@ def main():
                 print(f"  {s}: {why}")
             return 1
         print("armv7 symbol scan: OK")
+
+        weak_bad = check_weak_linking(armv7)
+        if weak_bad:
+            print("FAIL: framework linked strongly but only used by a newer OS:")
+            for s, why in weak_bad:
+                print(f"  {s}: {why}")
+            return 1
+        print("weak-linking scan: OK")
     else:
         print("armv7 slice not built yet; skipping symbol scan")
 
