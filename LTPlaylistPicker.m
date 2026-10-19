@@ -185,11 +185,15 @@ static LTPlaylistPicker *activePicker = nil;
     [row addTarget:self action:@selector(rowTapped:) forControlEvents:UIControlEventTouchUpInside];
     objc_setAssociatedObject(row, "block", block, OBJC_ASSOCIATION_COPY_NONATOMIC);
 
-    // The cover, in a rounded square at the row's leading edge.
+    // The cover, in a rounded square at the row's leading edge. It goes on the
+    // row rather than on the scroll view: added to the scroll view, its
+    // row-relative frame put every playlist's cover in the same place, piled
+    // on top of each other.
     CGFloat coverSize = 40.0f;
     CGFloat coverX = 16.0f;
     CGFloat coverY = (rowHeight - coverSize) / 2.0f;
     UIView *coverBox = [[UIView alloc] initWithFrame:CGRectMake(coverX, coverY, coverSize, coverSize)];
+    coverBox.userInteractionEnabled = NO;
     coverBox.backgroundColor = [LTTheme fill];
     coverBox.layer.cornerRadius = 10.0f;
     coverBox.clipsToBounds = YES;
@@ -205,7 +209,7 @@ static LTPlaylistPicker *activePicker = nil;
         note.contentMode = UIViewContentModeScaleAspectFit;
         [coverBox addSubview:note];
     }
-    [self.rowsView addSubview:coverBox];
+    [row addSubview:coverBox];
 
     // The title and its detail line, to the right of the cover.
     CGFloat textX = coverX + coverSize + 12.0f;
@@ -216,7 +220,7 @@ static LTPlaylistPicker *activePicker = nil;
     name.textColor = accent ? [LTTheme accent] : [LTTheme text];
     name.backgroundColor = [UIColor clearColor];
     name.lineBreakMode = NSLineBreakByTruncatingTail;
-    [self.rowsView addSubview:name];
+    [row addSubview:name];
 
     if (subtitle.length) {
         UILabel *detail = [[UILabel alloc] initWithFrame:CGRectMake(textX, 31, textW, 16)];
@@ -225,7 +229,7 @@ static LTPlaylistPicker *activePicker = nil;
         detail.textColor = [LTTheme secondaryText];
         detail.backgroundColor = [UIColor clearColor];
         detail.lineBreakMode = NSLineBreakByTruncatingTail;
-        [self.rowsView addSubview:detail];
+        [row addSubview:detail];
     }
 
     // The row's own title is hidden; the label above draws it in our position.
@@ -233,6 +237,7 @@ static LTPlaylistPicker *activePicker = nil;
 
     UIView *line = [[UIView alloc] initWithFrame:CGRectMake(textX, rowHeight - 0.5f, width - textX - 8.0f, 0.5f)];
     line.backgroundColor = [LTTheme separator];
+    line.userInteractionEnabled = NO;
     [self.rowsView addSubview:line];
     [self.rowsView addSubview:row];
     return y + rowHeight;

@@ -236,7 +236,12 @@ static const void *kLTCellAccessoryTypeKey = &kLTCellAccessoryTypeKey;
         // separator's start past the cell's right edge, so it is not drawn.
         // (Insetting both sides by the width overflows and is clamped, which
         // does not work.)
-        cell.separatorInset = UIEdgeInsetsMake(0, CGRectGetWidth(cell.bounds), 0, 0);
+        //
+        // -separatorInset arrived in iOS 7 and the 3GS runs 6.1.6, where
+        // sending it is an unrecognised selector and a crash on launch.
+        if ([cell respondsToSelector:@selector(setSeparatorInset:)]) {
+            cell.separatorInset = UIEdgeInsetsMake(0, CGRectGetWidth(cell.bounds), 0, 0);
+        }
 
         // And its disclosure indicator, which is drawn by the cell itself and
         // would otherwise sit on top of our row.
@@ -266,7 +271,9 @@ static const void *kLTCellAccessoryTypeKey = &kLTCellAccessoryTypeKey;
             objc_setAssociatedObject(cell, kLTCellOriginalBackgroundKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-        cell.separatorInset = UIEdgeInsetsMake(0, 0, 0, 0);
+        if ([cell respondsToSelector:@selector(setSeparatorInset:)]) {
+            cell.separatorInset = UIEdgeInsetsMake(0, 0, 0, 0);
+        }
 
         NSNumber *savedType = objc_getAssociatedObject(cell, kLTCellAccessoryTypeKey);
         if (savedType) {

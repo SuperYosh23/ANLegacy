@@ -29,17 +29,10 @@ static BOOL LTIsDarkCacheValid = NO;
 }
 
 + (BOOL)supportsModernThemes {
-    // iOS 9 is the first with a WKWebView worth using. The version is read
-    // from the device rather than the SDK, since this app runs on far older
-    // systems than it compiles against.
-    NSInteger major = [[[UIDevice currentDevice] systemVersion] integerValue];
-    if (major < 9) return NO;
-
-    // An iPhone 5 or later: 568pt of height is the 4" screen, and anything
-    // shorter is too cramped for the desktop layout.
-    CGRect screen = [[UIScreen mainScreen] bounds];
-    if (screen.size.height < 568.0f && screen.size.width < 568.0f) return NO;
-
+    // Every device can run the modern themes now. The things that used to
+    // hold it back were web view features, and the modern theme is drawn with
+    // UIKit rather than served as a web page, so there is no longer a web
+    // view in the way.
     return YES;
 }
 

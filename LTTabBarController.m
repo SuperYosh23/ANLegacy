@@ -399,7 +399,12 @@ static BOOL LTPhoneDockKeepsTabBarVisible(void) {
     if (view.bounds.size.width <= 0.0f || view.bounds.size.height <= 0.0f) return nil;
 
     UIGraphicsBeginImageContextWithOptions(view.bounds.size, YES, 0.0f);
-    [view drawViewHierarchyInRect:view.bounds afterScreenUpdates:NO];
+    if ([view respondsToSelector:@selector(drawViewHierarchyInRect:afterScreenUpdates:)]) {
+        [view drawViewHierarchyInRect:view.bounds afterScreenUpdates:NO];
+    } else {
+        // iOS 6 and earlier: the layer can still be rendered into the context.
+        [view.layer renderInContext:UIGraphicsGetCurrentContext()];
+    }
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
     if (!image) return nil;

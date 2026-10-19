@@ -22,10 +22,8 @@ extern NSString *const LTThemeDidChangeNotification;
 
 // Whether this device can run the modern themes.
 //
-// They are served by a web view, which needs iOS 9 (the first with a usable
-// WKWebView) and a screen big enough for the desktop layout - an iPhone 5 or
-// later. Older devices stay on the native app, which is the whole point of
-// shipping it.
+// Always true now: the modern theme is drawn with UIKit rather than served as
+// a web page, so there is nothing about the device that can rule it out.
 + (BOOL)supportsModernThemes;
 
 + (LTThemeStyle)currentTheme;
