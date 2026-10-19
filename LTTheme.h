@@ -63,6 +63,10 @@ extern NSString *const LTThemeDidChangeNotification;
 // to go through here.
 + (void)setTintColor:(UIColor *)color onView:(UIView *)view;
 
+// Sets a bar's background colour, where the platform has one. -barTintColor
+// is iOS 7, so it has to be checked.
++ (void)setBarTintColor:(UIColor *)color onBar:(UIView *)bar;
+
 // A colour scaled towards black (factor below 1) or towards white (above 1).
 // Used for the gradient stops, where an alpha cannot do the job: the stops have
 // to stay opaque or the card shows the background through them.

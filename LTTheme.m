@@ -1,6 +1,13 @@
 #import "LTTheme.h"
 #import <objc/runtime.h>
 
+// -barTintColor is declared by the SDK on the bar classes that have it
+// (UIToolbar, UINavigationBar), but not on UIView, so a helper that takes a
+// UIView cannot call it without a declaration of its own.
+@interface UIView (LTBarTintCompat)
+- (void)setBarTintColor:(UIColor *)color;
+@end
+
 @implementation LTTheme
 
 // UIUserInterfaceStyleDark. The enum is not in the SDKs this app compiles with,
@@ -171,6 +178,12 @@ static UIColor *LTRGB(int hex) {
     if (!view || !color) return;
     if (![view respondsToSelector:@selector(setTintColor:)]) return;
     [view setTintColor:color];
+}
+
++ (void)setBarTintColor:(UIColor *)color onBar:(UIView *)bar {
+    if (!bar || !color) return;
+    if (![bar respondsToSelector:@selector(setBarTintColor:)]) return;
+    [bar setBarTintColor:color];
 }
 
 + (UIColor *)shade:(UIColor *)color by:(CGFloat)factor {

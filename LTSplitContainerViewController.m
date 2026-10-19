@@ -288,7 +288,13 @@ typedef NS_ENUM(NSInteger, LTSidebarMode) {
     UIColor *selectedColor = [self accentColor];
 
     UIImage *normalIcon = [self sidebarIconImage:glyph tint:normalColor];
-    UIImage *templateIcon = [[self sidebarIconImage:glyph tint:selectedColor] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    UIImage *selectedIcon = [self sidebarIconImage:glyph tint:selectedColor];
+    // -imageWithRenderingMode: arrived in iOS 7. Without it the icon is
+    // already drawn in the accent colour, so it is used as it is.
+    UIImage *templateIcon = selectedIcon;
+    if ([selectedIcon respondsToSelector:@selector(imageWithRenderingMode:)]) {
+        templateIcon = [selectedIcon imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    }
     [button setImage:normalIcon forState:UIControlStateNormal];
     [button setImage:templateIcon forState:UIControlStateSelected];
     [LTTheme setTintColor:selectedColor onView:button.imageView];

@@ -30,7 +30,7 @@ static UIImage *LTNavFlatImage(CGSize size, UIColor *color) {
     // is behind it, drops a shadow, and draws its title in the system's own
     // typography, none of which can be recoloured.
     self.translucent = NO;
-    self.barTintColor = [LTTheme background];
+    [LTTheme setBarTintColor:[LTTheme background] onBar:self];
     [LTTheme setTintColor:[LTTheme accent] onView:self];
 
     [self setBackgroundImage:LTNavFlatImage(CGSizeMake(320.0f, 44.0f), [LTTheme background])

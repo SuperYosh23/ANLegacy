@@ -71,6 +71,7 @@ GUARDED_RULES = [
     # selector, which is a crash on launch rather than a missing feature - so
     # they are only allowed where the code checks first.
     (r"\.tintColor\s*=", "setTintColor:onView:"),
+    (r"\.barTintColor\s*=", "setBarTintColor:onBar:"),
     (r"\.separatorInset\s*=", "respondsToSelector:@selector(setSeparatorInset:)"),
     (r"drawViewHierarchyInRect:", "respondsToSelector:@selector(drawViewHierarchyInRect:afterScreenUpdates:)"),
     (r"\.layoutMargins\b", "respondsToSelector:@selector(setLayoutMargins:)"),
@@ -161,6 +162,26 @@ def check_source(verbose=True):
                             f"iOS 7+ API used without the {guard} guard"))
                         if verbose:
                             print(f"  {path.name}:{idx + 1}: {pattern} unguarded -> {shown[:60]}")
+
+    # The rules above are hand-written and only cover what has already been
+    # hit. This one is derived from the SDK, so it covers everything the SDK
+    # knows about rather than everything someone remembered to write down:
+    # every property and selector that does not exist on iOS 6, whether or not
+    # it has ever bitten us before.
+    try:
+        import ios6_api_derive
+        for path, lineno, kind, name, shown, guarded in ios6_api_derive.scan(verbose=False):
+            if guarded:
+                continue
+            violations.append((
+                path, lineno, f"{kind} {name}", shown,
+                f"iOS {ios6_api_derive.MIN_IOS}+ API used with no runtime check; "
+                f"on iOS 6 this is an unrecognised selector, which is a crash"))
+            if verbose:
+                print(f"  {path.name}:{lineno}: {kind} {name} unguarded -> {shown[:60]}")
+    except ImportError:
+        pass
+
     return violations
 
 

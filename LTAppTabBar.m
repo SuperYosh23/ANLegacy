@@ -26,7 +26,7 @@ static UIImage *LTBarFlatImage(CGSize size, UIColor *color) {
     if (![LTTheme isModern]) return;
 
     self.translucent = NO;
-    self.barTintColor = [LTTheme background];
+    [LTTheme setBarTintColor:[LTTheme background] onBar:self];
     // UITabBar exposes the background as a plain property, not the
     // setBackgroundImage:forBarMetrics: pair the navigation bar has.
     self.backgroundImage = LTBarFlatImage(CGSizeMake(320.0f, 49.0f), [LTTheme background]);
