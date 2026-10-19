@@ -27,10 +27,3 @@
 // selected item.
 @interface LTCardSegmented : UISegmentedControl
 @end
-
-// A chevron, drawn rather than the platform's disclosure triangle.
-@interface LTCardChevron : UIView
-
-@property (nonatomic, strong) UIColor *color;
-
-@end

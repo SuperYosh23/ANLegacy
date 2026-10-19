@@ -1,6 +1,5 @@
 #import "LTThemedTableView.h"
 #import "LTTheme.h"
-#import "LTCardControls.h"
 #import <objc/runtime.h>
 
 // Horizontal inset of a card from the edge of the table. Material 3 uses 16pt
@@ -25,7 +24,6 @@ static const CGFloat LTArtworkSize = 44.0f;
 @property (nonatomic, copy) NSString *subtitle;
 @property (nonatomic, strong) UIImage *artwork;
 @property (nonatomic, strong) UIImage *accessoryImage;
-@property (nonatomic, assign) BOOL showsChevron;
 @property (nonatomic, assign) BOOL selected;
 
 @end
@@ -49,11 +47,6 @@ static const CGFloat LTArtworkSize = 44.0f;
 
 - (void)setAccessoryImage:(UIImage *)accessoryImage {
     _accessoryImage = accessoryImage;
-    [self setNeedsDisplay];
-}
-
-- (void)setShowsChevron:(BOOL)showsChevron {
-    _showsChevron = showsChevron;
     [self setNeedsDisplay];
 }
 
@@ -97,15 +90,8 @@ static const CGFloat LTArtworkSize = 44.0f;
         textWidth = CGRectGetWidth(rect) - textX - pad;
     }
 
-    // The trailing accessory: a chevron, or the screen's own accessory image.
-    if (self.showsChevron) {
-        CGFloat size = 12.0f;
-        CGRect chevron = CGRectMake(CGRectGetWidth(rect) - pad - size,
-                                    (CGRectGetHeight(rect) - size) / 2.0f, size, size);
-        LTCardChevron *view = [[LTCardChevron alloc] initWithFrame:chevron];
-        view.color = self.selected ? [UIColor colorWithWhite:1.0f alpha:0.9f] : [LTTheme secondaryText];
-        [view drawRect:chevron];
-    } else if (self.accessoryImage) {
+    // The trailing accessory, if the screen set one.
+    if (self.accessoryImage) {
         CGFloat size = 22.0f;
         CGRect art = CGRectMake(CGRectGetWidth(rect) - pad - size,
                                 (CGRectGetHeight(rect) - size) / 2.0f, size, size);
@@ -151,6 +137,8 @@ static const CGFloat LTArtworkSize = 44.0f;
 // The cell's original background colour, kept so Native can put it back
 // untouched.
 static const void *kLTCellOriginalBackgroundKey = &kLTCellOriginalBackgroundKey;
+// The cell's own accessory type, so it can be put back.
+static const void *kLTCellAccessoryTypeKey = &kLTCellAccessoryTypeKey;
 
 @implementation LTThemedTableView
 
@@ -174,15 +162,10 @@ static const void *kLTCellOriginalBackgroundKey = &kLTCellOriginalBackgroundKey;
         row.subtitle = cell.detailTextLabel.text;
         row.artwork = cell.imageView.image;
         row.selected = cell.selected;
-        // The platform's disclosure indicator is a triangle; ours is a chevron.
-        row.showsChevron = (cell.accessoryType == UITableViewCellAccessoryDisclosureIndicator ||
-                            cell.accessoryType == UITableViewCellAccessoryDetailDisclosureButton);
-        if (!row.showsChevron) {
-            if ([cell.accessoryView isKindOfClass:[UIImageView class]]) {
-                row.accessoryImage = [(UIImageView *)cell.accessoryView image];
-            } else {
-                row.accessoryImage = nil;
-            }
+        if ([cell.accessoryView isKindOfClass:[UIImageView class]]) {
+            row.accessoryImage = [(UIImageView *)cell.accessoryView image];
+        } else {
+            row.accessoryImage = nil;
         }
         [row setNeedsDisplay];
 
@@ -214,7 +197,19 @@ static const void *kLTCellOriginalBackgroundKey = &kLTCellOriginalBackgroundKey;
         }
         cell.backgroundColor = [UIColor clearColor];
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
-        cell.separatorInset = UIEdgeInsetsMake(0, 0, 0, 0);
+
+        // The platform's separator line. Insetting it by the full width pushes
+        // it off the edge of the cell, which is the only way to hide it: there
+        // is no "no separator" setting.
+        cell.separatorInset = UIEdgeInsetsMake(0, CGRectGetWidth(cell.bounds), 0, CGRectGetWidth(cell.bounds));
+
+        // And its disclosure indicator, which is drawn by the cell itself and
+        // would otherwise sit on top of our row.
+        if (cell.accessoryType != UITableViewCellAccessoryNone) {
+            NSNumber *saved = [NSNumber numberWithInteger:cell.accessoryType];
+            objc_setAssociatedObject(cell, kLTCellAccessoryTypeKey, saved, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            cell.accessoryType = UITableViewCellAccessoryNone;
+        }
     }
 }
 
@@ -237,6 +232,12 @@ static const void *kLTCellOriginalBackgroundKey = &kLTCellOriginalBackgroundKey;
         }
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
         cell.separatorInset = UIEdgeInsetsMake(0, 0, 0, 0);
+
+        NSNumber *savedType = objc_getAssociatedObject(cell, kLTCellAccessoryTypeKey);
+        if (savedType) {
+            cell.accessoryType = (UITableViewCellAccessoryType)[savedType integerValue];
+            objc_setAssociatedObject(cell, kLTCellAccessoryTypeKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
     }
 }
 
