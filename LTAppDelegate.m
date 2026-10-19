@@ -174,6 +174,16 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     LTLog(@"ROOT tabs=%d selected=%d barItems=%d barFrame=%@",
           (int)tabs.viewControllers.count, (int)tabs.selectedIndex,
           (int)tabs.tabBar.items.count, NSStringFromCGRect(tabs.tabBar.frame));
+    // What is actually in the window, and what colour is behind the status bar.
+    for (UIView *sub in self.window.subviews) {
+        LTLog(@"ROOT  window subview=%@ frame=%@ bg=%@",
+              NSStringFromClass([sub class]), NSStringFromCGRect(sub.frame),
+              sub.backgroundColor ? [sub.backgroundColor description] : @"nil");
+    }
+    LTLog(@"ROOT window bg=%@ rootView bg=%@ statusBar=%@",
+          [self.window.backgroundColor description],
+          [root.view.backgroundColor description],
+          [[UIApplication sharedApplication] statusBarFrame]);
     for (UIViewController *child in tabs.viewControllers) {
         LTLog(@"ROOT  child=%@ view=%@", NSStringFromClass([child class]),
               child.view ? NSStringFromCGRect(child.view.frame) : @"nil");

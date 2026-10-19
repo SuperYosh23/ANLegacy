@@ -320,9 +320,15 @@ static BOOL sHasShownSwipeHint = NO;
 
     // Black to match the transport glyphs: they sit on the same white pill, so a
     // white icon here would be invisible.
-    self.airPlayButton = [self makeUtilityButtonWithImage:[LTLucideIcons iconNamed:@"airplay" size:20.0f color:[UIColor blackColor]]
+    // Matched to the transport glyphs: they sit on the same pill, so the icons
+    // have to contrast with it. Light on the dark theme, dark on the light one.
+    UIColor *glyphColor = [UIColor blackColor];
+    if ([LTTheme isModern]) {
+        glyphColor = [LTTheme isDark] ? [UIColor whiteColor] : [UIColor blackColor];
+    }
+    self.airPlayButton = [self makeUtilityButtonWithImage:[LTLucideIcons iconNamed:@"airplay" size:20.0f color:glyphColor]
                                                    action:@selector(airPlayTapped)];
-    self.playlistButton = [self makeUtilityButtonWithImage:[LTLucideIcons iconNamed:@"list-music" size:20.0f color:[UIColor blackColor]]
+    self.playlistButton = [self makeUtilityButtonWithImage:[LTLucideIcons iconNamed:@"list-music" size:20.0f color:glyphColor]
                                                     action:@selector(addToPlaylistTapped)];
     [self.mainPane addSubview:self.airPlayButton];
     [self.mainPane addSubview:self.playlistButton];
