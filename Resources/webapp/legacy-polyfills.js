@@ -16,6 +16,17 @@
 (function () {
   'use strict';
 
+  // --- globalThis ------------------------------------------------------------
+  // Safari only gained globalThis in 12.1, and the app's bundle refers to it
+  // directly - a bare reference to an identifier that does not exist is a
+  // ReferenceError, which kills the whole script and leaves the page blank.
+  //
+  // The typeof check is safe on an undeclared identifier: typeof never throws
+  // for an unknown name.
+  if (typeof globalThis === 'undefined') {
+    window.globalThis = window;
+  }
+
   // --- fetch -----------------------------------------------------------------
   // A small XMLHttpRequest-backed fetch. Only the parts the app uses are
   // supported: a URL, optional method, headers and body; the response is
