@@ -3,6 +3,7 @@
 #import <MediaPlayer/MediaPlayer.h>
 #import <sys/utsname.h>
 #import "LTPlayerViewController.h"
+#import "LTTheme.h"
 #import "LTPlayerController.h"
 #import "LTQueueViewController.h"
 #import "LTYouTubeClient.h"
@@ -297,6 +298,9 @@ static BOOL sHasShownSwipeHint = NO;
     // Sits under every transport key, so the glyphs stay crisp on top of it.
     self.transportBar = [[UIView alloc] initWithFrame:CGRectZero];
     self.transportBar.backgroundColor = [UIColor whiteColor];
+    // The pill and the glyphs sitting on it are one unit, so they change
+    // together: a dark surface needs light glyphs, a light one needs dark ones.
+    self.transportBar.tintColor = [LTTheme text];
     self.transportBar.userInteractionEnabled = NO; // taps go to the buttons
     self.transportBar.hidden = YES;
     [self.mainPane insertSubview:self.transportBar belowSubview:self.prevButton];
@@ -903,6 +907,8 @@ static BOOL sHasShownSwipeHint = NO;
     self.transportBar.frame = row;
     // Height/2 rounds the bar into a pill, so both ends are fully rounded.
     self.transportBar.layer.cornerRadius = row.size.height / 2.0f;
+    // The modern themes use a surface, the native one the white it always was.
+    self.transportBar.backgroundColor = [LTTheme isModern] ? [LTTheme cellBackground] : [UIColor whiteColor];
     self.transportBar.hidden = NO;
 }
 

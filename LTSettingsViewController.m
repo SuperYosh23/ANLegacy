@@ -521,6 +521,7 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
             if (indexPath.row == 0) {
                 cell.textLabel.text = @"Keep Screen Awake";
                 cell.accessoryView = (UIView *)self.awakeSwitch;
+                LTLog(@"SETTINGS awake switch %@ frame=%@", NSStringFromClass([self.awakeSwitch class]), NSStringFromCGRect(((UIView *)self.awakeSwitch).frame));
             } else if (indexPath.row == 1) {
                 cell.textLabel.text = @"Show kbps Counter";
                 cell.accessoryView = (UIView *)self.kbpsSwitch;

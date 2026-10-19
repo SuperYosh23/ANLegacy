@@ -1,5 +1,6 @@
 #import "LTCardControls.h"
 #import "LTTheme.h"
+#import "LTLog.h"
 
 @implementation LTCardSwitch {
     BOOL _on;
@@ -80,14 +81,16 @@
 // The tap handling is ours, because there is no platform switch underneath to
 // do it for us.
 - (void)touchUpInside:(id)sender {
+    LTLog(@"SWITCH toggled %@ -> %d", NSStringFromClass([self class]), self.on ? 1 : 0);
     self.on = !self.on;
     [self sendActionsForControlEvents:UIControlEventValueChanged];
 }
 
 - (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
-    [self setNeedsDisplay];
+    LTLog(@"SWITCH beginTracking frame=%@", NSStringFromCGRect(self.frame));
     return [super beginTrackingWithTouch:touch withEvent:event];
 }
+
 
 @end
 
