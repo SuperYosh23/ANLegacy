@@ -1,4 +1,5 @@
 #import "LTGraphics.h"
+#import "LTTheme.h"
 #import "LTLucideIcons.h"
 #import <CoreText/CoreText.h>
 
@@ -225,10 +226,20 @@ static NSString *LTLucideNameForFAGlyph(unichar glyph) {
     }];
 }
 
+// The colour the action icons are drawn in.
+//
+// They have always been a fixed blue. The modern themes use the accent colour
+// instead, so the play and shuffle keys on a playlist match the rest of the
+// theme, and the native theme keeps its blue.
++ (UIColor *)actionIconColor {
+    if ([LTTheme isModern]) return [LTTheme accent];
+    return [UIColor colorWithRed:0.35f green:0.68f blue:0.88f alpha:1.0f];
+}
+
 + (UIImage *)playIcon {
-    UIImage *lucide = [LTLucideIcons iconNamed:@"play" size:30.0f color:[UIColor colorWithRed:0.35f green:0.68f blue:0.88f alpha:1.0f]];
+    UIImage *lucide = [LTLucideIcons iconNamed:@"play" size:30.0f color:[self actionIconColor]];
     if (lucide) return lucide;
-    UIImage *glyph = [self coloredGlyphIcon:0xF04B color:[UIColor colorWithRed:0.35f green:0.68f blue:0.88f alpha:1.0f]];
+    UIImage *glyph = [self coloredGlyphIcon:0xF04B color:[self actionIconColor]];
     if (glyph) return glyph;
     return [self iconWithDrawing:^(CGContextRef ctx) {
         [[UIColor blueColor] setFill];
@@ -242,9 +253,9 @@ static NSString *LTLucideNameForFAGlyph(unichar glyph) {
 }
 
 + (UIImage *)shuffleIcon {
-    UIImage *lucide = [LTLucideIcons iconNamed:@"shuffle" size:30.0f color:[UIColor colorWithRed:0.35f green:0.68f blue:0.88f alpha:1.0f]];
+    UIImage *lucide = [LTLucideIcons iconNamed:@"shuffle" size:30.0f color:[self actionIconColor]];
     if (lucide) return lucide;
-    UIImage *glyph = [self coloredGlyphIcon:0xF074 color:[UIColor colorWithRed:0.35f green:0.68f blue:0.88f alpha:1.0f]];
+    UIImage *glyph = [self coloredGlyphIcon:0xF074 color:[self actionIconColor]];
     if (glyph) return glyph;
     return [self iconWithDrawing:^(CGContextRef ctx) {
         [[UIColor blueColor] setStroke];
@@ -256,9 +267,9 @@ static NSString *LTLucideNameForFAGlyph(unichar glyph) {
 }
 
 + (UIImage *)downloadIcon {
-    UIImage *lucide = [LTLucideIcons iconNamed:@"download" size:30.0f color:[UIColor colorWithRed:0.35f green:0.68f blue:0.88f alpha:1.0f]];
+    UIImage *lucide = [LTLucideIcons iconNamed:@"download" size:30.0f color:[self actionIconColor]];
     if (lucide) return lucide;
-    UIImage *glyph = [self coloredGlyphIcon:0xF019 color:[UIColor colorWithRed:0.35f green:0.68f blue:0.88f alpha:1.0f]];
+    UIImage *glyph = [self coloredGlyphIcon:0xF019 color:[self actionIconColor]];
     if (glyph) return glyph;
     return [self iconWithDrawing:^(CGContextRef ctx) {
         [[UIColor blueColor] setStroke];
@@ -321,9 +332,9 @@ static NSString *LTLucideNameForFAGlyph(unichar glyph) {
 }
 
 + (UIImage *)renameIcon {
-    UIImage *lucide = [LTLucideIcons iconNamed:@"pen" size:30.0f color:[UIColor colorWithRed:0.35f green:0.68f blue:0.88f alpha:1.0f]];
+    UIImage *lucide = [LTLucideIcons iconNamed:@"pen" size:30.0f color:[self actionIconColor]];
     if (lucide) return lucide;
-    UIImage *glyph = [self coloredGlyphIcon:0xF303 color:[UIColor colorWithRed:0.35f green:0.68f blue:0.88f alpha:1.0f]];
+    UIImage *glyph = [self coloredGlyphIcon:0xF303 color:[self actionIconColor]];
     if (glyph) return glyph;
     return [self iconWithDrawing:^(CGContextRef ctx) {
         [[UIColor blueColor] setStroke];

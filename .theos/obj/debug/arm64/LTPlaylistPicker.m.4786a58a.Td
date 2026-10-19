@@ -68,7 +68,9 @@
   /home/superyosh23/LegacyMusic/LTTransitionSettings.h \
   /home/superyosh23/LegacyMusic/LTLog.h \
   /home/superyosh23/LegacyMusic/LTSafeArea.h \
-  /home/superyosh23/LegacyMusic/LTTheme.h
+  /home/superyosh23/LegacyMusic/LTTheme.h \
+  /home/superyosh23/LegacyMusic/LTGraphics.h \
+  /home/superyosh23/LegacyMusic/LTYouTubeClient.h
 
 /home/superyosh23/theos/Prefix.pch:
 
@@ -209,3 +211,7 @@
 /home/superyosh23/LegacyMusic/LTSafeArea.h:
 
 /home/superyosh23/LegacyMusic/LTTheme.h:
+
+/home/superyosh23/LegacyMusic/LTGraphics.h:
+
+/home/superyosh23/LegacyMusic/LTYouTubeClient.h:

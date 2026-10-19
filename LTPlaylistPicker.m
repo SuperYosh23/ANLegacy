@@ -4,6 +4,8 @@
 #import "LTSafeArea.h"
 #import <objc/runtime.h>
 #import "LTTheme.h"
+#import "LTGraphics.h"
+#import "LTYouTubeClient.h"
 
 static LTPlaylistPicker *activePicker = nil;
 
@@ -12,6 +14,12 @@ static LTPlaylistPicker *activePicker = nil;
 @property (nonatomic, copy) void (^onCreateNew)(NSString *name);
 @property (nonatomic, strong) UIView *panelView;
 @property (nonatomic, strong) UIScrollView *rowsView;
+- (CGFloat)addRowWithTitle:(NSString *)title
+                   subtitle:(NSString *)subtitle
+                      accent:(BOOL)accent
+                       cover:(UIImage *)cover
+                     yOffset:(CGFloat)y
+                       block:(void (^)(void))block;
 @end
 
 @implementation LTPlaylistPicker
@@ -42,49 +50,53 @@ static LTPlaylistPicker *activePicker = nil;
     CGFloat screenH = bounds.size.height;
 
     UIView *dim = [[UIView alloc] initWithFrame:bounds];
-    dim.backgroundColor = [UIColor colorWithWhite:0.0f alpha:0.45f];
+    dim.backgroundColor = [UIColor colorWithWhite:0.0f alpha:[LTTheme isDark] ? 0.6f : 0.45f];
     dim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dismiss)];
     [dim addGestureRecognizer:tap];
     [self.view addSubview:dim];
 
     NSArray *playlists = [[LTPlaylistStore sharedStore] playlists];
-    CGFloat panelWidth = MIN(300.0f, bounds.size.width - 24.0f);
-    CGFloat listHeight = (playlists.count + 1) * 44.0f;
+    CGFloat panelWidth = MIN(340.0f, bounds.size.width - 24.0f);
+    CGFloat rowHeight = 56.0f;
+    CGFloat listHeight = (playlists.count + 1) * rowHeight;
     CGFloat maxList = screenH * 0.5f;
     if (listHeight > maxList) listHeight = maxList;
-    CGFloat panelHeight = 54.0f + listHeight + 48.0f;
+    CGFloat headerHeight = 62.0f;
+    CGFloat panelHeight = headerHeight + listHeight + 52.0f;
 
     // Overlay sits above the home indicator on notched devices.
     CGFloat bottomInset = LTSafeAreaInsets(self.view.superview ?: self.view).bottom;
     self.panelView = [[UIView alloc] initWithFrame:CGRectMake((bounds.size.width - panelWidth) / 2.0f,
-                                                              screenH - panelHeight - 12.0f - bottomInset,
-                                                              panelWidth, panelHeight)];
-    self.panelView.backgroundColor = [UIColor colorWithWhite:0.11f alpha:1.0f];
-    self.panelView.layer.cornerRadius = [LTTheme largeCornerRadius];
+                                                               screenH - panelHeight - 12.0f - bottomInset,
+                                                               panelWidth, panelHeight)];
+    // A Material 3 dialog: a raised surface, a generous corner radius, and no
+    // shadow of its own - the scrim does the separating.
+    self.panelView.backgroundColor = [LTTheme cellBackground];
+    self.panelView.layer.cornerRadius = [LTTheme isModern] ? 24.0f : [LTTheme largeCornerRadius];
     self.panelView.clipsToBounds = YES;
     self.panelView.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin |
-                                      UIViewAutoresizingFlexibleTopMargin;
+                                       UIViewAutoresizingFlexibleTopMargin;
     [self.view addSubview:self.panelView];
 
-    UILabel *titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(8, 8, panelWidth - 16, 18)];
+    UILabel *titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 14, panelWidth - 32, 22)];
     titleLabel.text = @"Add to Playlist";
-    titleLabel.textColor = [UIColor whiteColor];
-    titleLabel.font = [UIFont boldSystemFontOfSize:15];
+    titleLabel.textColor = [LTTheme text];
+    titleLabel.font = [UIFont boldSystemFontOfSize:17];
     titleLabel.textAlignment = NSTextAlignmentCenter;
     titleLabel.backgroundColor = [UIColor clearColor];
     [self.panelView addSubview:titleLabel];
 
-    UILabel *subtitle = [[UILabel alloc] initWithFrame:CGRectMake(12, 28, panelWidth - 24, 16)];
+    UILabel *subtitle = [[UILabel alloc] initWithFrame:CGRectMake(16, 36, panelWidth - 32, 16)];
     subtitle.text = title.length ? title : @"";
-    subtitle.textColor = [UIColor colorWithWhite:1 alpha:0.45f];
-    subtitle.font = [UIFont systemFontOfSize:12];
+    subtitle.textColor = [LTTheme secondaryText];
+    subtitle.font = [UIFont systemFontOfSize:13];
     subtitle.textAlignment = NSTextAlignmentCenter;
     subtitle.lineBreakMode = NSLineBreakByTruncatingTail;
     subtitle.backgroundColor = [UIColor clearColor];
     [self.panelView addSubview:subtitle];
 
-    self.rowsView = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 54, panelWidth, listHeight)];
+    self.rowsView = [[UIScrollView alloc] initWithFrame:CGRectMake(0, headerHeight, panelWidth, listHeight)];
     self.rowsView.showsVerticalScrollIndicator = YES;
     self.rowsView.alwaysBounceVertical = YES;
     self.rowsView.backgroundColor = [UIColor clearColor];
@@ -92,57 +104,77 @@ static LTPlaylistPicker *activePicker = nil;
 
     CGFloat y = 0;
     __weak LTPlaylistPicker *weakSelf = self;
-    y = [self addRowWithTitle:@"+ New Playlist…"
+    y = [self addRowWithTitle:@"New Playlist"
+                    subtitle:@"Create a new one"
                        accent:YES
+                        cover:nil
                       yOffset:y
                         block:^{ [weakSelf promptForName]; }];
     for (LTLocalPlaylist *playlist in playlists) {
-        y = [weakSelf addRowWithTitle:playlist.name playlist:playlist yOffset:y];
+        y = [weakSelf addRowWithTitle:playlist.name
+                             subtitle:[weakSelf detailTextForPlaylist:playlist]
+                                accent:NO
+                                 cover:[weakSelf coverImageForPlaylist:playlist]
+                              yOffset:y
+                                block:^{
+            LTPlaylistPicker *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            if (strongSelf.onPicked) strongSelf.onPicked(playlist);
+            [strongSelf dismiss];
+        }];
     }
     self.rowsView.contentSize = CGSizeMake(panelWidth, y);
 
-    UIView *sep = [[UIView alloc] initWithFrame:CGRectMake(0, 54 + listHeight, panelWidth, 1)];
-    sep.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08f];
-    sep.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleWidth;
-    [self.panelView addSubview:sep];
-
+    // Cancel, as a text button in the accent colour rather than a filled bar.
     UIButton *cancel = [UIButton buttonWithType:UIButtonTypeCustom];
-    cancel.frame = CGRectMake(0, 54 + listHeight + 1, panelWidth, 47);
-    cancel.backgroundColor = [UIColor colorWithWhite:0.16f alpha:1.0f];
-    cancel.titleLabel.font = [UIFont boldSystemFontOfSize:16];
-    [cancel setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    cancel.frame = CGRectMake(0, headerHeight + listHeight, panelWidth, 52);
+    cancel.backgroundColor = [UIColor clearColor];
+    cancel.titleLabel.font = [UIFont boldSystemFontOfSize:15];
+    [cancel setTitleColor:[LTTheme accent] forState:UIControlStateNormal];
     [cancel setTitle:@"Cancel" forState:UIControlStateNormal];
     [cancel addTarget:self action:@selector(dismiss) forControlEvents:UIControlEventTouchUpInside];
     cancel.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleWidth;
     [self.panelView addSubview:cancel];
 }
 
-- (CGFloat)addRowWithTitle:(NSString *)title
-                  playlist:(LTLocalPlaylist *)playlist
-                   yOffset:(CGFloat)y {
-    __weak LTPlaylistPicker *weakSelf = self;
-    return [self addRowWithTitle:title accent:NO yOffset:y block:^{
-        LTPlaylistPicker *strongSelf = weakSelf;
-        if (!strongSelf) return;
-        if (strongSelf.onPicked) strongSelf.onPicked(playlist);
-        [strongSelf dismiss];
-    }];
+// "12 songs" under a playlist's name.
+- (NSString *)detailTextForPlaylist:(LTLocalPlaylist *)playlist {
+    NSUInteger count = playlist.tracks.count;
+    if (count == 0) return @"Empty";
+    if (count == 1) return @"1 song";
+    return [NSString stringWithFormat:@"%lu songs", (unsigned long)count];
+}
+
+// The playlist's own cover, or the first track's artwork, or nothing.
+- (UIImage *)coverImageForPlaylist:(LTLocalPlaylist *)playlist {
+    if (playlist.coverPath.length) {
+        UIImage *cover = [UIImage imageWithContentsOfFile:playlist.coverPath];
+        if (cover) return cover;
+    }
+    for (LTTrack *track in playlist.tracks) {
+        if (!track.thumbnailURL.length) continue;
+        UIImage *art = [[LTYouTubeClient sharedClient] cachedArtworkForURL:track.thumbnailURL];
+        if (art) return art;
+    }
+    return nil;
 }
 
 - (CGFloat)addRowWithTitle:(NSString *)title
-                    accent:(BOOL)accent
-                   yOffset:(CGFloat)y
-                     block:(void (^)(void))block {
+                   subtitle:(NSString *)subtitle
+                      accent:(BOOL)accent
+                       cover:(UIImage *)cover
+                     yOffset:(CGFloat)y
+                       block:(void (^)(void))block {
     CGFloat width = self.rowsView.bounds.size.width;
+    CGFloat rowHeight = 56.0f;
     UIButton *row = [UIButton buttonWithType:UIButtonTypeCustom];
-    row.frame = CGRectMake(0, y, width, 44);
+    row.frame = CGRectMake(0, y, width, rowHeight);
     row.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
     row.titleEdgeInsets = UIEdgeInsetsMake(0, 16, 0, 16);
     row.titleLabel.font = [UIFont systemFontOfSize:15];
     row.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-    [row setTitleColor:(accent ? [UIColor colorWithRed:0.35f green:0.65f blue:1.0f alpha:1.0f]
-                               : [UIColor whiteColor])
-              forState:UIControlStateNormal];
+    [row setTitleColor:(accent ? [LTTheme accent] : [LTTheme text])
+               forState:UIControlStateNormal];
     [row setTitle:title forState:UIControlStateNormal];
     [row addTarget:self action:@selector(rowTouchDown:) forControlEvents:UIControlEventTouchDown];
     [row addTarget:self action:@selector(rowTouchUp:) forControlEvents:UIControlEventTouchUpInside |
@@ -150,15 +182,61 @@ static LTPlaylistPicker *activePicker = nil;
     [row addTarget:self action:@selector(rowTapped:) forControlEvents:UIControlEventTouchUpInside];
     objc_setAssociatedObject(row, "block", block, OBJC_ASSOCIATION_COPY_NONATOMIC);
 
-    UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, y + 43, width, 0.5)];
-    line.backgroundColor = [UIColor colorWithWhite:1 alpha:0.06f];
+    // The cover, in a rounded square at the row's leading edge.
+    CGFloat coverSize = 40.0f;
+    CGFloat coverX = 16.0f;
+    CGFloat coverY = (rowHeight - coverSize) / 2.0f;
+    UIView *coverBox = [[UIView alloc] initWithFrame:CGRectMake(coverX, coverY, coverSize, coverSize)];
+    coverBox.backgroundColor = [LTTheme fill];
+    coverBox.layer.cornerRadius = 10.0f;
+    coverBox.clipsToBounds = YES;
+    if (cover) {
+        UIImageView *image = [[UIImageView alloc] initWithFrame:coverBox.bounds];
+        image.image = cover;
+        image.contentMode = UIViewContentModeScaleAspectFill;
+        [coverBox addSubview:image];
+    } else {
+        // A music note for a playlist with no artwork of its own.
+        UIImageView *note = [[UIImageView alloc] initWithFrame:CGRectMake(10, 10, 20, 20)];
+        note.image = [LTGraphics musicIcon];
+        note.contentMode = UIViewContentModeScaleAspectFit;
+        [coverBox addSubview:note];
+    }
+    [self.rowsView addSubview:coverBox];
+
+    // The title and its detail line, to the right of the cover.
+    CGFloat textX = coverX + coverSize + 12.0f;
+    CGFloat textW = width - textX - 16.0f;
+    UILabel *name = [[UILabel alloc] initWithFrame:CGRectMake(textX, 12, textW, 20)];
+    name.text = title;
+    name.font = [UIFont systemFontOfSize:15];
+    name.textColor = accent ? [LTTheme accent] : [LTTheme text];
+    name.backgroundColor = [UIColor clearColor];
+    name.lineBreakMode = NSLineBreakByTruncatingTail;
+    [self.rowsView addSubview:name];
+
+    if (subtitle.length) {
+        UILabel *detail = [[UILabel alloc] initWithFrame:CGRectMake(textX, 31, textW, 16)];
+        detail.text = subtitle;
+        detail.font = [UIFont systemFontOfSize:12];
+        detail.textColor = [LTTheme secondaryText];
+        detail.backgroundColor = [UIColor clearColor];
+        detail.lineBreakMode = NSLineBreakByTruncatingTail;
+        [self.rowsView addSubview:detail];
+    }
+
+    // The row's own title is hidden; the label above draws it in our position.
+    [row setTitle:@"" forState:UIControlStateNormal];
+
+    UIView *line = [[UIView alloc] initWithFrame:CGRectMake(textX, rowHeight - 0.5f, width - textX - 8.0f, 0.5f)];
+    line.backgroundColor = [LTTheme separator];
     [self.rowsView addSubview:line];
     [self.rowsView addSubview:row];
-    return y + 44;
+    return y + rowHeight;
 }
 
 - (void)rowTouchDown:(UIButton *)sender {
-    sender.backgroundColor = [UIColor colorWithWhite:1 alpha:0.09f];
+    sender.backgroundColor = [LTTheme fill];
 }
 
 - (void)rowTouchUp:(UIButton *)sender {

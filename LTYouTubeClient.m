@@ -2497,6 +2497,13 @@ static const void *kLTArtworkCellTokenKey = &kLTArtworkCellTokenKey;
     }];
 }
 
+- (UIImage *)cachedArtworkForURL:(NSString *)urlString {
+    if (![urlString isKindOfClass:[NSString class]] || !urlString.length) return nil;
+    NSString *path = [self diskCachePathForURL:urlString];
+    if (![[NSFileManager defaultManager] fileExistsAtPath:path]) return nil;
+    return [UIImage imageWithContentsOfFile:path];
+}
+
 - (NSString *)diskCachePathForURL:(NSString *)urlString {
     NSString *dir = [[LTPlaylistStore sharedStore] artDirectory];
     uint8_t digest[CC_MD5_DIGEST_LENGTH];

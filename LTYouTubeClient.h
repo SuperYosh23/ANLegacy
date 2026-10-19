@@ -90,6 +90,11 @@ extern NSString *const LTBrowserUserAgent;
 // artworkURLsForTrack: to get a real size ladder.
 - (NSString *)highResThumbnailURL:(NSString *)urlString;
 
+// The artwork already cached on disk for a URL, if there is any. Returns nil
+// when nothing has been cached for it, so a caller can decide what to show
+// instead.
+- (UIImage *)cachedArtworkForURL:(NSString *)urlString;
+
 // Loads artwork, walking the candidates above until one is large enough to be
 // real cover art. Falls back to nil only if every candidate fails.
 - (void)loadArtworkFromCandidates:(NSArray *)urls
