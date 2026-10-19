@@ -1,4 +1,6 @@
 #import "LTTabBarController.h"
+#import "LTTheme.h"
+#import "LTCardNavBar.h"
 #import "LTAppTabBar.h"
 #import "LTTransitionSettings.h"
 #import "LTLog.h"
@@ -35,6 +37,24 @@
     [super viewDidLoad];
     self.delegate = self;
     self.lastAnnouncedIndex = NSNotFound;
+    [self lt_applyModernChrome];
+}
+
+// Puts the Material 3 navigation and tab bars in place.
+//
+// The navigation bar is swapped the same way the tab bar is - by replacing the
+// controller's own bar before it builds one - so every push and pop, the title
+// and the back button all keep working exactly as before. Only the painting
+// differs.
+- (void)lt_applyModernChrome {
+    if (![LTTheme isModern]) return;
+
+    for (UIViewController *controller in self.viewControllers) {
+        if (![controller isKindOfClass:[UINavigationController class]]) continue;
+        UINavigationController *nav = (UINavigationController *)controller;
+        if ([nav.navigationBar isKindOfClass:[LTCardNavBar class]]) continue;
+        [nav setValue:[[LTCardNavBar alloc] init] forKey:@"navigationBar"];
+    }
 }
 
 // Dock mode: only the Now Playing tab (the last one) may rotate into landscape

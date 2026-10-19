@@ -126,28 +126,22 @@ static const void *kLTCellOriginalBackgroundKey = &kLTCellOriginalBackgroundKey;
         NSIndexPath *indexPath = [self indexPathForCell:cell];
         if (!indexPath) continue;
 
-        NSInteger rows = [self numberOfRowsInSection:indexPath.section];
-        BOOL first = (indexPath.row == 0);
-        BOOL last = (indexPath.row >= rows - 1);
-
+        // Every row is its own card, not a row in a grouped list. The desktop
+        // app's lists are a stack of separate surfaces with space between them,
+        // and a grouped table with dividers reads as a completely different
+        // thing - which is what it looked like before.
         LTRoundedCardView *card = [self cardViewForCell:cell];
-        card.roundsTop = first;
-        card.roundsBottom = last;
-        card.drawsDivider = !last;
+        card.roundsTop = YES;
+        card.roundsBottom = YES;
+        card.drawsDivider = NO;
         [card setNeedsDisplay];
 
         CGRect frame = cell.bounds;
         frame.origin.x = LTCardInset;
         frame.size.width -= LTCardInset * 2.0f;
-        // A gap above the first row of a group, so two groups do not run
-        // together, and none below the last.
-        if (first) {
-            frame.origin.y += LTCardGap;
-            frame.size.height -= LTCardGap;
-        }
-        if (last && !first) {
-            frame.size.height -= LTCardGap;
-        }
+        // Space above and below each card, so they read as separate surfaces.
+        frame.origin.y += LTCardGap;
+        frame.size.height -= LTCardGap * 2.0f;
         card.frame = frame;
 
         if (cell.backgroundView != nil) {

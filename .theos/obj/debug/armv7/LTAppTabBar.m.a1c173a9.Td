@@ -64,7 +64,8 @@
   /home/superyosh23/theos/vendor/include/HBLog.h \
   /home/superyosh23/theos/vendor/include/CoreFoundation/CFLogUtilities.h \
   /home/superyosh23/LegacyMusic/LTAppTabBar.h \
-  /home/superyosh23/LegacyMusic/LTOneHandedMode.h
+  /home/superyosh23/LegacyMusic/LTOneHandedMode.h \
+  /home/superyosh23/LegacyMusic/LTTheme.h
 
 /home/superyosh23/theos/Prefix.pch:
 
@@ -197,3 +198,5 @@
 /home/superyosh23/LegacyMusic/LTAppTabBar.h:
 
 /home/superyosh23/LegacyMusic/LTOneHandedMode.h:
+
+/home/superyosh23/LegacyMusic/LTTheme.h:

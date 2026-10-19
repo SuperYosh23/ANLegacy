@@ -64,6 +64,8 @@
   /home/superyosh23/theos/vendor/include/HBLog.h \
   /home/superyosh23/theos/vendor/include/CoreFoundation/CFLogUtilities.h \
   /home/superyosh23/LegacyMusic/LTTabBarController.h \
+  /home/superyosh23/LegacyMusic/LTTheme.h \
+  /home/superyosh23/LegacyMusic/LTCardNavBar.h \
   /home/superyosh23/LegacyMusic/LTAppTabBar.h \
   /home/superyosh23/LegacyMusic/LTTransitionSettings.h \
   /home/superyosh23/LegacyMusic/LTLog.h
@@ -197,6 +199,10 @@
 /home/superyosh23/theos/vendor/include/CoreFoundation/CFLogUtilities.h:
 
 /home/superyosh23/LegacyMusic/LTTabBarController.h:
+
+/home/superyosh23/LegacyMusic/LTTheme.h:
+
+/home/superyosh23/LegacyMusic/LTCardNavBar.h:
 
 /home/superyosh23/LegacyMusic/LTAppTabBar.h:
 
