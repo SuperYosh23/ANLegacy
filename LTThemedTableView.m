@@ -124,11 +124,8 @@ static const CGFloat LTArtworkSize = 44.0f;
     CGFloat totalHeight = titleHeight + (hasSubtitle ? subtitleHeight : 0.0f);
     CGFloat titleY = (CGRectGetHeight(rect) - totalHeight) / 2.0f;
 
-    [self.title drawInRect:CGRectMake(textX, titleY, textWidth, titleHeight)
-            withFont:titleFont
-       lineBreakMode:NSLineBreakByTruncatingTail];
-    // The title is drawn in the title colour, which means setting the attribute
-    // rather than using the label's own.
+    // The title is drawn with attributes rather than withFont:, so the colour
+    // can be the theme's.
     if (self.title.length) {
         NSDictionary *attributes = @{
             NSFontAttributeName: titleFont,
@@ -199,7 +196,17 @@ static const void *kLTCellOriginalBackgroundKey = &kLTCellOriginalBackgroundKey;
         // The cell's own chrome is what makes this still look like an iOS
         // list, so it goes: no background, no background view, no separator,
         // and no selection highlight.
-        if (cell.backgroundView != nil) cell.backgroundView = nil;
+        // The cell's own content views have to go, or the platform's text layout
+    // and artwork are drawn on top of ours and the row still reads as an iOS
+    // cell. The cell's content view is where our row goes: at index 0 of the
+    // cell's own subviews it would sit *behind* the content view and never be
+    // seen at all.
+    cell.textLabel.hidden = YES;
+    cell.detailTextLabel.hidden = YES;
+    cell.imageView.hidden = YES;
+    cell.contentView.backgroundColor = [UIColor clearColor];
+
+    if (cell.backgroundView != nil) cell.backgroundView = nil;
         UIColor *original = objc_getAssociatedObject(cell, kLTCellOriginalBackgroundKey);
         if (original == nil) {
             objc_setAssociatedObject(cell, kLTCellOriginalBackgroundKey,
@@ -217,6 +224,12 @@ static const void *kLTCellOriginalBackgroundKey = &kLTCellOriginalBackgroundKey;
         LTCardRowView *row = [self rowViewForCell:cell];
         if (row) [row removeFromSuperview];
 
+        // The content views come back, and so does the content view's own
+        // background.
+        cell.textLabel.hidden = NO;
+        cell.detailTextLabel.hidden = NO;
+        cell.imageView.hidden = NO;
+
         UIColor *original = objc_getAssociatedObject(cell, kLTCellOriginalBackgroundKey);
         if (original) {
             cell.backgroundColor = original;
@@ -228,14 +241,15 @@ static const void *kLTCellOriginalBackgroundKey = &kLTCellOriginalBackgroundKey;
 }
 
 - (LTCardRowView *)rowViewForCell:(UITableViewCell *)cell {
-    for (UIView *subview in cell.subviews) {
+    UIView *container = cell.contentView ?: cell;
+    for (UIView *subview in container.subviews) {
         if ([subview isKindOfClass:[LTCardRowView class]]) return (LTCardRowView *)subview;
     }
-    LTCardRowView *row = [[LTCardRowView alloc] initWithFrame:cell.bounds];
+    LTCardRowView *row = [[LTCardRowView alloc] initWithFrame:container.bounds];
     row.backgroundColor = [UIColor clearColor];
     row.opaque = NO;
     row.userInteractionEnabled = NO;
-    [cell insertSubview:row atIndex:0];
+    [container insertSubview:row atIndex:0];
     return row;
 }
 
