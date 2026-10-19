@@ -483,6 +483,15 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
     return [self appearanceRowCount] - 2;
 }
 
+// The section title, drawn by us so it can be themed. UITableView draws its
+// own header titles in a colour that cannot be set, which is black on every
+// iOS before 13.
+- (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
+    NSString *title = [self tableView:tableView titleForHeaderInSection:section];
+    if (!title.length) return nil;
+    return [LTSectionHeaderView headerWithTitle:title];
+}
+
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     switch (section) {
         case LTSettingsSectionPlayback: return @"Playback options";

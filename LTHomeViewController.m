@@ -1,4 +1,5 @@
 #import "LTHomeViewController.h"
+#import "LTCardControls.h"
 #import "LTPeekCoordinator.h"
 #import "LTPlaylistPeekViewController.h"
 #import "LTPlaylistStore.h"
@@ -321,6 +322,15 @@ const CGFloat kHomeTileArtRatio = 104.0f / 116.0f;
     if ([self hasRecents]) sections += 1;
     if (self.playlists.count) sections += 1;
     return sections;
+}
+
+// The section title, drawn by us so it can be themed. UITableView draws its
+// own header titles in a colour that cannot be set, which is black on every
+// iOS before 13.
+- (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
+    NSString *title = [self tableView:tableView titleForHeaderInSection:section];
+    if (!title.length) return nil;
+    return [LTSectionHeaderView headerWithTitle:title];
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {

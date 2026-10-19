@@ -34,3 +34,15 @@
 - (void)setTitleTextAttributes:(NSDictionary *)attributes forState:(UIControlState)state;
 
 @end
+
+// A section header drawn by us.
+//
+// UITableView draws the section title itself, in a colour that cannot be set -
+// on every iOS before 13 that is black, which is how "Recently Played" and
+// "Your Playlists" ended up black on the modern dark theme.
+@interface LTSectionHeaderView : UIView
+
+// The title, drawn in the theme's secondary text colour.
++ (instancetype)headerWithTitle:(NSString *)title;
+
+@end

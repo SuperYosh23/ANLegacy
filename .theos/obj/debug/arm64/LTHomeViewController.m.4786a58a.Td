@@ -63,6 +63,7 @@
   /home/superyosh23/theos/vendor/include/theos/IOSMacros.h \
   /home/superyosh23/theos/vendor/include/HBLog.h \
   /home/superyosh23/LegacyMusic/LTHomeViewController.h \
+  /home/superyosh23/LegacyMusic/LTCardControls.h \
   /home/superyosh23/LegacyMusic/LTPeekCoordinator.h \
   /home/superyosh23/LegacyMusic/LTPlaylistPeekViewController.h \
   /home/superyosh23/LegacyMusic/LTPlaylistStore.h \
@@ -203,6 +204,8 @@
 /home/superyosh23/theos/vendor/include/HBLog.h:
 
 /home/superyosh23/LegacyMusic/LTHomeViewController.h:
+
+/home/superyosh23/LegacyMusic/LTCardControls.h:
 
 /home/superyosh23/LegacyMusic/LTPeekCoordinator.h:
 

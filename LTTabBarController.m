@@ -10,6 +10,7 @@
 @interface LTTabBarController () <UITabBarControllerDelegate>
 @property (nonatomic, strong) UIImageView *contentSnapshot;
 @property (nonatomic, assign) NSInteger slideFromIndex;
+@property (nonatomic, strong) UIView *outgoingContentView;
 @property (nonatomic, assign) NSInteger slideToIndex;
 @property (nonatomic, assign) BOOL fading;
 @property (nonatomic, assign) CGRect slideContentRect;
@@ -379,7 +380,58 @@ static BOOL LTPhoneDockKeepsTabBarVisible(void) {
     self.slideFromIndex = (NSInteger)tabBarController.selectedIndex;
     self.slideToIndex = (NSInteger)[tabBarController.viewControllers indexOfObject:viewController];
     self.slideContentRect = [self contentRectForTabBarController:tabBarController];
+    // Kept for the modern themes' crossfade, which needs the outgoing view
+    // before the tab controller swaps it out.
+    self.outgoingContentView = fromView;
     return YES;
+}
+
+// A still of the outgoing screen, used as the first half of the modern
+// themes' crossfade.
+//
+// The view itself cannot be reused: it belongs to the tab controller, which
+// takes it out of the hierarchy when the selection changes. A snapshot is a
+// plain image and can be faded over the new screen freely.
+- (UIImageView *)snapshotOverlayForView:(UIView *)view {
+    if (!view || !view.window) return nil;
+    if (view.bounds.size.width <= 0.0f || view.bounds.size.height <= 0.0f) return nil;
+
+    UIGraphicsBeginImageContextWithOptions(view.bounds.size, YES, 0.0f);
+    [view drawViewHierarchyInRect:view.bounds afterScreenUpdates:NO];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    if (!image) return nil;
+
+    UIImageView *overlay = [[UIImageView alloc] initWithImage:image];
+    overlay.frame = view.frame;
+    overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    overlay.userInteractionEnabled = NO;
+    return overlay;
+}
+
+// The modern themes crossfade between tabs: the outgoing screen fades out
+// while the incoming one fades in, over a fifth of a second. The native theme
+// keeps the instant switch it has always had.
+- (void)crossfadeFrom:(UIView *)outgoing to:(UIView *)incoming {
+    if (!outgoing || !incoming) return;
+    UIImageView *overlay = [self snapshotOverlayForView:outgoing];
+    if (!overlay) {
+        incoming.alpha = 1.0f;
+        return;
+    }
+    // Above the content, below the tab bar.
+    [self.view insertSubview:overlay belowSubview:self.tabBar];
+    incoming.alpha = 0.0f;
+    [UIView animateWithDuration:0.2f
+                          delay:0.0f
+                        options:UIViewAnimationOptionCurveEaseOut
+                     animations:^{
+        incoming.alpha = 1.0f;
+        overlay.alpha = 0.0f;
+    } completion:^(BOOL finished) {
+        incoming.alpha = 1.0f;
+        [overlay removeFromSuperview];
+    }];
 }
 
 - (void)tabBarController:(UITabBarController *)tabBarController didSelectViewController:(UIViewController *)viewController {
@@ -402,7 +454,12 @@ static BOOL LTPhoneDockKeepsTabBarVisible(void) {
         return;
     }
 
-    // Instant switch: no snapshot, no fade. The new view is already in place.
+    // The modern themes crossfade; the native theme switches instantly.
+    if ([LTTheme isModern]) {
+        UIView *outgoing = self.outgoingContentView;
+        self.outgoingContentView = nil;
+        [self crossfadeFrom:outgoing to:viewController.view];
+    }
     LTLog(@"TABPROF switch %ld->%ld total=%.0fms", (long)fromIndex, (long)toIndex,
           (CFAbsoluteTimeGetCurrent() - tEnter) * 1000.0);
 }

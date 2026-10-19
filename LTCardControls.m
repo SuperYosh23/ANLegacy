@@ -133,3 +133,33 @@
 }
 
 @end
+
+@implementation LTSectionHeaderView
+
++ (instancetype)headerWithTitle:(NSString *)title {
+    LTSectionHeaderView *view = [[LTSectionHeaderView alloc] initWithFrame:CGRectZero];
+    view.backgroundColor = [UIColor clearColor];
+    view.opaque = NO;
+    UILabel *label = [[UILabel alloc] initWithFrame:CGRectZero];
+    label.text = title;
+    label.font = [UIFont boldSystemFontOfSize:13.0f];
+    label.textColor = [LTTheme secondaryText];
+    label.backgroundColor = [UIColor clearColor];
+    [view addSubview:label];
+    return view;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    for (UIView *subview in self.subviews) {
+        if (![subview isKindOfClass:[UILabel class]]) continue;
+        CGRect frame = subview.frame;
+        frame.origin.x = 16.0f;
+        frame.origin.y = 0.0f;
+        frame.size.width = CGRectGetWidth(self.bounds) - 16.0f;
+        frame.size.height = CGRectGetHeight(self.bounds);
+        subview.frame = frame;
+    }
+}
+
+@end

@@ -1,4 +1,5 @@
 #import "LTArtistViewController.h"
+#import "LTCardControls.h"
 #import "LTYouTubeClient.h"
 #import "LTModel.h"
 #import "LTMediaCell.h"

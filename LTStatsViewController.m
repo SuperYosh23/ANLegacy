@@ -1,4 +1,5 @@
 #import "LTStatsViewController.h"
+#import "LTCardControls.h"
 #import "LTPlaylistStore.h"
 #import "LTPlayerController.h"
 #import "LTTabBarController.h"
@@ -65,16 +66,29 @@ static NSString *LTFormatDuration(NSTimeInterval seconds) {
     for (NSInteger i = 0; i < 3; i++) {
         CGFloat x = margin + (CGFloat)i * (panelW + gap);
         UIView *card = [[UIView alloc] initWithFrame:CGRectMake(x, 8, panelW, 80)];
-        card.backgroundColor = [UIColor colorWithRed:0.07f green:0.33f blue:0.68f alpha:1.0f];
+        // The cards take the theme's accent colour, so the modern themes get the
+        // amber rather than the blue the native theme has always used.
+        UIColor *cardColour = [LTTheme isModern]
+            ? [LTTheme accent]
+            : [UIColor colorWithRed:0.07f green:0.33f blue:0.68f alpha:1.0f];
+        card.backgroundColor = cardColour;
         card.layer.cornerRadius = [LTTheme cornerRadius];
         card.clipsToBounds = YES;
 
         CAGradientLayer *gradient = [CAGradientLayer layer];
         gradient.frame = card.bounds;
-        gradient.colors = @[
-            (id)[UIColor colorWithRed:0.05f green:0.48f blue:0.9f alpha:1.0f].CGColor,
-            (id)[UIColor colorWithRed:0.08f green:0.28f blue:0.55f alpha:1.0f].CGColor,
-        ];
+        if ([LTTheme isModern]) {
+            // A darker version of the accent for the bottom of the gradient.
+            gradient.colors = @[
+                (id)[cardColour colorWithAlphaComponent:1.0f].CGColor,
+                (id)[[cardColour colorWithAlphaComponent:0.65f] colorWithAlphaComponent:1.0f].CGColor,
+            ];
+        } else {
+            gradient.colors = @[
+                (id)[UIColor colorWithRed:0.05f green:0.48f blue:0.9f alpha:1.0f].CGColor,
+                (id)[UIColor colorWithRed:0.08f green:0.28f blue:0.55f alpha:1.0f].CGColor,
+            ];
+        }
         [card.layer insertSublayer:gradient atIndex:0];
 
         UILabel *valueLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 10, panelW, 26)];
