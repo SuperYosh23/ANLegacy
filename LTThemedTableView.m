@@ -172,8 +172,11 @@ static const void *kLTCellAccessoryTypeKey = &kLTCellAccessoryTypeKey;
         CGRect frame = cell.bounds;
         frame.origin.x = LTCardInset;
         frame.size.width -= LTCardInset * 2.0f;
+        // The card starts below the top of the cell, for the gap, and runs all
+        // the way to the bottom. The platform draws its separator at the very
+        // bottom edge of the cell, so the card covers it.
         frame.origin.y += LTCardGap;
-        frame.size.height -= LTCardGap * 2.0f;
+        frame.size.height -= LTCardGap;
         row.frame = frame;
 
         // The cell's own chrome is what makes this still look like an iOS
@@ -201,7 +204,11 @@ static const void *kLTCellAccessoryTypeKey = &kLTCellAccessoryTypeKey;
         // The platform's separator line. Insetting it by the full width pushes
         // it off the edge of the cell, which is the only way to hide it: there
         // is no "no separator" setting.
-        cell.separatorInset = UIEdgeInsetsMake(0, CGRectGetWidth(cell.bounds), 0, CGRectGetWidth(cell.bounds));
+        // Insetting the left edge by the cell's full width moves the
+        // separator's start past the cell's right edge, so it is not drawn.
+        // (Insetting both sides by the width overflows and is clamped, which
+        // does not work.)
+        cell.separatorInset = UIEdgeInsetsMake(0, CGRectGetWidth(cell.bounds), 0, 0);
 
         // And its disclosure indicator, which is drawn by the cell itself and
         // would otherwise sit on top of our row.

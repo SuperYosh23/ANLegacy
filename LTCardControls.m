@@ -1,16 +1,18 @@
 #import "LTCardControls.h"
 #import "LTTheme.h"
 
-// Hides the views UIKit uses to draw the control, so ours is the only thing
-// visible. The internals are private, so this is done by shape rather than by
-// name: they are the small square-ish subviews the control adds.
+// Makes the views UIKit uses to draw the control invisible, so ours is the only
+// thing seen.
+//
+// They are made transparent rather than hidden, and that is the important
+// detail: the control's own touch handling lives in those views, so hiding them
+// stops the control responding to taps at all. A transparent view still takes
+// touches.
+//
+// The internals are private, so this is done by shape rather than by name.
 static void LTHideControlInternals(UIView *control) {
     for (UIView *subview in control.subviews) {
-        // Leave anything that is not a plain view alone, and skip views that
-        // are obviously the user's own content.
-        if ([subview isKindOfClass:[UIView class]]) {
-            subview.hidden = YES;
-        }
+        subview.alpha = 0.0f;
     }
 }
 
@@ -19,6 +21,9 @@ static void LTHideControlInternals(UIView *control) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     LTHideControlInternals(self);
+    // The control's own background is a solid square behind our drawing.
+    self.backgroundColor = [UIColor clearColor];
+    self.opaque = NO;
     [self setNeedsDisplay];
 }
 
@@ -85,6 +90,8 @@ static void LTHideControlInternals(UIView *control) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     LTHideControlInternals(self);
+    self.backgroundColor = [UIColor clearColor];
+    self.opaque = NO;
     [self setNeedsDisplay];
 }
 
