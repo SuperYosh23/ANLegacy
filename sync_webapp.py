@@ -90,11 +90,15 @@ def fix_script_tag() -> None:
         return
     text = index.read_text()
     before = text
+    text = text.replace('<script type="module" crossorigin defer ',
+                        '<script defer ')
+    text = text.replace('<script type="module" defer ',
+                        '<script defer ')
     text = text.replace('<script type="module" crossorigin ',
-                        '<script ')
+                        '<script defer ')
     text = text.replace('<script type="module" ',
-                        '<script ')
-    text = text.replace(' crossorigin src="./assets/', ' src="./assets/')
+                        '<script defer ')
+    text = text.replace(' crossorigin src="./assets/', ' defer src="./assets/')
     if text != before:
         index.write_text(text)
         print("rewrote the bundle's script tag as a classic script")
