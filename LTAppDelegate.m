@@ -142,7 +142,7 @@ static void LTUncaughtExceptionHandler(NSException *e) {
 // this needs no availability guard.
 + (UINavigationController *)navControllerForRoot:(UIViewController *)root {
     if (![LTTheme isModern]) {
-        return [LTAppDelegate navControllerForRoot:root];
+        return [[UINavigationController alloc] initWithRootViewController:root];
     }
     return [[UINavigationController alloc] initWithNavigationBarClass:[LTCardNavBar class]
                                                         toolbarClass:[UIToolbar class]];
