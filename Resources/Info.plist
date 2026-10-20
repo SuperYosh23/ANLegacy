@@ -52,6 +52,10 @@
 				<string>Icon</string>
 				<string>Icon@2x</string>
 			</array>
+			<key>CFBundleIconName</key>
+			<string>AppIcon</string>
+			<key>UIPrerenderedIcon</key>
+			<false/>
 		</dict>
 	</dict>
 	<key>UIApplicationSupportsAlternateIcons</key>
@@ -158,6 +162,6 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
-	<false/>
+		<false/>
 </dict>
 </plist>
