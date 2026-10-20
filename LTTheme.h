@@ -61,6 +61,14 @@ extern NSString *const LTThemeDidChangeNotification;
 + (UIColor *)separator;
 + (UIColor *)accent;
 
+// Whether the surfaces the app draws itself should be skeuomorphic.
+//
+// On iOS 6 and earlier the system drew the chrome - the woven background of
+// a grouped table, the raised rows, the glossy bars - and the app's own
+// surfaces were the only flat things on screen. The app draws its own
+// surfaces now, so on those systems they are given the old look to match.
++ (BOOL)usesSkeuomorphicSurfaces;
+
 // Sets a view's tint colour, where the platform has one.
 //
 // -tintColor arrived in iOS 7 and the 3GS runs 6.1.6, where sending it is an

@@ -35,6 +35,7 @@ LegacyMusic_FILES = main.m \
 	LTAppIcon.m \
 	LTSleepTimer.m \
 	LTLyricsOffsetViewController.m \
+	LTLyricsPaperView.m \
 	LTLyricsSettings.m \
 	LTPlaylistPeekViewController.m \
 	LTPeekCoordinator.m \

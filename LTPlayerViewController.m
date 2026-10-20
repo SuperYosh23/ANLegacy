@@ -20,6 +20,7 @@
 #import "LTPeekCoordinator.h"
 #import "LTArtworkPeekViewController.h"
 #import "LTLyricsSettings.h"
+#import "LTLyricsPaperView.h"
 #import "LTPlaylistPicker.h"
 #import "LTPlaylistStore.h"
 #import "LTThemedTableView.h"
@@ -72,6 +73,9 @@ static BOOL sHasShownSwipeHint = NO;
 @property (nonatomic, copy) NSString *generalVideoId;
 @property (nonatomic, strong) NSDictionary *generalInfo;
 @property (nonatomic, strong) UIScrollView *lyricsScroll;
+// The sheet of paper the lyrics sit on, on the systems whose chrome was
+// skeuomorphic.
+@property (nonatomic, strong) LTLyricsPaperView *lyricsPaper;
 @property (nonatomic, strong) NSMutableArray *lyricLabelViews;
 @property (nonatomic, copy) NSArray *lyricLines;
 @property (nonatomic, assign) NSInteger activeLyricIndex;
@@ -1659,14 +1663,29 @@ static const CGFloat transportRowButtonSize = 36.0f;
     // Lyrics, General and the original video.
     self.infoPageControl = [[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"Lyrics", @"General", nil]];
     self.infoPageControl.selectedSegmentIndex = 0;
-    self.infoPageControl.backgroundColor = [UIColor clearColor];
-    [self.infoPageControl setTitleTextAttributes:[NSDictionary dictionaryWithObjectsAndKeys:
-        [UIFont boldSystemFontOfSize:13], NSFontAttributeName,
-        [UIColor colorWithWhite:0.55f alpha:1.0f], NSForegroundColorAttributeName, nil]
-                                       forState:UIControlStateNormal];
-    [self.infoPageControl setTitleTextAttributes:[NSDictionary dictionaryWithObjectsAndKeys:
-        [UIColor colorWithWhite:0.95f alpha:1.0f], NSForegroundColorAttributeName, nil]
-                                       forState:UIControlStateSelected];
+    if ([LTTheme usesSkeuomorphicSurfaces]) {
+        // The system's own segmented control was the glossy one: a blue
+        // gradient under the unselected segment and a silver one under the
+        // selected, with the text the other way round. Leaving it to draw
+        // itself is what makes it look right, so its background is not
+        // cleared and the title colours are the classic pairing.
+        [self.infoPageControl setTitleTextAttributes:[NSDictionary dictionaryWithObjectsAndKeys:
+            [UIFont boldSystemFontOfSize:13], NSFontAttributeName,
+            [UIColor whiteColor], NSForegroundColorAttributeName, nil]
+                                           forState:UIControlStateNormal];
+        [self.infoPageControl setTitleTextAttributes:[NSDictionary dictionaryWithObjectsAndKeys:
+            [UIColor colorWithRed:0.11f green:0.24f blue:0.45f alpha:1.0f], NSForegroundColorAttributeName, nil]
+                                           forState:UIControlStateSelected];
+    } else {
+        self.infoPageControl.backgroundColor = [UIColor clearColor];
+        [self.infoPageControl setTitleTextAttributes:[NSDictionary dictionaryWithObjectsAndKeys:
+            [UIFont boldSystemFontOfSize:13], NSFontAttributeName,
+            [UIColor colorWithWhite:0.55f alpha:1.0f], NSForegroundColorAttributeName, nil]
+                                           forState:UIControlStateNormal];
+        [self.infoPageControl setTitleTextAttributes:[NSDictionary dictionaryWithObjectsAndKeys:
+            [UIColor colorWithWhite:0.95f alpha:1.0f], NSForegroundColorAttributeName, nil]
+                                           forState:UIControlStateSelected];
+    }
     [self.infoPageControl addTarget:self action:@selector(infoPageChanged:) forControlEvents:UIControlEventValueChanged];
     [self.statsPane addSubview:self.infoPageControl];
 
@@ -1678,6 +1697,14 @@ static const CGFloat transportRowButtonSize = 36.0f;
     self.lyricsScroll.directionalLockEnabled = YES;
     self.lyricsScroll.showsHorizontalScrollIndicator = NO;
     [self.statsPane addSubview:self.lyricsScroll];
+
+    // On iOS 6 and earlier the lyrics sit on a sheet of paper, so that the
+    // drawer matches the rest of the app on those systems. It is added to the
+    // scroll view so it slides with the lyrics when the page is dragged.
+    if ([LTTheme usesSkeuomorphicSurfaces]) {
+        self.lyricsPaper = [[LTLyricsPaperView alloc] initWithFrame:CGRectZero];
+        [self.lyricsScroll addSubview:self.lyricsPaper];
+    }
 
     self.generalScroll = [[UIScrollView alloc] initWithFrame:CGRectZero];
     self.generalScroll.backgroundColor = [UIColor clearColor];
@@ -2786,6 +2813,35 @@ static const CGFloat transportRowButtonSize = 36.0f;
     }
 }
 
+// The colour of a lyric line that is not being sung.
+//
+// On the skeuomorphic systems the lyrics are ink on paper rather than light
+// on the dark drawer, so the colour follows the paper.
+- (UIColor *)lyricIdleColor {
+    if ([LTTheme usesSkeuomorphicSurfaces]) {
+        return [UIColor colorWithRed:0.29f green:0.26f blue:0.21f alpha:1.0f];
+    }
+    return [UIColor colorWithWhite:0.18f alpha:1.0f];
+}
+
+// The colour of the line being sung.
+- (UIColor *)lyricActiveColor {
+    if ([LTTheme usesSkeuomorphicSurfaces]) {
+        return [LTTheme accent];
+    }
+    return [UIColor whiteColor];
+}
+
+// The sheet of paper under the lyrics, sized to the text.
+- (void)layoutLyricsPaper {
+    if (!self.lyricsPaper) return;
+    CGSize size = self.lyricsScroll.contentSize;
+    CGFloat inset = 6.0f;
+    CGRect frame = CGRectMake(inset, 6.0f, size.width - inset * 2.0f, size.height - 12.0f);
+    if (frame.size.height < 48.0f) frame.size.height = 48.0f;
+    self.lyricsPaper.frame = frame;
+}
+
 - (void)showLyricsMessage:(NSString *)message {
     self.activeLyricIndex = -1;
     self.lyricLabelViews = nil;
@@ -2798,16 +2854,18 @@ static const CGFloat transportRowButtonSize = 36.0f;
     label.numberOfLines = 0;
     label.textAlignment = NSTextAlignmentCenter;
     label.font = [UIFont systemFontOfSize:15];
-    label.textColor = [UIColor colorWithWhite:0.75f alpha:1.0f];
+    label.textColor = [LTTheme usesSkeuomorphicSurfaces]
+        ? [UIColor colorWithRed:0.40f green:0.37f blue:0.31f alpha:1.0f]
+        : [UIColor colorWithWhite:0.75f alpha:1.0f];
     label.backgroundColor = [UIColor clearColor];
     label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self.lyricsScroll addSubview:label];
-    if (self.lyricsScroll.subviews.count > 1) {
-        for (UIView *sub in self.lyricsScroll.subviews) {
-            if (sub != label) [sub removeFromSuperview];
-        }
+    // Only the lyrics go. The sheet of paper stays.
+    for (UIView *sub in self.lyricsScroll.subviews) {
+        if (sub != label && sub != self.lyricsPaper) [sub removeFromSuperview];
     }
     self.lyricsScroll.contentSize = self.lyricsScroll.bounds.size;
+    [self layoutLyricsPaper];
 }
 
 - (void)showPlainLyrics:(NSString *)plain {
@@ -2836,7 +2894,9 @@ static const CGFloat transportRowButtonSize = 36.0f;
         label.lineBreakMode = NSLineBreakByWordWrapping;
         label.textAlignment = NSTextAlignmentCenter;
         label.font = font;
-        label.textColor = [UIColor colorWithWhite:0.82f alpha:1.0f];
+        label.textColor = [LTTheme usesSkeuomorphicSurfaces]
+            ? [self lyricIdleColor]
+            : [UIColor colorWithWhite:0.82f alpha:1.0f];
         label.backgroundColor = [UIColor clearColor];
         [self.lyricsScroll addSubview:label];
         [labels addObject:label];
@@ -2844,6 +2904,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
     }
     self.lyricLabelViews = labels;
     self.lyricsScroll.contentSize = CGSizeMake(w + inset * 2.0f, y + 14.0f);
+    [self layoutLyricsPaper];
 }
 
 - (CGFloat)lyricRowHeightForText:(NSString *)text font:(UIFont *)font width:(CGFloat)w {
@@ -2879,7 +2940,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
         label.lineBreakMode = NSLineBreakByWordWrapping;
         label.textAlignment = NSTextAlignmentCenter;
         label.font = font;
-        label.textColor = [UIColor colorWithWhite:0.18f alpha:1.0f];
+        label.textColor = [self lyricIdleColor];
         label.backgroundColor = [UIColor clearColor];
         [self.lyricsScroll addSubview:label];
         [labels addObject:label];
@@ -2887,6 +2948,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
     }
     self.lyricLabelViews = labels;
     self.lyricsScroll.contentSize = CGSizeMake(w + inset * 2.0f, y + 16.0f);
+    [self layoutLyricsPaper];
 }
 
 - (void)updateLyricHighlightForTime:(NSTimeInterval)time {
@@ -2902,8 +2964,8 @@ static const CGFloat transportRowButtonSize = 36.0f;
     }
     if (index == self.activeLyricIndex) return;
     self.activeLyricIndex = index;
-    UIColor *activeColor = [UIColor whiteColor];
-    UIColor *idleColor = [UIColor colorWithWhite:0.18f alpha:1.0f];
+    UIColor *activeColor = [self lyricActiveColor];
+    UIColor *idleColor = [self lyricIdleColor];
     for (NSInteger i = 0; i < (NSInteger)self.lyricLabelViews.count; i++) {
         UILabel *label = [self.lyricLabelViews objectAtIndex:(NSUInteger)i];
         UIColor *target = (i == index) ? activeColor : idleColor;

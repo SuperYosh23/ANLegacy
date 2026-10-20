@@ -81,6 +81,7 @@
   /home/superyosh23/LegacyMusic/LTPeekCoordinator.h \
   /home/superyosh23/LegacyMusic/LTArtworkPeekViewController.h \
   /home/superyosh23/LegacyMusic/LTLyricsSettings.h \
+  /home/superyosh23/LegacyMusic/LTLyricsPaperView.h \
   /home/superyosh23/LegacyMusic/LTPlaylistPicker.h \
   /home/superyosh23/LegacyMusic/LTThemedTableView.h
 
@@ -247,6 +248,8 @@
 /home/superyosh23/LegacyMusic/LTArtworkPeekViewController.h:
 
 /home/superyosh23/LegacyMusic/LTLyricsSettings.h:
+
+/home/superyosh23/LegacyMusic/LTLyricsPaperView.h:
 
 /home/superyosh23/LegacyMusic/LTPlaylistPicker.h:
 

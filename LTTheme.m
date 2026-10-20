@@ -217,6 +217,13 @@ static UIColor *LTRGB(int hex) {
     return [UIColor colorWithRed:r green:g blue:b alpha:a];
 }
 
++ (BOOL)usesSkeuomorphicSurfaces {
+    // The modern themes are deliberately modern, so they never take this on.
+    if ([self isModern]) return NO;
+    NSInteger major = [[[UIDevice currentDevice] systemVersion] integerValue];
+    return major < 7;
+}
+
 + (UIColor *)accent {
     LTThemeStyle t = [self currentTheme];
     if (t == LTThemeStyleModernLight) return LTRGB(0xB8475E);   // primary
