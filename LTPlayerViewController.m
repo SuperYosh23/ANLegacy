@@ -78,6 +78,11 @@ static BOOL sHasShownSwipeHint = NO;
 @property (nonatomic, strong) LTLyricsPaperView *lyricsPaper;
 @property (nonatomic, strong) NSMutableArray *lyricLabelViews;
 @property (nonatomic, copy) NSArray *lyricLines;
+// The plain, untimed lyrics, kept so they can be laid out again for a drawer
+// that is a different width.
+@property (nonatomic, copy) NSString *lyricsPlainText;
+// The width the lyrics were last laid out for.
+@property (nonatomic, assign) CGFloat lyricsLayoutWidth;
 @property (nonatomic, assign) NSInteger activeLyricIndex;
 @property (nonatomic, copy) NSString *lyricsVideoId;
 @property (nonatomic, strong) UILabel *pagesHint;
@@ -406,9 +411,6 @@ static BOOL sHasShownSwipeHint = NO;
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
     BOOL dock = [self isDockMode];
     if ([self.infoPagePans containsObject:(id)gestureRecognizer]) {
-        // In dock mode the horizontal axis belongs to the side drawers, so the
-        // pages are switched with the segmented control rather than a swipe.
-        if (dock) return NO;
         // Only claim the touch for paging when the movement is genuinely sideways,
         // so a vertical pull on the drawer is not stolen mid-gesture.
         CGPoint v = [(UIPanGestureRecognizer *)gestureRecognizer velocityInView:self.statsPane];
@@ -1892,6 +1894,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
         CGFloat topPad = [self drawerTopPadding];
         CGFloat strip = 28.0f;
         [self clampPageWidths];
+        [self relayoutLyrics];
 
         // Vertical handle strips on the edges facing the main content: queue's
         // on its right edge, lyrics' on its left.
@@ -1919,6 +1922,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     CGFloat handleH = 40.0f;
     CGFloat topPad = [self drawerTopPadding];
     [self clampPageWidths];
+    [self relayoutLyrics];
 
     self.queueHandle.frame = CGRectMake(0, drawerH - handleH, w, handleH);
     self.queueHeader.frame = CGRectMake(16, 10 + topPad, w - 32, 22);
@@ -2933,11 +2937,37 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     NSString *plain = [result objectForKey:@"lyrics"];
     if ([plain isKindOfClass:[NSString class]] && plain.length) {
         self.lyricsVideoId = videoId;
+        self.lyricsPlainText = plain;
         [self showPlainLyrics:plain];
     } else {
         self.lyricsVideoId = nil;
         [self showLyricsMessage:@"No lyrics available\nfor this song."];
     }
+}
+
+// Lays the lyrics out again for the width the drawer is now.
+//
+// The lines are laid out for the width they were loaded at, and the drawer in
+// landscape is much narrower than the one in portrait, so the text ran off the
+// side of it and away from the centre. Re-laying them out keeps each line
+// centred in the drawer it is in.
+- (void)relayoutLyrics {
+    if (!self.lyricsScroll) return;
+    CGFloat width = CGRectGetWidth(self.lyricsScroll.bounds);
+    if (width < 1.0f) return;
+    if (fabs(width - self.lyricsLayoutWidth) < 0.5f) return;
+    self.lyricsLayoutWidth = width;
+
+    CGPoint offset = self.lyricsScroll.contentOffset;
+    if (self.lyricLines.count) {
+        [self renderLyricLinesAnimated:NO];
+    } else if (self.lyricsPlainText.length) {
+        [self showPlainLyrics:self.lyricsPlainText];
+    } else {
+        return;   // the message, which is laid out by its autoresizing mask
+    }
+    self.lyricsScroll.contentOffset = offset;
+    [self updateLyricHighlightForTime:[[LTPlayerController sharedController] currentTime]];
 }
 
 // The colour of a lyric line that is not being sung.
@@ -3033,6 +3063,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     }
     self.lyricLabelViews = labels;
     self.lyricsScroll.contentSize = CGSizeMake(w + inset * 2.0f, y + 14.0f);
+    self.lyricsLayoutWidth = CGRectGetWidth(self.lyricsScroll.bounds);
     [self layoutLyricsPaper];
 }
 
@@ -3077,6 +3108,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     }
     self.lyricLabelViews = labels;
     self.lyricsScroll.contentSize = CGSizeMake(w + inset * 2.0f, y + 16.0f);
+    self.lyricsLayoutWidth = CGRectGetWidth(self.lyricsScroll.bounds);
     [self layoutLyricsPaper];
 }
 

@@ -76,17 +76,20 @@ static const CGFloat LTArtworkSize = 44.0f;
     [self setNeedsDisplay];
 }
 
-// The area the row's contents live in: the card, clipped to the cell's
-// content view. In editing mode that view is moved aside to make room for
-// the editing controls, so the contents are pulled in with it.
-- (CGRect)contentArea {
+// The card's own rect: the row's margin, clipped to the cell's content view.
+//
+// In editing mode the platform moves that view aside to make room for the
+// editing controls - the queue is always in editing mode, so its reorder
+// handles are always there - and the card moves in with it, so the controls
+// are not drawn over it.
+- (CGRect)cardRect {
     CGRect card = CGRectMake(LTCardInset, LTCardGap,
                              CGRectGetWidth(self.bounds) - LTCardInset * 2.0f,
                              CGRectGetHeight(self.bounds) - LTCardGap);
     if (CGRectIsEmpty(self.contentRect)) return card;
-    CGRect area = CGRectIntersection(card, self.contentRect);
-    if (CGRectIsEmpty(area)) return card;
-    return area;
+    CGRect clipped = CGRectIntersection(card, self.contentRect);
+    if (CGRectIsEmpty(clipped)) return card;
+    return clipped;
 }
 
 // The control is placed against the contents' own right edge, with the same
@@ -101,9 +104,9 @@ static const CGFloat LTArtworkSize = 44.0f;
         frame = control.frame;
     }
     if (CGRectGetWidth(frame) <= 0.0f) frame = CGRectMake(0, 0, 22.0f, 22.0f);
-    CGRect content = [self contentArea];
-    frame.origin.x = CGRectGetMaxX(content) - 12.0f - CGRectGetWidth(frame);
-    frame.origin.y = CGRectGetMidY(content) - CGRectGetHeight(frame) / 2.0f;
+    CGRect card = [self cardRect];
+    frame.origin.x = CGRectGetMaxX(card) - 12.0f - CGRectGetWidth(frame);
+    frame.origin.y = CGRectGetMidY(card) - CGRectGetHeight(frame) / 2.0f;
     control.frame = frame;
 }
 
@@ -125,9 +128,7 @@ static const CGFloat LTArtworkSize = 44.0f;
 
     // The row covers the whole cell, so the card is inset inside it. The gap
     // to the left of the card is where a row's indicator goes.
-    CGRect cardRect = CGRectMake(LTCardInset, LTCardGap,
-                                  CGRectGetWidth(rect) - LTCardInset * 2.0f,
-                                  CGRectGetHeight(rect) - LTCardGap);
+    CGRect cardRect = [self cardRect];
 
     // An image smaller than the artwork slot is an indicator, not artwork: the
     // queue puts its little play glyph there to mark the track that is
@@ -161,8 +162,8 @@ static const CGFloat LTArtworkSize = 44.0f;
     }
 
     CGFloat pad = 12.0f;
-    // The contents sit inside the card, and inside the cell's content view.
-    CGRect content = CGRectOffset([self contentArea], -cardRect.origin.x, -cardRect.origin.y);
+    // The contents sit inside the card.
+    CGRect content = inner;
     CGFloat textX = CGRectGetMinX(content) + pad;
     CGFloat textWidth = CGRectGetMaxX(content) - textX - pad;
     // The accessory takes its space off the end of the text.
