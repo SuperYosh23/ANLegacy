@@ -38,7 +38,7 @@ static BOOL sHasShownSwipeHint = NO;
 @property (nonatomic, strong) UIView *queueHandle;
 @property (nonatomic, strong) UIView *statsHandle;
 @property (nonatomic, strong) UILabel *queueHeader;
-@property (nonatomic, strong) UITableView *queueTable;
+@property (nonatomic, strong) LTThemedTableView *queueTable;
 // The lyrics drawer is now the "info" drawer and carries more than one page, so
 // the old static title is replaced by a segmented control that switches between
 // them. Both pages are plain views laid out with frames, matching the rest of
@@ -1625,6 +1625,9 @@ static const CGFloat transportRowButtonSize = 36.0f;
     self.queueTable = [[LTThemedTableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     self.queueTable.dataSource = self;
     self.queueTable.delegate = self;
+    // The rows keep clear of the editing controls, the same as the queue
+    // screen's.
+    self.queueTable.leadingRowInset = 38.0f;
     self.queueTable.backgroundColor = [UIColor clearColor];
     self.queueTable.separatorColor = [LTTheme isModern]
         ? [LTTheme separator]
