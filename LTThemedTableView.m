@@ -81,8 +81,11 @@ static const CGFloat LTArtworkSize = 44.0f;
         frame = control.frame;
     }
     if (CGRectGetWidth(frame) <= 0.0f) frame = CGRectMake(0, 0, 22.0f, 22.0f);
-    frame.origin.x = CGRectGetWidth(self.bounds) - 12.0f - CGRectGetWidth(frame);
-    frame.origin.y = (CGRectGetHeight(self.bounds) - CGRectGetHeight(frame)) / 2.0f;
+    CGRect card = CGRectMake(LTCardInset, LTCardGap,
+                              CGRectGetWidth(self.bounds) - LTCardInset * 2.0f,
+                              CGRectGetHeight(self.bounds) - LTCardGap);
+    frame.origin.x = CGRectGetMaxX(card) - 12.0f - CGRectGetWidth(frame);
+    frame.origin.y = CGRectGetMidY(card) - CGRectGetHeight(frame) / 2.0f;
     control.frame = frame;
 }
 
@@ -100,9 +103,15 @@ static const CGFloat LTArtworkSize = 44.0f;
 - (void)drawRect:(CGRect)rect {
     CGFloat radius = [LTTheme cornerRadius];
 
+    // The row covers the whole cell, so the card is inset inside it. The gap
+    // to the left of the card is where a row's indicator goes.
+    CGRect cardRect = CGRectMake(LTCardInset, LTCardGap,
+                                  CGRectGetWidth(rect) - LTCardInset * 2.0f,
+                                  CGRectGetHeight(rect) - LTCardGap);
+
     // The card. A selected row is filled with the theme's accent container, the
     // way Material 3 marks a selected list item.
-    UIBezierPath *card = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius];
+    UIBezierPath *card = [UIBezierPath bezierPathWithRoundedRect:cardRect cornerRadius:radius];
     if (self.selected) {
         [[LTTheme accent] setFill];
         [card fill];
@@ -113,7 +122,7 @@ static const CGFloat LTArtworkSize = 44.0f;
 
     CGFloat pad = 12.0f;
     CGFloat textX = pad;
-    CGFloat textWidth = CGRectGetWidth(rect) - pad * 2.0f;
+    CGFloat textWidth = CGRectGetWidth(cardRect) - pad * 2.0f;
     // The accessory takes its space off the end of the text.
     CGFloat accessoryWidth = 0.0f;
     if (self.accessoryControl) {
@@ -123,37 +132,39 @@ static const CGFloat LTArtworkSize = 44.0f;
 
     // The artwork, with Material 3's rounded shape.
     if (self.artwork) {
-        CGRect slot = CGRectMake(pad, (CGRectGetHeight(rect) - LTArtworkSize) / 2.0f,
-                                 LTArtworkSize, LTArtworkSize);
-        // An image is never stretched up to fill the slot. The queue puts its
-        // little play glyph in the artwork slot to mark the track that is
-        // playing, and drawing that at the slot's size made it enormous; it
-        // is an indicator, not artwork, so it keeps the size it is.
         CGSize natural = self.artwork.size;
-        CGRect art = slot;
-        if (natural.width < slot.size.width && natural.height < slot.size.height) {
-            art = CGRectMake(CGRectGetMidX(slot) - natural.width / 2.0f,
-                             CGRectGetMidY(slot) - natural.height / 2.0f,
-                             natural.width, natural.height);
+        // An image smaller than the artwork slot is an indicator, not
+        // artwork: the queue puts its little play glyph there to mark the
+        // track that is playing. An indicator goes in the gutter to the left
+        // of the card, where there is room for it, and keeps the size it is.
+        BOOL isIndicator = natural.width < LTArtworkSize && natural.height < LTArtworkSize;
+        if (isIndicator) {
+            CGRect spot = CGRectMake((LTCardInset - natural.width) / 2.0f,
+                                     CGRectGetMidY(cardRect) - natural.height / 2.0f,
+                                     natural.width, natural.height);
+            [self.artwork drawInRect:spot];
+        } else {
+            CGRect slot = CGRectMake(pad, (CGRectGetHeight(cardRect) - LTArtworkSize) / 2.0f,
+                                     LTArtworkSize, LTArtworkSize);
+            UIBezierPath *clip = [UIBezierPath bezierPathWithRoundedRect:slot
+                                                              cornerRadius:[LTTheme largeCornerRadius]];
+            CGContextRef ctx = UIGraphicsGetCurrentContext();
+            if (ctx) {
+                CGContextSaveGState(ctx);
+                [clip addClip];
+                [self.artwork drawInRect:slot];
+                CGContextRestoreGState(ctx);
+            }
+            textX = CGRectGetMaxX(slot) + pad;
+            textWidth = CGRectGetWidth(cardRect) - textX - pad - accessoryWidth;
         }
-        UIBezierPath *clip = [UIBezierPath bezierPathWithRoundedRect:slot
-                                                          cornerRadius:[LTTheme largeCornerRadius]];
-        CGContextRef ctx = UIGraphicsGetCurrentContext();
-        if (ctx) {
-            CGContextSaveGState(ctx);
-            [clip addClip];
-            [self.artwork drawInRect:art];
-            CGContextRestoreGState(ctx);
-        }
-        textX = CGRectGetMaxX(slot) + pad;
-        textWidth = CGRectGetWidth(rect) - textX - pad - accessoryWidth;
     }
 
     // The trailing accessory, if the screen set one.
     if (self.accessoryImage) {
         CGFloat size = 22.0f;
-        CGRect art = CGRectMake(CGRectGetWidth(rect) - pad - size,
-                                (CGRectGetHeight(rect) - size) / 2.0f, size, size);
+        CGRect art = CGRectMake(CGRectGetMaxX(cardRect) - pad - size,
+                                CGRectGetMidY(cardRect) - size / 2.0f, size, size);
         [self.accessoryImage drawInRect:art];
     }
 
@@ -167,7 +178,7 @@ static const CGFloat LTArtworkSize = 44.0f;
     CGFloat titleHeight = 20.0f;
     CGFloat subtitleHeight = 16.0f;
     CGFloat totalHeight = titleHeight + (hasSubtitle ? subtitleHeight : 0.0f);
-    CGFloat titleY = (CGRectGetHeight(rect) - totalHeight) / 2.0f;
+    CGFloat titleY = CGRectGetMidY(cardRect) - totalHeight / 2.0f;
 
     // The title is drawn with attributes rather than withFont:, so the colour
     // can be the theme's.
@@ -298,15 +309,12 @@ static void LTSwizzleAccessoryRecording(void) {
         [self takeAccessoryFromCell:cell intoRow:row];
         [row setNeedsDisplay];
 
-        CGRect frame = cell.bounds;
-        frame.origin.x = LTCardInset;
-        frame.size.width -= LTCardInset * 2.0f;
-        // The card starts below the top of the cell, for the gap, and runs all
-        // the way to the bottom. The platform draws its separator at the very
-        // bottom edge of the cell, so the card covers it.
-        frame.origin.y += LTCardGap;
-        frame.size.height -= LTCardGap;
-        row.frame = frame;
+        // The row covers the whole cell rather than just the card, so that it
+        // can draw in the gutter to the left of the card. The card itself is
+        // inset inside it: it starts below the top of the cell, for the gap,
+        // and runs all the way to the bottom. The platform draws its separator
+        // at the very bottom edge of the cell, so the card covers it.
+        row.frame = cell.bounds;
 
         // The cell's own chrome is what makes this still look like an iOS
         // list, so it goes: no background, no background view, no separator,

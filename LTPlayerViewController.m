@@ -1743,7 +1743,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
         gloss.contents = (id)glossImage.CGImage;
         gloss.contentsGravity = kCAGravityResize;
         gloss.contentsScale = [UIScreen mainScreen].scale;
-        gloss.opacity = 0.55f;
+        gloss.opacity = 0.275f;
         [panel addSublayer:gloss];
     }
 
@@ -3147,7 +3147,10 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
 - (UIImage *)scaledQueueIcon:(UIImage *)image {
     if (!image) return nil;
     CGFloat s = [UIScreen mainScreen].scale;
-    CGSize size = CGSizeMake(14.0f, 14.0f);
+    // The glyph marks the track that is playing. In the modern themes it
+    // goes in the gutter to the left of the card, so it is a little bigger
+    // than the plain list's.
+    CGSize size = CGSizeMake(16.0f, 16.0f);
     UIGraphicsBeginImageContextWithOptions(size, NO, s);
     [image drawInRect:CGRectMake(0, 0, size.width, size.height)];
     UIImage *result = UIGraphicsGetImageFromCurrentImageContext();
