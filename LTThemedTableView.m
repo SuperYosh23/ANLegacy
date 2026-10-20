@@ -488,16 +488,27 @@ static void LTSwizzleAccessoryRecording(void) {
 - (void)takeAccessoryFromCell:(UITableViewCell *)cell intoRow:(LTCardRowView *)row {
     UIView *wanted = objc_getAssociatedObject(cell, kLTAccessoryWantedKey);
     UIView *held = objc_getAssociatedObject(cell, kLTAccessoryHeldKey);
-    if (wanted == held) return;
+    if (wanted != held) {
+        objc_setAssociatedObject(cell, kLTAccessoryHeldKey, wanted, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        row.accessoryControl = wanted;
+        if (wanted) [self themeAccessory:wanted];
+    }
 
-    // Emptying the cell's accessory view is our own change, not the screen's.
-    objc_setAssociatedObject(cell, kLTAccessoryTakingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    cell.accessoryView = nil;
-    objc_setAssociatedObject(cell, kLTAccessoryTakingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-
-    objc_setAssociatedObject(cell, kLTAccessoryHeldKey, wanted, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    row.accessoryControl = wanted;
-    if (wanted) [self themeAccessory:wanted];
+    // The cell must not keep the accessory, whatever it was set to. The
+    // platform lays an accessory out against the cell's own edge, which is
+    // outside the card, and it narrows the cell's content view to make room
+    // for it - so the text would jump about as the cell is laid out again.
+    //
+    // This has to be done even when the accessory has not changed: the
+    // screen can hand the same accessory back to the same cell, and the cell
+    // would then be holding it again without the table noticing.
+    if (cell.accessoryView) {
+        // Emptying the cell's accessory view is our own change, not the
+        // screen's.
+        objc_setAssociatedObject(cell, kLTAccessoryTakingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        cell.accessoryView = nil;
+        objc_setAssociatedObject(cell, kLTAccessoryTakingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
 }
 
 // Gives the accessory the theme's colours.
