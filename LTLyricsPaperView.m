@@ -22,48 +22,26 @@ static void LTPaperComponents(UIColor *color, CGFloat *out) {
     out[0] = r; out[1] = g; out[2] = b; out[3] = a;
 }
 
-// A small linear congruential generator, so the pattern is fixed from run to
-// run rather than changing every time the app is launched.
-static unsigned int LTPaperNext(unsigned int *state) {
-    *state = *state * 1103515245u + 12345u;
-    return (*state >> 16) & 0xFFu;
-}
-
-// A small tile of paper fibre, drawn once and used as a pattern.
+// The paper's texture.
+//
+// It is a PNG rather than something drawn here, because a texture has to be
+// three things at once and only a file gets all three: seamless, because the
+// sheet is far larger than the tile and the tile is drawn as a pattern;
+// unscaled, because the grain has to be the same size on every device, so
+// there is a version for each scale; and uncorrelated, because the first
+// attempt drew the fibre as alternating one-pixel rows and read as hard
+// horizontal banding.
+//
+// tools/make_paper_texture.py generates the three files, and
+// tools/paper_texture_preview.py renders them over the paper so they can be
+// judged without a device.
 static UIImage *LTPaperTexture(void) {
     static UIImage *texture = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        const int size = 32;
-        UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), NO, 1.0f);
-        CGContextRef ctx = UIGraphicsGetCurrentContext();
-        if (!ctx) {
-            UIGraphicsEndImageContext();
-            return;
-        }
-
-        unsigned int seed = 22695477u;
-
-        // The fibres: fine lines running across the sheet, each a little
-        // darker or lighter than the one above it.
-        for (int y = 0; y < size; y++) {
-            unsigned int v = LTPaperNext(&seed);
-            CGFloat alpha = 0.020f + (CGFloat)(v % 7) * 0.006f;
-            UIColor *fibre = [UIColor colorWithWhite:(v & 1) ? 1.0f : 0.0f alpha:alpha];
-            [fibre setFill];
-            CGContextFillRect(ctx, CGRectMake(0, y, size, 1));
-        }
-
-        // And a few flecks, so it is not perfectly regular.
-        for (int i = 0; i < 40; i++) {
-            unsigned int v = LTPaperNext(&seed);
-            CGFloat alpha = 0.03f + (CGFloat)(v % 5) * 0.01f;
-            [[UIColor colorWithWhite:0.35f alpha:alpha] setFill];
-            CGContextFillRect(ctx, CGRectMake((CGFloat)(v % size), (CGFloat)(LTPaperNext(&seed) % size), 1.0f, 1.0f));
-        }
-
-        texture = UIGraphicsGetImageFromCurrentImageContext();
-        UIGraphicsEndImageContext();
+        // -imageNamed: picks the variant that matches the screen, so the
+        // pattern is drawn at the right density on every device.
+        texture = [UIImage imageNamed:@"PaperTexture"];
     });
     return texture;
 }
@@ -124,13 +102,10 @@ static UIImage *LTPaperTexture(void) {
         CGColorSpaceRelease(space);
     }
 
-    // And the fibre.
+    // And the fibre. The texture is a darkening overlay, so it is drawn with
+    // plain alpha over the paper.
     UIImage *texture = LTPaperTexture();
-    if (texture) {
-        CGContextSetAlpha(ctx, 0.9f);
-        [texture drawAsPatternInRect:card];
-        CGContextSetAlpha(ctx, 1.0f);
-    }
+    if (texture) [texture drawAsPatternInRect:card];
 
     CGContextRestoreGState(ctx);
 
