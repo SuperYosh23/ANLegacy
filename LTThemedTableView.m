@@ -416,6 +416,12 @@ static void LTSwizzleAccessoryRecording(void) {
     cell.detailTextLabel.hidden = YES;
     cell.imageView.hidden = YES;
     cell.contentView.backgroundColor = [UIColor clearColor];
+    // The row is the cell's width wide, so that the card spans the cell
+    // rather than only the part of the content view that is left after the
+    // editing controls. Without this the card is chopped off at the content
+    // view's edge, so indenting it only makes it narrower.
+    cell.contentView.clipsToBounds = NO;
+    cell.clipsToBounds = NO;
 
     if (cell.backgroundView != nil) cell.backgroundView = nil;
         UIColor *original = objc_getAssociatedObject(cell, kLTCellOriginalBackgroundKey);
@@ -505,6 +511,8 @@ static void LTSwizzleAccessoryRecording(void) {
         cell.textLabel.hidden = NO;
         cell.detailTextLabel.hidden = NO;
         cell.imageView.hidden = NO;
+        cell.contentView.clipsToBounds = YES;
+        cell.clipsToBounds = YES;
 
         UIColor *original = objc_getAssociatedObject(cell, kLTCellOriginalBackgroundKey);
         if (original) {
