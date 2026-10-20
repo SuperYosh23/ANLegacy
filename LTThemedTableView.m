@@ -1,5 +1,6 @@
 #import "LTThemedTableView.h"
 #import "LTTheme.h"
+#import "LTLog.h"
 #import <objc/runtime.h>
 
 // Horizontal inset of a card from the edge of the table. Material 3 uses 16pt
@@ -257,7 +258,9 @@ static void LTSwizzleAccessoryRecording(void) {
     if (original && replacement) method_exchangeImplementations(original, replacement);
 }
 
-@implementation LTThemedTableView
+@implementation LTThemedTableView {
+    BOOL _loggedGeometry;
+}
 
 - (id)initWithFrame:(CGRect)frame style:(UITableViewStyle)style {
     self = (self = [super initWithFrame:frame style:style]) ? self : nil;
@@ -324,7 +327,26 @@ static void LTSwizzleAccessoryRecording(void) {
         // inset inside it: it starts below the top of the cell, for the gap,
         // and runs all the way to the bottom. The platform draws its separator
         // at the very bottom edge of the cell, so the card covers it.
-        row.frame = cell.bounds;
+        //
+        // The row lives in the cell's content view, and that is moved aside
+        // when the cell is in editing mode - the queue is always in editing
+        // mode, so its reorder handles are always there. The row makes up for
+        // that, so the card still spans the cell and the indicator still sits
+        // against the edge of the screen.
+        UIView *container = cell.contentView ?: cell;
+        CGRect frame = cell.bounds;
+        frame.origin.x = -container.frame.origin.x;
+        frame.origin.y = -container.frame.origin.y;
+        row.frame = frame;
+
+        if (!self->_loggedGeometry) {
+            self->_loggedGeometry = YES;
+            LTLog(@"THEME row cell=%@ content=%@ row=%@ artwork=%@ accessory=%@",
+                  NSStringFromCGRect(cell.bounds), NSStringFromCGRect(container.frame),
+                  NSStringFromCGRect(row.frame),
+                  row.artwork ? NSStringFromCGSize(row.artwork.size) : @"none",
+                  cell.accessoryView ? NSStringFromCGSize(cell.accessoryView.frame.size) : @"none");
+        }
 
         // The cell's own chrome is what makes this still look like an iOS
         // list, so it goes: no background, no background view, no separator,
