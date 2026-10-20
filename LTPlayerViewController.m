@@ -179,14 +179,15 @@ static BOOL sHasShownSwipeHint = NO;
     [self.view addSubview:self.mainPane];
 
     self.queuePane = [[UIView alloc] initWithFrame:CGRectMake(0, -drawerH, W, drawerH)];
-    self.queuePane.backgroundColor = [UIColor colorWithWhite:0.10f alpha:0.97f];
     self.queuePane.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [self.view addSubview:self.queuePane];
 
     self.statsPane = [[UIView alloc] initWithFrame:CGRectMake(0, H, W, drawerH)];
-    self.statsPane.backgroundColor = [UIColor colorWithWhite:0.10f alpha:0.97f];
     self.statsPane.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [self.view addSubview:self.statsPane];
+
+    [self applyDrawerBackgroundTo:self.queuePane];
+    [self applyDrawerBackgroundTo:self.statsPane];
 
     self.queueDrawerOpen = NO;
     self.statsDrawerOpen = NO;
@@ -1590,6 +1591,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
         self.queuePane.frame = CGRectMake(0, self.queueDrawerOpen ? 0.0f : -drawerH, w, drawerH);
         self.statsPane.frame = CGRectMake(0, self.statsDrawerOpen ? (h - drawerH) : h, w, drawerH);
     }
+    [self updateDrawerGloss];
 }
 
 - (UIView *)makeHandleView {
@@ -1599,7 +1601,9 @@ static const CGFloat transportRowButtonSize = 36.0f;
 
     UIView *grip = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 40, 5)];
     grip.tag = 99;
-    grip.backgroundColor = [UIColor colorWithWhite:1.0f alpha:0.55f];
+    grip.backgroundColor = [LTTheme isModern]
+        ? [LTTheme secondaryText]
+        : [UIColor colorWithWhite:1.0f alpha:0.55f];
     grip.layer.cornerRadius = 2.5f;
     [strip addSubview:grip];
     return strip;
@@ -1615,7 +1619,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
 - (void)buildQueuePane {
     self.queueHeader = [[UILabel alloc] initWithFrame:CGRectZero];
     self.queueHeader.font = [UIFont boldSystemFontOfSize:14];
-    self.queueHeader.textColor = [UIColor whiteColor];
+    self.queueHeader.textColor = [self drawerTextColor];
     self.queueHeader.backgroundColor = [UIColor clearColor];
     [self.queuePane addSubview:self.queueHeader];
 
@@ -1623,7 +1627,9 @@ static const CGFloat transportRowButtonSize = 36.0f;
     self.queueTable.dataSource = self;
     self.queueTable.delegate = self;
     self.queueTable.backgroundColor = [UIColor clearColor];
-    self.queueTable.separatorColor = [UIColor colorWithWhite:1.0f alpha:0.25f];
+    self.queueTable.separatorColor = [LTTheme isModern]
+        ? [LTTheme separator]
+        : [UIColor colorWithWhite:1.0f alpha:0.25f];
     self.queueTable.rowHeight = 50.0f;
     self.queueTable.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     // Always-on reorder handles (Apple Music style): stay in editing mode but
@@ -1659,6 +1665,102 @@ static const CGFloat transportRowButtonSize = 36.0f;
           [[LTPlayerController sharedController] shuffleEnabled]);
 }
 
+// The name of the layer that carries a drawer's gloss, so it can be found
+// again when the theme changes underneath it.
+static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
+
+// The text colour for the drawers.
+//
+// The drawers are a panel that follows the theme, so the text on them has to
+// follow it too: white on the dark panel of the native theme, the theme's own
+// colours when the modern themes are on.
+- (UIColor *)drawerTextColor {
+    if ([LTTheme isModern]) return [LTTheme text];
+    return [UIColor whiteColor];
+}
+
+// The colour of a caption in a drawer.
+- (UIColor *)drawerSecondaryTextColor {
+    if ([LTTheme isModern]) return [LTTheme secondaryText];
+    return [UIColor colorWithWhite:0.85f alpha:1.0f];
+}
+
+// The colour of the faintest text in a drawer.
+- (UIColor *)drawerFaintTextColor {
+    if ([LTTheme isModern]) return [LTTheme secondaryText];
+    return [UIColor colorWithWhite:0.60f alpha:1.0f];
+}
+
+// The colour of the track that is playing, in the queue.
+- (UIColor *)drawerHighlightColor {
+    if ([LTTheme isModern]) return [LTTheme accent];
+    return [UIColor colorWithRed:0.35f green:0.68f blue:1.0f alpha:1.0f];
+}
+
+// The panel a drawer is drawn on.
+//
+// The modern themes use their own surface, so a drawer looks like part of
+// the app rather than a black overlay laid over it. iOS 6 gets the glossy
+// panel of the time - a gradient with a highlight across the top - and
+// everywhere else it is the dark overlay it has always been.
+- (void)applyDrawerBackgroundTo:(UIView *)pane {
+    for (CALayer *layer in [pane.layer.sublayers copy]) {
+        if ([layer.name isEqualToString:kLTDrawerGlossName]) [layer removeFromSuperlayer];
+    }
+    if ([LTTheme isModern]) {
+        pane.backgroundColor = [LTTheme background];
+        return;
+    }
+    if ([LTTheme usesSkeuomorphicSurfaces]) {
+        pane.backgroundColor = [UIColor clearColor];
+        [self addGlossToDrawer:pane];
+        return;
+    }
+    pane.backgroundColor = [UIColor colorWithWhite:0.10f alpha:0.97f];
+}
+
+// The glossy panel of the old iOS: a gradient with a highlight across the
+// top of it.
+- (void)addGlossToDrawer:(UIView *)pane {
+    CAGradientLayer *gloss = [CAGradientLayer layer];
+    gloss.name = kLTDrawerGlossName;
+    gloss.colors = @[
+        (id)[UIColor colorWithRed:0.243f green:0.267f blue:0.302f alpha:1.0f].CGColor,
+        (id)[UIColor colorWithRed:0.043f green:0.051f blue:0.063f alpha:1.0f].CGColor,
+    ];
+    gloss.startPoint = CGPointMake(0.5f, 0.0f);
+    gloss.endPoint = CGPointMake(0.5f, 1.0f);
+    [pane.layer addSublayer:gloss];
+
+    // The highlight along the top, which is what makes it read as glossy.
+    CAGradientLayer *shine = [CAGradientLayer layer];
+    shine.colors = @[
+        (id)[UIColor colorWithWhite:1.0f alpha:0.20f].CGColor,
+        (id)[UIColor colorWithWhite:1.0f alpha:0.0f].CGColor,
+    ];
+    shine.startPoint = CGPointMake(0.5f, 0.0f);
+    shine.endPoint = CGPointMake(0.5f, 1.0f);
+    [gloss addSublayer:shine];
+
+    [self updateDrawerGloss];
+}
+
+// The gloss has to follow the drawer it is on.
+- (void)updateDrawerGloss {
+    for (UIView *pane in @[self.queuePane, self.statsPane]) {
+        if (!pane) continue;
+        for (CALayer *layer in pane.layer.sublayers) {
+            if (![layer.name isEqualToString:kLTDrawerGlossName]) continue;
+            layer.frame = pane.bounds;
+            for (CALayer *shine in layer.sublayers) {
+                shine.frame = CGRectMake(0.0f, 0.0f,
+                                         CGRectGetWidth(pane.bounds),
+                                         CGRectGetHeight(pane.bounds) * 0.45f);
+            }
+        }
+    }
+}
+
 - (void)buildStatsPane {
     // Lyrics, General and the original video.
     self.infoPageControl = [[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"Lyrics", @"General", nil]];
@@ -1680,11 +1782,15 @@ static const CGFloat transportRowButtonSize = 36.0f;
         self.infoPageControl.backgroundColor = [UIColor clearColor];
         [self.infoPageControl setTitleTextAttributes:[NSDictionary dictionaryWithObjectsAndKeys:
             [UIFont boldSystemFontOfSize:13], NSFontAttributeName,
-            [UIColor colorWithWhite:0.55f alpha:1.0f], NSForegroundColorAttributeName, nil]
+            [LTTheme isModern] ? [LTTheme secondaryText] : [UIColor colorWithWhite:0.55f alpha:1.0f],
+            NSForegroundColorAttributeName, nil]
                                            forState:UIControlStateNormal];
         [self.infoPageControl setTitleTextAttributes:[NSDictionary dictionaryWithObjectsAndKeys:
             [UIColor colorWithWhite:0.95f alpha:1.0f], NSForegroundColorAttributeName, nil]
                                            forState:UIControlStateSelected];
+    }
+    if ([LTTheme isModern]) {
+        [LTTheme setTintColor:[LTTheme accent] onView:self.infoPageControl];
     }
     [self.infoPageControl addTarget:self action:@selector(infoPageChanged:) forControlEvents:UIControlEventValueChanged];
     [self.statsPane addSubview:self.infoPageControl];
@@ -2618,7 +2724,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
     label.numberOfLines = 0;
     label.textAlignment = NSTextAlignmentCenter;
     label.font = [UIFont systemFontOfSize:15];
-    label.textColor = [UIColor colorWithWhite:0.75f alpha:1.0f];
+    label.textColor = [self drawerSecondaryTextColor];
     label.backgroundColor = [UIColor clearColor];
     label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self.generalScroll addSubview:label];
@@ -2653,7 +2759,9 @@ static const CGFloat transportRowButtonSize = 36.0f;
     NSString *avatarURL = [info objectForKey:@"avatarURL"];
     if (avatarURL.length) {
         self.generalAvatar = [[UIImageView alloc] initWithFrame:CGRectMake(0, y, 64, 64)];
-        self.generalAvatar.backgroundColor = [UIColor colorWithWhite:0.16f alpha:1.0f];
+        self.generalAvatar.backgroundColor = [LTTheme isModern]
+            ? [LTTheme fill]
+            : [UIColor colorWithWhite:0.16f alpha:1.0f];
         self.generalAvatar.contentMode = UIViewContentModeScaleAspectFill;
         self.generalAvatar.clipsToBounds = YES;
         self.generalAvatar.layer.cornerRadius = 32.0f;
@@ -2681,7 +2789,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
     name.numberOfLines = 0;
     name.lineBreakMode = NSLineBreakByWordWrapping;
     name.font = titleFont;
-    name.textColor = [UIColor colorWithWhite:0.97f alpha:1.0f];
+    name.textColor = [self drawerTextColor];
     name.backgroundColor = [UIColor clearColor];
     [self.generalScroll addSubview:name];
     y += titleH + 8.0f;
@@ -2691,7 +2799,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
         UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(inset, y, inner, 18)];
         sub.text = duration;
         sub.font = [UIFont systemFontOfSize:13];
-        sub.textColor = [UIColor colorWithWhite:0.60f alpha:1.0f];
+        sub.textColor = [self drawerFaintTextColor];
         sub.backgroundColor = [UIColor clearColor];
         [self.generalScroll addSubview:sub];
         y += 24.0f;
@@ -2721,7 +2829,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
         UILabel *k = [[UILabel alloc] initWithFrame:CGRectMake(inset, y, 104, 20)];
         k.text = key;
         k.font = [UIFont systemFontOfSize:13];
-        k.textColor = [UIColor colorWithWhite:0.58f alpha:1.0f];
+        k.textColor = [self drawerFaintTextColor];
         k.backgroundColor = [UIColor clearColor];
         [self.generalScroll addSubview:k];
 
@@ -2734,7 +2842,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
         v.text = value;
         v.font = vFont;
         v.numberOfLines = 0;
-        v.textColor = [UIColor colorWithWhite:0.93f alpha:1.0f];
+        v.textColor = [self drawerTextColor];
         v.backgroundColor = [UIColor clearColor];
         [self.generalScroll addSubview:v];
 
@@ -2821,7 +2929,8 @@ static const CGFloat transportRowButtonSize = 36.0f;
     if ([LTTheme usesSkeuomorphicSurfaces]) {
         return [UIColor colorWithRed:0.29f green:0.26f blue:0.21f alpha:1.0f];
     }
-    return [UIColor colorWithWhite:0.18f alpha:1.0f];
+    if ([LTTheme isModern]) return [LTTheme secondaryText];
+    return [UIColor colorWithWhite:0.55f alpha:1.0f];
 }
 
 // The colour of the line being sung.
@@ -2829,6 +2938,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
     if ([LTTheme usesSkeuomorphicSurfaces]) {
         return [LTTheme accent];
     }
+    if ([LTTheme isModern]) return [LTTheme text];
     return [UIColor whiteColor];
 }
 
@@ -2856,7 +2966,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
     label.font = [UIFont systemFontOfSize:15];
     label.textColor = [LTTheme usesSkeuomorphicSurfaces]
         ? [UIColor colorWithRed:0.40f green:0.37f blue:0.31f alpha:1.0f]
-        : [UIColor colorWithWhite:0.75f alpha:1.0f];
+        : [self drawerSecondaryTextColor];
     label.backgroundColor = [UIColor clearColor];
     label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self.lyricsScroll addSubview:label];
@@ -2896,7 +3006,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
         label.font = font;
         label.textColor = [LTTheme usesSkeuomorphicSurfaces]
             ? [self lyricIdleColor]
-            : [UIColor colorWithWhite:0.82f alpha:1.0f];
+            : [self drawerSecondaryTextColor];
         label.backgroundColor = [UIColor clearColor];
         [self.lyricsScroll addSubview:label];
         [labels addObject:label];
@@ -3001,9 +3111,9 @@ static const CGFloat transportRowButtonSize = 36.0f;
         cell = [[LTSimpleCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:CellId];
         cell.backgroundColor = [UIColor clearColor];
         cell.textLabel.font = [UIFont systemFontOfSize:15];
-        cell.textLabel.textColor = [UIColor whiteColor];
+        cell.textLabel.textColor = [self drawerTextColor];
         cell.detailTextLabel.font = [UIFont systemFontOfSize:12];
-        cell.detailTextLabel.textColor = [UIColor colorWithWhite:0.85f alpha:1.0f];
+        cell.detailTextLabel.textColor = [self drawerSecondaryTextColor];
         cell.showsReorderControl = YES;
     }
     LTPlayerController *controller = [LTPlayerController sharedController];
@@ -3013,13 +3123,13 @@ static const CGFloat transportRowButtonSize = 36.0f;
     if (idx == controller.currentIndex) {
         cell.imageView.image = [self scaledQueueIcon:[LTGraphics glyphIcon:0xF04B
                                                                       size:20.0f
-                                                                     color:[UIColor colorWithRed:0.35f green:0.68f blue:1.0f alpha:1.0f]]];
+                                                                     color:[self drawerHighlightColor]]];
         cell.imageView.contentMode = UIViewContentModeCenter;
         cell.textLabel.text = track.title;
-        cell.textLabel.textColor = [UIColor colorWithRed:0.35f green:0.68f blue:1.0f alpha:1.0f];
+        cell.textLabel.textColor = [self drawerHighlightColor];
     } else {
         cell.textLabel.text = [NSString stringWithFormat:@"%d. %@", (int)idx + 1, track.title];
-        cell.textLabel.textColor = [UIColor whiteColor];
+        cell.textLabel.textColor = [self drawerTextColor];
     }
     NSMutableString *detail = [NSMutableString string];
     if (track.artist.length) [detail appendString:track.artist];
