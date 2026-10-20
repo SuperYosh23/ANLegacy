@@ -123,9 +123,20 @@ static const CGFloat LTArtworkSize = 44.0f;
 
     // The artwork, with Material 3's rounded shape.
     if (self.artwork) {
-        CGRect art = CGRectMake(pad, (CGRectGetHeight(rect) - LTArtworkSize) / 2.0f,
-                                LTArtworkSize, LTArtworkSize);
-        UIBezierPath *clip = [UIBezierPath bezierPathWithRoundedRect:art
+        CGRect slot = CGRectMake(pad, (CGRectGetHeight(rect) - LTArtworkSize) / 2.0f,
+                                 LTArtworkSize, LTArtworkSize);
+        // An image is never stretched up to fill the slot. The queue puts its
+        // little play glyph in the artwork slot to mark the track that is
+        // playing, and drawing that at the slot's size made it enormous; it
+        // is an indicator, not artwork, so it keeps the size it is.
+        CGSize natural = self.artwork.size;
+        CGRect art = slot;
+        if (natural.width < slot.size.width && natural.height < slot.size.height) {
+            art = CGRectMake(CGRectGetMidX(slot) - natural.width / 2.0f,
+                             CGRectGetMidY(slot) - natural.height / 2.0f,
+                             natural.width, natural.height);
+        }
+        UIBezierPath *clip = [UIBezierPath bezierPathWithRoundedRect:slot
                                                           cornerRadius:[LTTheme largeCornerRadius]];
         CGContextRef ctx = UIGraphicsGetCurrentContext();
         if (ctx) {
@@ -134,7 +145,7 @@ static const CGFloat LTArtworkSize = 44.0f;
             [self.artwork drawInRect:art];
             CGContextRestoreGState(ctx);
         }
-        textX = CGRectGetMaxX(art) + pad;
+        textX = CGRectGetMaxX(slot) + pad;
         textWidth = CGRectGetWidth(rect) - textX - pad - accessoryWidth;
     }
 

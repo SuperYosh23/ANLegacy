@@ -1719,28 +1719,33 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     pane.backgroundColor = [UIColor colorWithWhite:0.10f alpha:0.97f];
 }
 
-// The glossy panel of the old iOS: a gradient with a highlight across the
-// top of it.
+// The glossy panel of the old iOS.
+//
+// The gradient underneath is semi-transparent, so the player shows through it,
+// and the shine on top is the gloss texture: a band of light across the top
+// and a fainter one along the bottom, the way a polished surface catches the
+// light.
 - (void)addGlossToDrawer:(UIView *)pane {
-    CAGradientLayer *gloss = [CAGradientLayer layer];
-    gloss.name = kLTDrawerGlossName;
-    gloss.colors = @[
-        (id)[UIColor colorWithRed:0.243f green:0.267f blue:0.302f alpha:1.0f].CGColor,
-        (id)[UIColor colorWithRed:0.043f green:0.051f blue:0.063f alpha:1.0f].CGColor,
+    CAGradientLayer *panel = [CAGradientLayer layer];
+    panel.name = kLTDrawerGlossName;
+    panel.colors = @[
+        (id)[UIColor colorWithRed:0.243f green:0.267f blue:0.302f alpha:0.86f].CGColor,
+        (id)[UIColor colorWithRed:0.043f green:0.051f blue:0.063f alpha:0.96f].CGColor,
     ];
-    gloss.startPoint = CGPointMake(0.5f, 0.0f);
-    gloss.endPoint = CGPointMake(0.5f, 1.0f);
-    [pane.layer addSublayer:gloss];
+    panel.startPoint = CGPointMake(0.5f, 0.0f);
+    panel.endPoint = CGPointMake(0.5f, 1.0f);
+    [pane.layer addSublayer:panel];
 
-    // The highlight along the top, which is what makes it read as glossy.
-    CAGradientLayer *shine = [CAGradientLayer layer];
-    shine.colors = @[
-        (id)[UIColor colorWithWhite:1.0f alpha:0.20f].CGColor,
-        (id)[UIColor colorWithWhite:1.0f alpha:0.0f].CGColor,
-    ];
-    shine.startPoint = CGPointMake(0.5f, 0.0f);
-    shine.endPoint = CGPointMake(0.5f, 1.0f);
-    [gloss addSublayer:shine];
+    // The gloss itself.
+    UIImage *glossImage = [UIImage imageNamed:@"Gloss"];
+    if (glossImage) {
+        CALayer *gloss = [CALayer layer];
+        gloss.contents = (id)glossImage.CGImage;
+        gloss.contentsGravity = kCAGravityResize;
+        gloss.contentsScale = [UIScreen mainScreen].scale;
+        gloss.opacity = 0.55f;
+        [panel addSublayer:gloss];
+    }
 
     [self updateDrawerGloss];
 }
@@ -1752,10 +1757,8 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
         for (CALayer *layer in pane.layer.sublayers) {
             if (![layer.name isEqualToString:kLTDrawerGlossName]) continue;
             layer.frame = pane.bounds;
-            for (CALayer *shine in layer.sublayers) {
-                shine.frame = CGRectMake(0.0f, 0.0f,
-                                         CGRectGetWidth(pane.bounds),
-                                         CGRectGetHeight(pane.bounds) * 0.45f);
+            for (CALayer *gloss in layer.sublayers) {
+                gloss.frame = layer.bounds;
             }
         }
     }
