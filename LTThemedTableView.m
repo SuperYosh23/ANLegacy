@@ -396,7 +396,8 @@ static void LTSwizzleAccessoryRecording(void) {
 
         if (!self->_loggedGeometry) {
             self->_loggedGeometry = YES;
-            LTLog(@"THEME row table=%@ editing=%d inset=%.0f cell=%@ content=%@ row=%@ card=%@ area=%@ artwork=%@ accessory=%@",
+            LTLog(@"THEME row theme=%@ table=%@ editing=%d inset=%.0f cell=%@ content=%@ row=%@ card=%@ area=%@ artwork=%@ accessory=%@",
+                  [LTTheme nameForTheme:[LTTheme currentTheme]],
                   NSStringFromCGRect(self.frame), self.isEditing, self.leadingRowInset,
                   NSStringFromCGRect(cell.bounds), NSStringFromCGRect(container.frame),
                   NSStringFromCGRect(row.frame),
