@@ -24,6 +24,11 @@ static const CGFloat LTArtworkSize = 44.0f;
 @property (nonatomic, copy) NSString *subtitle;
 @property (nonatomic, strong) UIImage *artwork;
 @property (nonatomic, strong) UIImage *accessoryImage;
+// A live control the screen put in the cell's accessory slot - a switch, a
+// button, a spinner. The platform lays those out against the cell's own edge,
+// which is outside the card, so the themed table moves them into the card and
+// places them by hand.
+@property (nonatomic, strong) UIView *accessoryControl;
 @property (nonatomic, assign) BOOL selected;
 
 @end
@@ -50,9 +55,46 @@ static const CGFloat LTArtworkSize = 44.0f;
     [self setNeedsDisplay];
 }
 
+- (void)setAccessoryControl:(UIView *)accessoryControl {
+    if (_accessoryControl == accessoryControl) return;
+    [_accessoryControl removeFromSuperview];
+    _accessoryControl = accessoryControl;
+    if (_accessoryControl) [self addSubview:_accessoryControl];
+    [self setNeedsLayout];
+    [self setNeedsDisplay];
+}
+
 - (void)setSelected:(BOOL)selected {
     _selected = selected;
     [self setNeedsDisplay];
+}
+
+// The control is placed against the card's own right edge, with the same
+// padding the text has.
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    UIView *control = self.accessoryControl;
+    if (!control) return;
+    CGRect frame = control.frame;
+    if (CGRectGetWidth(frame) <= 0.0f) {
+        [control sizeToFit];
+        frame = control.frame;
+    }
+    if (CGRectGetWidth(frame) <= 0.0f) frame = CGRectMake(0, 0, 22.0f, 22.0f);
+    frame.origin.x = CGRectGetWidth(self.bounds) - 12.0f - CGRectGetWidth(frame);
+    frame.origin.y = (CGRectGetHeight(self.bounds) - CGRectGetHeight(frame)) / 2.0f;
+    control.frame = frame;
+}
+
+// The row is drawn over the cell, so it must not swallow the touches that
+// select it. Only the accessory control is interactive.
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *control = self.accessoryControl;
+    if (control) {
+        CGPoint local = [self convertPoint:point toView:control];
+        if ([control pointInside:local withEvent:event]) return control;
+    }
+    return nil;
 }
 
 - (void)drawRect:(CGRect)rect {
@@ -72,6 +114,12 @@ static const CGFloat LTArtworkSize = 44.0f;
     CGFloat pad = 12.0f;
     CGFloat textX = pad;
     CGFloat textWidth = CGRectGetWidth(rect) - pad * 2.0f;
+    // The accessory takes its space off the end of the text.
+    CGFloat accessoryWidth = 0.0f;
+    if (self.accessoryControl) {
+        accessoryWidth = CGRectGetWidth(self.accessoryControl.frame) + 8.0f;
+        textWidth -= accessoryWidth;
+    }
 
     // The artwork, with Material 3's rounded shape.
     if (self.artwork) {
@@ -87,7 +135,7 @@ static const CGFloat LTArtworkSize = 44.0f;
             CGContextRestoreGState(ctx);
         }
         textX = CGRectGetMaxX(art) + pad;
-        textWidth = CGRectGetWidth(rect) - textX - pad;
+        textWidth = CGRectGetWidth(rect) - textX - pad - accessoryWidth;
     }
 
     // The trailing accessory, if the screen set one.
@@ -139,12 +187,52 @@ static const CGFloat LTArtworkSize = 44.0f;
 static const void *kLTCellOriginalBackgroundKey = &kLTCellOriginalBackgroundKey;
 // The cell's own accessory type, so it can be put back.
 static const void *kLTCellAccessoryTypeKey = &kLTCellAccessoryTypeKey;
+// The accessory the screen last set, and the one we have taken into the card.
+static const void *kLTAccessoryWantedKey = &kLTAccessoryWantedKey;
+static const void *kLTAccessoryHeldKey = &kLTAccessoryHeldKey;
+// Set while we are taking the accessory for ourselves, so that our own
+// change is not mistaken for the screen's.
+static const void *kLTAccessoryTakingKey = &kLTAccessoryTakingKey;
+
+// The screen sets the cell's accessory view in -tableView:cellForRowAtIndexPath:,
+// and the themed table takes it into the card afterwards. Once the table has
+// taken it the cell's own accessory view is empty, so the two can no longer be
+// told apart by looking at the cell - the screen's choice has to be recorded
+// as it is made.
+@interface UITableViewCell (LTAccessoryRecording)
+- (void)lt_setAccessoryView:(UIView *)accessoryView;
+@end
+
+@implementation UITableViewCell (LTAccessoryRecording)
+
+- (void)lt_setAccessoryView:(UIView *)accessoryView {
+    if (!objc_getAssociatedObject(self, kLTAccessoryTakingKey)) {
+        objc_setAssociatedObject(self, kLTAccessoryWantedKey, accessoryView,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [self lt_setAccessoryView:accessoryView];
+}
+
+@end
+
+static void LTSwizzleAccessoryRecording(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    Class cell = [UITableViewCell class];
+    Method original = class_getInstanceMethod(cell, @selector(setAccessoryView:));
+    Method replacement = class_getInstanceMethod(cell, @selector(lt_setAccessoryView:));
+    if (original && replacement) method_exchangeImplementations(original, replacement);
+}
 
 @implementation LTThemedTableView
 
 - (id)initWithFrame:(CGRect)frame style:(UITableViewStyle)style {
     self = (self = [super initWithFrame:frame style:style]) ? self : nil;
-    if (self) [self applySeparatorStyle];
+    if (self) {
+        LTSwizzleAccessoryRecording();
+        [self applySeparatorStyle];
+    }
     return self;
 }
 
@@ -192,9 +280,11 @@ static const void *kLTCellAccessoryTypeKey = &kLTCellAccessoryTypeKey;
         row.selected = cell.selected;
         if ([cell.accessoryView isKindOfClass:[UIImageView class]]) {
             row.accessoryImage = [(UIImageView *)cell.accessoryView image];
+            ((UIImageView *)cell.accessoryView).hidden = YES;
         } else {
             row.accessoryImage = nil;
         }
+        [self takeAccessoryFromCell:cell intoRow:row];
         [row setNeedsDisplay];
 
         CGRect frame = cell.bounds;
@@ -253,11 +343,55 @@ static const void *kLTCellAccessoryTypeKey = &kLTCellAccessoryTypeKey;
     }
 }
 
+// Moves the cell's accessory into the card.
+//
+// The platform lays the accessory out against the cell's own edge, which is
+// outside the card, so the control is taken out of the cell and placed
+// against the card's edge instead. The cell's accessory view is left empty so
+// that the platform does not move it again.
+//
+// The screen's choice is compared with the one we are holding, so that a row
+// which gains, loses or changes its accessory is picked up.
+- (void)takeAccessoryFromCell:(UITableViewCell *)cell intoRow:(LTCardRowView *)row {
+    UIView *wanted = objc_getAssociatedObject(cell, kLTAccessoryWantedKey);
+    UIView *held = objc_getAssociatedObject(cell, kLTAccessoryHeldKey);
+    if (wanted == held) return;
+
+    // Emptying the cell's accessory view is our own change, not the screen's.
+    objc_setAssociatedObject(cell, kLTAccessoryTakingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    cell.accessoryView = nil;
+    objc_setAssociatedObject(cell, kLTAccessoryTakingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+    objc_setAssociatedObject(cell, kLTAccessoryHeldKey, wanted, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    row.accessoryControl = wanted;
+    if (wanted) [self themeAccessory:wanted];
+}
+
+// Gives the accessory the theme's colours.
+- (void)themeAccessory:(UIView *)accessory {
+    if ([accessory isKindOfClass:[UISwitch class]]) {
+        UISwitch *toggle = (UISwitch *)accessory;
+        // -onTintColor arrived in iOS 7, and the 3GS runs 6.1.6.
+        if ([toggle respondsToSelector:@selector(setOnTintColor:)]) {
+            [toggle setOnTintColor:[LTTheme accent]];
+        }
+        if ([toggle respondsToSelector:@selector(setThumbTintColor:)]) {
+            [toggle setThumbTintColor:[UIColor whiteColor]];
+        }
+    } else if ([accessory isKindOfClass:[UIButton class]]) {
+        // The add buttons are drawn in the accent colour rather than blue.
+        [LTTheme setTintColor:[LTTheme accent] onView:accessory];
+    }
+}
+
 // Puts the cells back exactly as they were before.
 - (void)restoreNativeCells {
     for (UITableViewCell *cell in self.visibleCells) {
-        LTCardRowView *row = [self rowViewForCell:cell];
-        if (row) [row removeFromSuperview];
+        LTCardRowView *row = [self existingRowViewForCell:cell];
+        if (row) {
+            row.accessoryControl = nil;
+            [row removeFromSuperview];
+        }
 
         // The content views come back, and so does the content view's own
         // background.
@@ -280,18 +414,35 @@ static const void *kLTCellAccessoryTypeKey = &kLTCellAccessoryTypeKey;
             cell.accessoryType = (UITableViewCellAccessoryType)[savedType integerValue];
             objc_setAssociatedObject(cell, kLTCellAccessoryTypeKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
+
+        // The accessory goes back to the cell, which lays it out again.
+        UIView *held = objc_getAssociatedObject(cell, kLTAccessoryHeldKey);
+        if (held) {
+            cell.accessoryView = held;
+            objc_setAssociatedObject(cell, kLTAccessoryHeldKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
     }
 }
 
-- (LTCardRowView *)rowViewForCell:(UITableViewCell *)cell {
+- (LTCardRowView *)existingRowViewForCell:(UITableViewCell *)cell {
     UIView *container = cell.contentView ?: cell;
     for (UIView *subview in container.subviews) {
         if ([subview isKindOfClass:[LTCardRowView class]]) return (LTCardRowView *)subview;
     }
+    return nil;
+}
+
+- (LTCardRowView *)rowViewForCell:(UITableViewCell *)cell {
+    LTCardRowView *existing = [self existingRowViewForCell:cell];
+    if (existing) return existing;
+    UIView *container = cell.contentView ?: cell;
     LTCardRowView *row = [[LTCardRowView alloc] initWithFrame:container.bounds];
     row.backgroundColor = [UIColor clearColor];
     row.opaque = NO;
-    row.userInteractionEnabled = NO;
+    // The row has to be interactive so that the accessory control inside it
+    // can be touched. Its own hit testing passes everything else through to
+    // the cell, so the row still selects.
+    row.userInteractionEnabled = YES;
     [container insertSubview:row atIndex:0];
     return row;
 }
