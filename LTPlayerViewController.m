@@ -347,7 +347,7 @@ static BOOL sHasShownSwipeHint = NO;
     }
 
     self.utilityBar = [[UIView alloc] initWithFrame:CGRectZero];
-    self.utilityBar.backgroundColor = [UIColor whiteColor];
+    self.utilityBar.backgroundColor = [LTTheme isModern] ? [LTTheme cellBackground] : [UIColor whiteColor];
     self.utilityBar.userInteractionEnabled = NO;
     self.utilityBar.hidden = YES;
     [self.mainPane insertSubview:self.utilityBar belowSubview:self.airPlayButton];
@@ -406,6 +406,9 @@ static BOOL sHasShownSwipeHint = NO;
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
     BOOL dock = [self isDockMode];
     if ([self.infoPagePans containsObject:(id)gestureRecognizer]) {
+        // In dock mode the horizontal axis belongs to the side drawers, so the
+        // pages are switched with the segmented control rather than a swipe.
+        if (dock) return NO;
         // Only claim the touch for paging when the movement is genuinely sideways,
         // so a vertical pull on the drawer is not stolen mid-gesture.
         CGPoint v = [(UIPanGestureRecognizer *)gestureRecognizer velocityInView:self.statsPane];
@@ -425,11 +428,6 @@ static BOOL sHasShownSwipeHint = NO;
         return fabs(v.y) > fabs(v.x);
     }
     if (gestureRecognizer == self.queueDrag || gestureRecognizer == self.statsDrag) {
-        // The info drawer is not offered in dock mode. Its pages are laid out for a
-        // full-width stacked panel, and the horizontal axis already belongs to the
-        // side drawers, so paging it there fought the drawer drag for the same touch.
-        // Rather than ship something half-working, the drawer is unavailable.
-        if (gestureRecognizer == self.statsDrag && dock) return NO;
         CGPoint v = [(UIPanGestureRecognizer *)gestureRecognizer velocityInView:self.view];
         if (dock) return fabs(v.x) >= fabs(v.y);
         return fabs(v.y) >= fabs(v.x);
@@ -536,7 +534,6 @@ static BOOL sHasShownSwipeHint = NO;
 }
 
 - (void)statsHandleTapped:(UITapGestureRecognizer *)tap {
-    if ([self isDockMode]) return;   // info drawer unavailable in dock mode
     [self setStatsDrawerOpen:NO animated:YES];
 }
 
@@ -583,10 +580,6 @@ static BOOL sHasShownSwipeHint = NO;
 }
 
 - (void)setStatsDrawerOpen:(BOOL)open animated:(BOOL)animated {
-    // The info drawer is not offered in dock mode. Guarded here because this setter
-    // is the one place every path -- taps, drags, layout and the page switcher --
-    // funnels through, so the drawer cannot be left open there.
-    if (open && [self isDockMode]) open = NO;
     LTLog(@"DRAWER setOpen=%d dock=%d current=%d", open, [self isDockMode] ? 1 : 0, _statsDrawerOpen);
     if (open && self.queueDrawerOpen) {
         [self setQueueDrawerOpen:NO animated:animated];
@@ -1006,17 +999,21 @@ static const CGFloat transportRowButtonSize = 36.0f;
 - (void)layoutUtilityButtonsTopRight {
     CGFloat width = self.view.bounds.size.width;
     CGFloat size = 30.0f;
-    CGFloat y = LTSafeAreaTop(self.view) + 2.0f;
-    CGFloat right = width - 6.0f;
+    // The pill keeps the same margin from the top and the right as the rest
+    // of the screen's furniture.
+    const CGFloat margin = 10.0f;
+    // A small pill just behind the pair, matching the transport bar's treatment.
+    const CGFloat pad = 5.0f;
+    CGFloat y = LTSafeAreaTop(self.view) + margin;
+    CGFloat right = width - margin - pad;
     CGFloat left = right - size * 2.0f - 4.0f;
     self.airPlayButton.frame = CGRectMake(left, y, size, size);
     self.playlistButton.frame = CGRectMake(right - size, y, size, size);
 
-    // A small pill just behind the pair, matching the transport bar's treatment.
-    const CGFloat pad = 5.0f;
     CGFloat barW = size * 2.0f + 4.0f + pad * 2.0f;
     self.utilityBar.frame = CGRectMake(left - pad, y, barW, size);
     self.utilityBar.layer.cornerRadius = size / 2.0f;
+    self.utilityBar.backgroundColor = [LTTheme isModern] ? [LTTheme cellBackground] : [UIColor whiteColor];
     self.utilityBar.hidden = NO;
 }
 
@@ -1743,7 +1740,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
         gloss.contents = (id)glossImage.CGImage;
         gloss.contentsGravity = kCAGravityResize;
         gloss.contentsScale = [UIScreen mainScreen].scale;
-        gloss.opacity = 0.275f;
+        gloss.opacity = 0.15f;
         [panel addSublayer:gloss];
     }
 
@@ -3150,7 +3147,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     // The glyph marks the track that is playing. In the modern themes it
     // goes in the gutter to the left of the card, so it is a little bigger
     // than the plain list's.
-    CGSize size = CGSizeMake(16.0f, 16.0f);
+    CGSize size = CGSizeMake(20.0f, 20.0f);
     UIGraphicsBeginImageContextWithOptions(size, NO, s);
     [image drawInRect:CGRectMake(0, 0, size.width, size.height)];
     UIImage *result = UIGraphicsGetImageFromCurrentImageContext();

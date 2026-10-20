@@ -22,30 +22,6 @@ static void LTPaperComponents(UIColor *color, CGFloat *out) {
     out[0] = r; out[1] = g; out[2] = b; out[3] = a;
 }
 
-// The paper's texture.
-//
-// It is a PNG rather than something drawn here, because a texture has to be
-// three things at once and only a file gets all three: seamless, because the
-// sheet is far larger than the tile and the tile is drawn as a pattern;
-// unscaled, because the grain has to be the same size on every device, so
-// there is a version for each scale; and uncorrelated, because the first
-// attempt drew the fibre as alternating one-pixel rows and read as hard
-// horizontal banding.
-//
-// tools/make_paper_texture.py generates the three files, and
-// tools/paper_texture_preview.py renders them over the paper so they can be
-// judged without a device.
-static UIImage *LTPaperTexture(void) {
-    static UIImage *texture = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        // -imageNamed: picks the variant that matches the screen, so the
-        // pattern is drawn at the right density on every device.
-        texture = [UIImage imageNamed:@"PaperTexture"];
-    });
-    return texture;
-}
-
 @implementation LTLyricsPaperView
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -101,11 +77,6 @@ static UIImage *LTPaperTexture(void) {
         }
         CGColorSpaceRelease(space);
     }
-
-    // And the fibre. The texture is a darkening overlay, so it is drawn with
-    // plain alpha over the paper.
-    UIImage *texture = LTPaperTexture();
-    if (texture) [texture drawAsPatternInRect:card];
 
     CGContextRestoreGState(ctx);
 

@@ -3,8 +3,10 @@
 #import <objc/runtime.h>
 
 // Horizontal inset of a card from the edge of the table. Material 3 uses 16pt
-// of side padding on a phone.
-static const CGFloat LTCardInset = 16.0f;
+// of side padding on a phone, and the gutter on the leading edge is where a
+// row's indicator goes - the queue's play glyph, marking the track that is
+// playing - so it is wide enough for one.
+static const CGFloat LTCardInset = 20.0f;
 // Space above and below each card, so they read as separate surfaces.
 static const CGFloat LTCardGap = 6.0f;
 // The artwork's size in a list row.
