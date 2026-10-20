@@ -1627,7 +1627,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
     self.queueTable.delegate = self;
     // The rows keep clear of the editing controls, the same as the queue
     // screen's.
-    self.queueTable.leadingRowInset = 38.0f;
+    self.queueTable.leadingRowInset = 64.0f;
     self.queueTable.backgroundColor = [UIColor clearColor];
     self.queueTable.separatorColor = [LTTheme isModern]
         ? [LTTheme separator]

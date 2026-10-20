@@ -38,7 +38,7 @@
     // The rows keep clear of the editing controls, which the platform only
     // moves in when the table goes into editing mode. Without this the rows
     // would jump sideways when Edit is tapped.
-    self.tableView.leadingRowInset = 38.0f;
+    self.tableView.leadingRowInset = 64.0f;
     self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.tableView.backgroundColor = [UIColor clearColor];
     [self.view addSubview:self.tableView];

@@ -40,8 +40,8 @@ static const CGFloat LTIndicatorGap = 8.0f;
 // platform moves it aside when the cell is in editing mode, and the row's
 // contents follow it so they clear the editing controls.
 @property (nonatomic, assign) CGRect contentRect;
-// How far the row is indented, for a table whose rows have to clear
-// something on the left.
+// Where the card's edge goes, for a table whose rows have to clear something
+// on the left. Zero leaves the card at its usual margin.
 @property (nonatomic, assign) CGFloat leadingRowInset;
 @property (nonatomic, assign) BOOL selected;
 
@@ -97,11 +97,9 @@ static const CGFloat LTIndicatorGap = 8.0f;
 - (CGRect)cardRect {
     CGFloat left = LTCardInset;
     CGFloat right = CGRectGetWidth(self.bounds) - LTCardInset;
-    // The row may be told to keep clear of something on the left.
-    if (self.leadingRowInset > 0.0f) {
-        CGFloat inset = self.leadingRowInset + LTCardPadding;
-        if (inset > left) left = inset;
-    }
+    // The row may be told to keep clear of something on the left. The inset is
+    // where the card's edge goes.
+    if (self.leadingRowInset > left) left = self.leadingRowInset;
     if (!CGRectIsEmpty(self.contentRect)) {
         // The content view has been moved in to make room for the editing
         // controls, and the card moves in with it, keeping its own margin
