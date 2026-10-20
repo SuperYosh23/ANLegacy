@@ -115,13 +115,17 @@ static const CGFloat LTIndicatorGap = 8.0f;
     if (self.leadingRowInset > left) left = self.leadingRowInset;
     if (!CGRectIsEmpty(self.contentRect)) {
         // The cell's content view has been moved in to make room for the
-        // editing controls, and the contents move in with it. It also stops
-        // short of the card's right edge, where the controls are.
+        // editing controls, and the contents move in with it.
         CGFloat origin = CGRectGetMinX(self.contentRect);
         if (origin > left) left = origin;
-        CGFloat end = CGRectGetMaxX(self.contentRect);
-        if (end < right) right = end;
     }
+    // The right edge is the card's own, and deliberately not the content
+    // view's. The platform narrows the content view to make room for the
+    // cell's accessory, and widens it again once the accessory is gone -
+    // which is what happens here, because the themed table takes the
+    // accessory away. Using the content view's edge would make the text
+    // jump about as the cell is laid out again, which is what the switches
+    // in Settings were doing after a trip to another tab and back.
     return CGRectMake(left, CGRectGetMinY(card), right - left, CGRectGetHeight(card));
 }
 
@@ -137,9 +141,9 @@ static const CGFloat LTIndicatorGap = 8.0f;
         frame = control.frame;
     }
     if (CGRectGetWidth(frame) <= 0.0f) frame = CGRectMake(0, 0, 22.0f, 22.0f);
-    CGRect content = [self contentArea];
-    frame.origin.x = CGRectGetMaxX(content) - 12.0f - CGRectGetWidth(frame);
-    frame.origin.y = CGRectGetMidY(content) - CGRectGetHeight(frame) / 2.0f;
+    CGRect card = [self cardRect];
+    frame.origin.x = CGRectGetMaxX(card) - 12.0f - CGRectGetWidth(frame);
+    frame.origin.y = CGRectGetMidY(card) - CGRectGetHeight(frame) / 2.0f;
     control.frame = frame;
 }
 
@@ -216,6 +220,7 @@ static const CGFloat LTIndicatorGap = 8.0f;
         accessoryWidth = CGRectGetWidth(self.accessoryControl.frame) + 8.0f;
         textWidth -= accessoryWidth;
     }
+    if (textWidth < 20.0f) textWidth = 20.0f;
 
     // The artwork, with Material 3's rounded shape.
     if (artwork && !isIndicator) {
@@ -413,6 +418,10 @@ static void LTSwizzleAccessoryRecording(void) {
                   NSStringFromCGRect([row cardRect]), NSStringFromCGRect([row contentArea]),
                   row.artwork ? NSStringFromCGSize(row.artwork.size) : @"none",
                   cell.accessoryView ? NSStringFromCGSize(cell.accessoryView.frame.size) : @"none");
+            if (row.accessoryControl) {
+                LTLog(@"THEME control %@ at %@", NSStringFromClass([row.accessoryControl class]),
+                      NSStringFromCGRect(row.accessoryControl.frame));
+            }
         }
 
         // The cell's own chrome is what makes this still look like an iOS
