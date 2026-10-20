@@ -70,7 +70,15 @@ static const CGFloat LTIndicatorGap = 8.0f;
 }
 
 - (void)setAccessoryControl:(UIView *)accessoryControl {
-    if (_accessoryControl == accessoryControl) return;
+    if (_accessoryControl == accessoryControl) {
+        // Something took the control out of the row - emptying the cell's
+        // accessory view does exactly that - so it goes back in.
+        if (accessoryControl && accessoryControl.superview != self) {
+            [self addSubview:accessoryControl];
+            [self setNeedsLayout];
+        }
+        return;
+    }
     [_accessoryControl removeFromSuperview];
     _accessoryControl = accessoryControl;
     if (_accessoryControl) [self addSubview:_accessoryControl];
@@ -516,9 +524,12 @@ static void LTSwizzleAccessoryRecording(void) {
     UIView *held = objc_getAssociatedObject(cell, kLTAccessoryHeldKey);
     if (wanted != held) {
         objc_setAssociatedObject(cell, kLTAccessoryHeldKey, wanted, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        row.accessoryControl = wanted;
         if (wanted) [self themeAccessory:wanted];
     }
+    // The control has to be in the row, whatever happened above: emptying the
+    // cell's accessory view takes the view out of the row, and nothing puts
+    // it back unless the row is told to.
+    row.accessoryControl = wanted;
 }
 
 // Gives the accessory the theme's colours.
