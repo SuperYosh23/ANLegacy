@@ -135,6 +135,12 @@ static const CGFloat LTIndicatorGap = 8.0f;
     [super layoutSubviews];
     UIView *control = self.accessoryControl;
     if (!control) return;
+    if (control.superview != self) {
+        // Another row has taken it - the screen's accessory is shared between
+        // cells, and a cell that is reused hands it on.
+        self.accessoryControl = nil;
+        return;
+    }
     CGRect frame = control.frame;
     if (CGRectGetWidth(frame) <= 0.0f) {
         [control sizeToFit];
@@ -486,14 +492,6 @@ static void LTSwizzleAccessoryRecording(void) {
 // The screen's choice is compared with the one we are holding, so that a row
 // which gains, loses or changes its accessory is picked up.
 - (void)takeAccessoryFromCell:(UITableViewCell *)cell intoRow:(LTCardRowView *)row {
-    UIView *wanted = objc_getAssociatedObject(cell, kLTAccessoryWantedKey);
-    UIView *held = objc_getAssociatedObject(cell, kLTAccessoryHeldKey);
-    if (wanted != held) {
-        objc_setAssociatedObject(cell, kLTAccessoryHeldKey, wanted, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        row.accessoryControl = wanted;
-        if (wanted) [self themeAccessory:wanted];
-    }
-
     // The cell must not keep the accessory, whatever it was set to. The
     // platform lays an accessory out against the cell's own edge, which is
     // outside the card, and it narrows the cell's content view to make room
@@ -502,12 +500,24 @@ static void LTSwizzleAccessoryRecording(void) {
     // This has to be done even when the accessory has not changed: the
     // screen can hand the same accessory back to the same cell, and the cell
     // would then be holding it again without the table noticing.
+    //
+    // It has to be done before the accessory is put in the row: emptying the
+    // cell's accessory view takes the view out of whatever it is in, and by
+    // then it is in the row.
     if (cell.accessoryView) {
         // Emptying the cell's accessory view is our own change, not the
         // screen's.
         objc_setAssociatedObject(cell, kLTAccessoryTakingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         cell.accessoryView = nil;
         objc_setAssociatedObject(cell, kLTAccessoryTakingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+
+    UIView *wanted = objc_getAssociatedObject(cell, kLTAccessoryWantedKey);
+    UIView *held = objc_getAssociatedObject(cell, kLTAccessoryHeldKey);
+    if (wanted != held) {
+        objc_setAssociatedObject(cell, kLTAccessoryHeldKey, wanted, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        row.accessoryControl = wanted;
+        if (wanted) [self themeAccessory:wanted];
     }
 }
 
