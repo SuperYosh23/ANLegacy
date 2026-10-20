@@ -15,4 +15,11 @@
 // for scrolling and for hit testing, but it draws nothing of its own.
 @interface LTThemedTableView : UITableView
 
+// How far the rows are indented, in points, for a table whose rows have to
+// clear something on the left - the queue's editing controls, which the
+// platform only moves in when the table goes into editing mode. The rows are
+// indented by this much whether or not it is, so they do not jump when the
+// table is put into editing mode.
+@property (nonatomic, assign) CGFloat leadingRowInset;
+
 @end

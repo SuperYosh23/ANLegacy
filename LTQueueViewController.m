@@ -8,7 +8,7 @@
 #import "LTThemedTableView.h"
 
 @interface LTQueueViewController () <UITableViewDataSource, UITableViewDelegate>
-@property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, strong) LTThemedTableView *tableView;
 @property (nonatomic, strong) UILabel *headerLabel;
 @property (nonatomic, strong) UIImageView *backgroundImageView;
 @property (nonatomic, strong) UIView *scrimView;
@@ -35,6 +35,10 @@
                                                   style:UITableViewStylePlain];
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
+    // The rows keep clear of the editing controls, which the platform only
+    // moves in when the table goes into editing mode. Without this the rows
+    // would jump sideways when Edit is tapped.
+    self.tableView.leadingRowInset = 38.0f;
     self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.tableView.backgroundColor = [UIColor clearColor];
     [self.view addSubview:self.tableView];
