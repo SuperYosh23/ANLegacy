@@ -159,6 +159,18 @@ static const CGFloat LTIndicatorGap = 8.0f;
     frame.origin.x = CGRectGetMaxX(card) - 12.0f - CGRectGetWidth(frame);
     frame.origin.y = CGRectGetMidY(card) - CGRectGetHeight(frame) / 2.0f;
     control.frame = frame;
+
+    // The platform narrows the cell's content view to make room for an
+    // accessory view, and it does not widen it again once the accessory has
+    // gone. The switch is in the row, against the card's edge, which is past
+    // the narrow content view - so the switch could be seen but not touched.
+    // The content view is put back to the cell's width.
+    UIView *container = self.superview;
+    if (container && CGRectGetWidth(container.bounds) < CGRectGetWidth(self.bounds)) {
+        CGRect containerFrame = container.frame;
+        containerFrame.size.width = CGRectGetWidth(self.bounds);
+        container.frame = containerFrame;
+    }
 }
 
 // The row is drawn over the cell, so it must not swallow the touches that
@@ -565,6 +577,8 @@ static void LTSwizzleAccessoryRecording(void) {
         cell.imageView.hidden = NO;
         cell.contentView.clipsToBounds = YES;
         cell.clipsToBounds = YES;
+        // The modern theme widens the content view to reach the card's edge.
+        cell.contentView.frame = cell.bounds;
 
         UIColor *original = objc_getAssociatedObject(cell, kLTCellOriginalBackgroundKey);
         if (original) {
