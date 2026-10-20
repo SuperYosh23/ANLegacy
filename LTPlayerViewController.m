@@ -1857,6 +1857,23 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     [self.statsPane addSubview:self.statsHandle];
 }
 
+// Keeps a page no wider than the drawer it is in.
+//
+// The pages are slid by moving their frames, so a page must never scroll
+// sideways. Its content size keeps the width it had when the lyrics were
+// loaded - the portrait one - which is wider than the drawer in landscape, and
+// a scroll view that wide can be scrolled sideways.
+- (void)clampPageWidths {
+    for (UIScrollView *page in @[self.lyricsScroll, self.generalScroll]) {
+        if (!page) continue;
+        CGFloat width = CGRectGetWidth(page.bounds);
+        if (width < 1.0f) continue;
+        if (page.contentSize.width > width) {
+            page.contentSize = CGSizeMake(width, page.contentSize.height);
+        }
+    }
+}
+
 - (CGFloat)drawerTopPadding {
     // The queue drawer slides down from the very top of the screen, which on
     // notched phones leaves its first rows under the sensor housing. The status
@@ -1874,6 +1891,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
         CGFloat dw = [self drawerWidth];
         CGFloat topPad = [self drawerTopPadding];
         CGFloat strip = 28.0f;
+        [self clampPageWidths];
 
         // Vertical handle strips on the edges facing the main content: queue's
         // on its right edge, lyrics' on its left.
@@ -1900,6 +1918,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     CGFloat drawerH = [self drawerHeight];
     CGFloat handleH = 40.0f;
     CGFloat topPad = [self drawerTopPadding];
+    [self clampPageWidths];
 
     self.queueHandle.frame = CGRectMake(0, drawerH - handleH, w, handleH);
     self.queueHeader.frame = CGRectMake(16, 10 + topPad, w - 32, 22);

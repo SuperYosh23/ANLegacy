@@ -32,6 +32,10 @@ static const CGFloat LTArtworkSize = 44.0f;
 // which is outside the card, so the themed table moves them into the card and
 // places them by hand.
 @property (nonatomic, strong) UIView *accessoryControl;
+// Where the cell's content view is, in the row's own coordinates. The
+// platform moves it aside when the cell is in editing mode, and the row's
+// contents follow it so they clear the editing controls.
+@property (nonatomic, assign) CGRect contentRect;
 @property (nonatomic, assign) BOOL selected;
 
 @end
@@ -72,7 +76,20 @@ static const CGFloat LTArtworkSize = 44.0f;
     [self setNeedsDisplay];
 }
 
-// The control is placed against the card's own right edge, with the same
+// The area the row's contents live in: the card, clipped to the cell's
+// content view. In editing mode that view is moved aside to make room for
+// the editing controls, so the contents are pulled in with it.
+- (CGRect)contentArea {
+    CGRect card = CGRectMake(LTCardInset, LTCardGap,
+                             CGRectGetWidth(self.bounds) - LTCardInset * 2.0f,
+                             CGRectGetHeight(self.bounds) - LTCardGap);
+    if (CGRectIsEmpty(self.contentRect)) return card;
+    CGRect area = CGRectIntersection(card, self.contentRect);
+    if (CGRectIsEmpty(area)) return card;
+    return area;
+}
+
+// The control is placed against the contents' own right edge, with the same
 // padding the text has.
 - (void)layoutSubviews {
     [super layoutSubviews];
@@ -84,11 +101,9 @@ static const CGFloat LTArtworkSize = 44.0f;
         frame = control.frame;
     }
     if (CGRectGetWidth(frame) <= 0.0f) frame = CGRectMake(0, 0, 22.0f, 22.0f);
-    CGRect card = CGRectMake(LTCardInset, LTCardGap,
-                              CGRectGetWidth(self.bounds) - LTCardInset * 2.0f,
-                              CGRectGetHeight(self.bounds) - LTCardGap);
-    frame.origin.x = CGRectGetMaxX(card) - 12.0f - CGRectGetWidth(frame);
-    frame.origin.y = CGRectGetMidY(card) - CGRectGetHeight(frame) / 2.0f;
+    CGRect content = [self contentArea];
+    frame.origin.x = CGRectGetMaxX(content) - 12.0f - CGRectGetWidth(frame);
+    frame.origin.y = CGRectGetMidY(content) - CGRectGetHeight(frame) / 2.0f;
     control.frame = frame;
 }
 
@@ -146,8 +161,10 @@ static const CGFloat LTArtworkSize = 44.0f;
     }
 
     CGFloat pad = 12.0f;
-    CGFloat textX = pad;
-    CGFloat textWidth = CGRectGetWidth(inner) - pad * 2.0f;
+    // The contents sit inside the card, and inside the cell's content view.
+    CGRect content = CGRectOffset([self contentArea], -cardRect.origin.x, -cardRect.origin.y);
+    CGFloat textX = CGRectGetMinX(content) + pad;
+    CGFloat textWidth = CGRectGetMaxX(content) - textX - pad;
     // The accessory takes its space off the end of the text.
     CGFloat accessoryWidth = 0.0f;
     if (self.accessoryControl) {
@@ -157,7 +174,7 @@ static const CGFloat LTArtworkSize = 44.0f;
 
     // The artwork, with Material 3's rounded shape.
     if (artwork && !isIndicator) {
-        CGRect slot = CGRectMake(pad, (CGRectGetHeight(inner) - LTArtworkSize) / 2.0f,
+        CGRect slot = CGRectMake(textX, (CGRectGetHeight(inner) - LTArtworkSize) / 2.0f,
                                  LTArtworkSize, LTArtworkSize);
         UIBezierPath *clip = [UIBezierPath bezierPathWithRoundedRect:slot
                                                           cornerRadius:[LTTheme largeCornerRadius]];
@@ -172,7 +189,7 @@ static const CGFloat LTArtworkSize = 44.0f;
     // The trailing accessory, if the screen set one.
     if (self.accessoryImage) {
         CGFloat size = 22.0f;
-        CGRect art = CGRectMake(CGRectGetMaxX(inner) - pad - size,
+        CGRect art = CGRectMake(CGRectGetMaxX(content) - pad - size,
                                 CGRectGetMidY(inner) - size / 2.0f, size, size);
         [self.accessoryImage drawInRect:art];
     }
@@ -338,6 +355,7 @@ static void LTSwizzleAccessoryRecording(void) {
         frame.origin.x = -container.frame.origin.x;
         frame.origin.y = -container.frame.origin.y;
         row.frame = frame;
+        row.contentRect = CGRectOffset(container.bounds, -frame.origin.x, -frame.origin.y);
 
         if (!self->_loggedGeometry) {
             self->_loggedGeometry = YES;
