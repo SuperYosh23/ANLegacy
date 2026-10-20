@@ -12,6 +12,10 @@ static const CGFloat LTCardInset = 20.0f;
 static const CGFloat LTCardGap = 6.0f;
 // The artwork's size in a list row.
 static const CGFloat LTArtworkSize = 44.0f;
+// The padding inside a card, between its edge and its text.
+static const CGFloat LTCardPadding = 12.0f;
+// The gap between an indicator in the margin and the card beside it.
+static const CGFloat LTIndicatorGap = 8.0f;
 
 // One row of the list, drawn by us.
 //
@@ -91,8 +95,11 @@ static const CGFloat LTArtworkSize = 44.0f;
     CGFloat left = LTCardInset;
     CGFloat right = CGRectGetWidth(self.bounds) - LTCardInset;
     if (!CGRectIsEmpty(self.contentRect)) {
+        // The content view has been moved in to make room for the editing
+        // controls, and the card moves in with it, keeping its own margin
+        // clear of them.
         CGFloat origin = CGRectGetMinX(self.contentRect);
-        if (origin > left) left = origin;
+        if (origin > left) left = origin + LTCardPadding;
     }
     return CGRectMake(left, LTCardGap, right - left, CGRectGetHeight(self.bounds) - LTCardGap);
 }
@@ -154,7 +161,11 @@ static const CGFloat LTArtworkSize = 44.0f;
     CGSize natural = artwork ? artwork.size : CGSizeZero;
     BOOL isIndicator = artwork && natural.width < LTArtworkSize && natural.height < LTArtworkSize;
     if (isIndicator) {
-        CGRect spot = CGRectMake(0.0f,
+        // In the margin, just left of the card, so it reads as an indicator
+        // for the row rather than as a stray icon at the edge of the screen.
+        CGFloat x = CGRectGetMinX(cardRect) - LTIndicatorGap - natural.width;
+        if (x < 0.0f) x = 0.0f;
+        CGRect spot = CGRectMake(x,
                                  CGRectGetMidY(cardRect) - natural.height / 2.0f,
                                  natural.width, natural.height);
         [artwork drawInRect:spot];
@@ -177,7 +188,7 @@ static const CGFloat LTArtworkSize = 44.0f;
         [card fill];
     }
 
-    CGFloat pad = 12.0f;
+    CGFloat pad = LTCardPadding;
     // The contents sit inside the card, and inside the cell's content view.
     CGRect content = CGRectOffset([self contentArea], -cardRect.origin.x, -cardRect.origin.y);
     CGFloat textX = CGRectGetMinX(content) + pad;
