@@ -95,12 +95,13 @@ static const CGFloat LTIndicatorGap = 8.0f;
 // cell, because the platform made room for the accessory, and clipping the
 // card to that would leave every row short.
 - (CGRect)cardRect {
-    CGFloat left = LTCardInset;
-    CGFloat right = CGRectGetWidth(self.bounds) - LTCardInset;
-    // The row may be told to keep clear of something on the left. The inset is
-    // where the card's edge goes.
-    if (self.leadingRowInset > left) left = self.leadingRowInset;
-    return CGRectMake(left, LTCardGap, right - left, CGRectGetHeight(self.bounds) - LTCardGap);
+    // The card is the row's usual margin on each side. What the platform
+    // moves aside - the cell's content view, for the editing controls - moves
+    // the contents rather than the card, the same way it moves the platform's
+    // own labels and leaves the cell's background where it was.
+    return CGRectMake(LTCardInset, LTCardGap,
+                      CGRectGetWidth(self.bounds) - LTCardInset * 2.0f,
+                      CGRectGetHeight(self.bounds) - LTCardGap);
 }
 
 // The area the row's contents live in: the card, clipped to the cell's
@@ -108,15 +109,20 @@ static const CGFloat LTIndicatorGap = 8.0f;
 // editing controls on the left.
 - (CGRect)contentArea {
     CGRect card = [self cardRect];
+    CGFloat left = CGRectGetMinX(card);
     CGFloat right = CGRectGetMaxX(card);
+    // The row may be told to keep its contents clear of something on the left.
+    if (self.leadingRowInset > left) left = self.leadingRowInset;
     if (!CGRectIsEmpty(self.contentRect)) {
-        // The cell's content view stops short of the card's right edge, where
-        // the editing controls are, and the text stops with it.
+        // The cell's content view has been moved in to make room for the
+        // editing controls, and the contents move in with it. It also stops
+        // short of the card's right edge, where the controls are.
+        CGFloat origin = CGRectGetMinX(self.contentRect);
+        if (origin > left) left = origin;
         CGFloat end = CGRectGetMaxX(self.contentRect);
         if (end < right) right = end;
     }
-    return CGRectMake(CGRectGetMinX(card), CGRectGetMinY(card),
-                      right - CGRectGetMinX(card), CGRectGetHeight(card));
+    return CGRectMake(left, CGRectGetMinY(card), right - left, CGRectGetHeight(card));
 }
 
 // The control is placed against the contents' own right edge, with the same
