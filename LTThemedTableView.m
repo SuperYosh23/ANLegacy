@@ -104,6 +104,8 @@ static const CGFloat LTArtworkSize = 44.0f;
 
 - (void)drawRect:(CGRect)rect {
     CGFloat radius = [LTTheme cornerRadius];
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    if (!ctx) return;
 
     // The row covers the whole cell, so the card is inset inside it. The gap
     // to the left of the card is where a row's indicator goes.
@@ -111,9 +113,29 @@ static const CGFloat LTArtworkSize = 44.0f;
                                   CGRectGetWidth(rect) - LTCardInset * 2.0f,
                                   CGRectGetHeight(rect) - LTCardGap);
 
+    // An image smaller than the artwork slot is an indicator, not artwork: the
+    // queue puts its little play glyph there to mark the track that is
+    // playing. An indicator belongs in the gutter to the left of the card,
+    // flush against the edge of the screen, where it is clear of the card.
+    UIImage *artwork = self.artwork;
+    CGSize natural = artwork ? artwork.size : CGSizeZero;
+    BOOL isIndicator = artwork && natural.width < LTArtworkSize && natural.height < LTArtworkSize;
+    if (isIndicator) {
+        CGRect spot = CGRectMake(0.0f,
+                                 CGRectGetMidY(cardRect) - natural.height / 2.0f,
+                                 natural.width, natural.height);
+        [artwork drawInRect:spot];
+    }
+
+    // Everything else is drawn in the card's own coordinates, so the card can
+    // be moved without its contents being left behind.
+    CGContextSaveGState(ctx);
+    CGContextTranslateCTM(ctx, cardRect.origin.x, cardRect.origin.y);
+    CGRect inner = CGRectMake(0.0f, 0.0f, CGRectGetWidth(cardRect), CGRectGetHeight(cardRect));
+
     // The card. A selected row is filled with the theme's accent container, the
     // way Material 3 marks a selected list item.
-    UIBezierPath *card = [UIBezierPath bezierPathWithRoundedRect:cardRect cornerRadius:radius];
+    UIBezierPath *card = [UIBezierPath bezierPathWithRoundedRect:inner cornerRadius:radius];
     if (self.selected) {
         [[LTTheme accent] setFill];
         [card fill];
@@ -124,7 +146,7 @@ static const CGFloat LTArtworkSize = 44.0f;
 
     CGFloat pad = 12.0f;
     CGFloat textX = pad;
-    CGFloat textWidth = CGRectGetWidth(cardRect) - pad * 2.0f;
+    CGFloat textWidth = CGRectGetWidth(inner) - pad * 2.0f;
     // The accessory takes its space off the end of the text.
     CGFloat accessoryWidth = 0.0f;
     if (self.accessoryControl) {
@@ -133,40 +155,24 @@ static const CGFloat LTArtworkSize = 44.0f;
     }
 
     // The artwork, with Material 3's rounded shape.
-    if (self.artwork) {
-        CGSize natural = self.artwork.size;
-        // An image smaller than the artwork slot is an indicator, not
-        // artwork: the queue puts its little play glyph there to mark the
-        // track that is playing. An indicator goes in the gutter to the left
-        // of the card, where there is room for it, and keeps the size it is.
-        BOOL isIndicator = natural.width < LTArtworkSize && natural.height < LTArtworkSize;
-        if (isIndicator) {
-            CGRect spot = CGRectMake((LTCardInset - natural.width) / 2.0f,
-                                     CGRectGetMidY(cardRect) - natural.height / 2.0f,
-                                     natural.width, natural.height);
-            [self.artwork drawInRect:spot];
-        } else {
-            CGRect slot = CGRectMake(pad, (CGRectGetHeight(cardRect) - LTArtworkSize) / 2.0f,
-                                     LTArtworkSize, LTArtworkSize);
-            UIBezierPath *clip = [UIBezierPath bezierPathWithRoundedRect:slot
-                                                              cornerRadius:[LTTheme largeCornerRadius]];
-            CGContextRef ctx = UIGraphicsGetCurrentContext();
-            if (ctx) {
-                CGContextSaveGState(ctx);
-                [clip addClip];
-                [self.artwork drawInRect:slot];
-                CGContextRestoreGState(ctx);
-            }
-            textX = CGRectGetMaxX(slot) + pad;
-            textWidth = CGRectGetWidth(cardRect) - textX - pad - accessoryWidth;
-        }
+    if (artwork && !isIndicator) {
+        CGRect slot = CGRectMake(pad, (CGRectGetHeight(inner) - LTArtworkSize) / 2.0f,
+                                 LTArtworkSize, LTArtworkSize);
+        UIBezierPath *clip = [UIBezierPath bezierPathWithRoundedRect:slot
+                                                          cornerRadius:[LTTheme largeCornerRadius]];
+        CGContextSaveGState(ctx);
+        [clip addClip];
+        [artwork drawInRect:slot];
+        CGContextRestoreGState(ctx);
+        textX = CGRectGetMaxX(slot) + pad;
+        textWidth = CGRectGetWidth(inner) - textX - pad - accessoryWidth;
     }
 
     // The trailing accessory, if the screen set one.
     if (self.accessoryImage) {
         CGFloat size = 22.0f;
-        CGRect art = CGRectMake(CGRectGetMaxX(cardRect) - pad - size,
-                                CGRectGetMidY(cardRect) - size / 2.0f, size, size);
+        CGRect art = CGRectMake(CGRectGetMaxX(inner) - pad - size,
+                                CGRectGetMidY(inner) - size / 2.0f, size, size);
         [self.accessoryImage drawInRect:art];
     }
 
@@ -180,7 +186,7 @@ static const CGFloat LTArtworkSize = 44.0f;
     CGFloat titleHeight = 20.0f;
     CGFloat subtitleHeight = 16.0f;
     CGFloat totalHeight = titleHeight + (hasSubtitle ? subtitleHeight : 0.0f);
-    CGFloat titleY = CGRectGetMidY(cardRect) - totalHeight / 2.0f;
+    CGFloat titleY = CGRectGetMidY(inner) - totalHeight / 2.0f;
 
     // The title is drawn with attributes rather than withFont:, so the colour
     // can be the theme's.
@@ -202,6 +208,8 @@ static const CGFloat LTArtworkSize = 44.0f;
         [self.subtitle drawInRect:CGRectMake(textX, titleY + titleHeight, textWidth, subtitleHeight)
                    withAttributes:attributes];
     }
+
+    CGContextRestoreGState(ctx);
 }
 
 @end

@@ -3146,8 +3146,9 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     CGFloat s = [UIScreen mainScreen].scale;
     // The glyph marks the track that is playing. In the modern themes it
     // goes in the gutter to the left of the card, so it is a little bigger
-    // than the plain list's.
-    CGSize size = CGSizeMake(20.0f, 20.0f);
+    // than the plain list's, and it has to leave a gap between it and the
+    // card's edge.
+    CGSize size = CGSizeMake(16.0f, 16.0f);
     UIGraphicsBeginImageContextWithOptions(size, NO, s);
     [image drawInRect:CGRectMake(0, 0, size.width, size.height)];
     UIImage *result = UIGraphicsGetImageFromCurrentImageContext();
