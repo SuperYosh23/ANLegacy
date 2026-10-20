@@ -100,13 +100,6 @@ static const CGFloat LTIndicatorGap = 8.0f;
     // The row may be told to keep clear of something on the left. The inset is
     // where the card's edge goes.
     if (self.leadingRowInset > left) left = self.leadingRowInset;
-    if (!CGRectIsEmpty(self.contentRect)) {
-        // The content view has been moved in to make room for the editing
-        // controls, and the card moves in with it, keeping its own margin
-        // clear of them.
-        CGFloat origin = CGRectGetMinX(self.contentRect);
-        if (origin > left) left = origin + LTCardPadding;
-    }
     return CGRectMake(left, LTCardGap, right - left, CGRectGetHeight(self.bounds) - LTCardGap);
 }
 
@@ -115,10 +108,15 @@ static const CGFloat LTIndicatorGap = 8.0f;
 // editing controls on the left.
 - (CGRect)contentArea {
     CGRect card = [self cardRect];
-    if (CGRectIsEmpty(self.contentRect)) return card;
-    CGRect area = CGRectIntersection(card, self.contentRect);
-    if (CGRectIsEmpty(area)) return card;
-    return area;
+    CGFloat right = CGRectGetMaxX(card);
+    if (!CGRectIsEmpty(self.contentRect)) {
+        // The cell's content view stops short of the card's right edge, where
+        // the editing controls are, and the text stops with it.
+        CGFloat end = CGRectGetMaxX(self.contentRect);
+        if (end < right) right = end;
+    }
+    return CGRectMake(CGRectGetMinX(card), CGRectGetMinY(card),
+                      right - CGRectGetMinX(card), CGRectGetHeight(card));
 }
 
 // The control is placed against the contents' own right edge, with the same
@@ -166,16 +164,7 @@ static const CGFloat LTIndicatorGap = 8.0f;
     UIImage *artwork = self.artwork;
     CGSize natural = artwork ? artwork.size : CGSizeZero;
     BOOL isIndicator = artwork && natural.width < LTArtworkSize && natural.height < LTArtworkSize;
-    if (isIndicator) {
-        // In the margin, just left of the card, so it reads as an indicator
-        // for the row rather than as a stray icon at the edge of the screen.
-        CGFloat x = CGRectGetMinX(cardRect) - LTIndicatorGap - natural.width;
-        if (x < 0.0f) x = 0.0f;
-        CGRect spot = CGRectMake(x,
-                                 CGRectGetMidY(cardRect) - natural.height / 2.0f,
-                                 natural.width, natural.height);
-        [artwork drawInRect:spot];
-    }
+    // The indicator is drawn with the card's contents, below.
 
     // Everything else is drawn in the card's own coordinates, so the card can
     // be moved without its contents being left behind.
@@ -197,8 +186,24 @@ static const CGFloat LTIndicatorGap = 8.0f;
     CGFloat pad = LTCardPadding;
     // The contents sit inside the card, and inside the cell's content view.
     CGRect content = CGRectOffset([self contentArea], -cardRect.origin.x, -cardRect.origin.y);
-    CGFloat textX = CGRectGetMinX(content) + pad;
-    CGFloat textWidth = CGRectGetMaxX(content) - textX - pad;
+    CGFloat textX = CGRectGetMinX(content);
+    CGFloat textRight = CGRectGetMaxX(content);
+
+    // An indicator is an indicator, not artwork: the queue puts its little play
+    // glyph at the card's left edge to mark the track that is playing, and the
+    // text follows it.
+    if (isIndicator) {
+        CGRect spot = CGRectMake(textX,
+                                 CGRectGetMidY(inner) - natural.height / 2.0f,
+                                 natural.width, natural.height);
+        [artwork drawInRect:spot];
+        textX += natural.width + LTIndicatorGap;
+    } else {
+        textX += pad;
+    }
+    textRight -= pad;
+
+    CGFloat textWidth = textRight - textX;
     // The accessory takes its space off the end of the text.
     CGFloat accessoryWidth = 0.0f;
     if (self.accessoryControl) {
@@ -223,7 +228,7 @@ static const CGFloat LTIndicatorGap = 8.0f;
     // The trailing accessory, if the screen set one.
     if (self.accessoryImage) {
         CGFloat size = 22.0f;
-        CGRect art = CGRectMake(CGRectGetMaxX(content) - pad - size,
+        CGRect art = CGRectMake(textRight - size,
                                 CGRectGetMidY(inner) - size / 2.0f, size, size);
         [self.accessoryImage drawInRect:art];
     }
