@@ -28,6 +28,7 @@ LegacyMusic_FILES = main.m \
 	LTSplitContainerViewController.m \
 	LTHomeViewController.m \
 	LTSettingsViewController.m \
+	LTArtworkBackground.m \
 	LTGraphics.m \
 	LTHaptics.m \
 	LTHapticStrengthViewController.m \

@@ -1,4 +1,5 @@
 #import "LTQueueViewController.h"
+#import "LTArtworkBackground.h"
 #import "LTTheme.h"
 #import "LTPlayerController.h"
 #import "LTYouTubeClient.h"
@@ -108,13 +109,7 @@
 }
 
 - (BOOL)artworkBackgroundEnabled {
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    if ([defaults objectForKey:@"LTPlayerArtworkBackground"] == nil) {
-        BOOL modern = ([UIDevice currentDevice].systemVersion.intValue >= 7);
-        [defaults setBool:modern forKey:@"LTPlayerArtworkBackground"];
-        return modern;
-    }
-    return [defaults boolForKey:@"LTPlayerArtworkBackground"];
+    return [LTArtworkBackground enabled];
 }
 
 - (void)applyBackgroundPref {

@@ -1,4 +1,5 @@
 #import "LTSettingsViewController.h"
+#import "LTArtworkBackground.h"
 #import "LTLog.h"
 #import "LTPlaylistStore.h"
 #import "LTPlayerController.h"
@@ -134,19 +135,11 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
 }
 
 - (void)bgChanged:(id)sender {
-    [[NSUserDefaults standardUserDefaults] setBool:self.bgSwitch.on forKey:@"LTPlayerArtworkBackground"];
-    [[NSUserDefaults standardUserDefaults] synchronize];
+    [LTArtworkBackground setEnabled:self.bgSwitch.on];
 }
 
 - (BOOL)artworkBackgroundEnabled {
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    if ([defaults objectForKey:@"LTPlayerArtworkBackground"] == nil) {
-        BOOL modern = ([UIDevice currentDevice].systemVersion.intValue >= 7);
-        [defaults setBool:modern forKey:@"LTPlayerArtworkBackground"];
-        [defaults synchronize];
-        return modern;
-    }
-    return [defaults boolForKey:@"LTPlayerArtworkBackground"];
+    return [LTArtworkBackground enabled];
 }
 
 - (id<LTToggleControl>)animSwitch {

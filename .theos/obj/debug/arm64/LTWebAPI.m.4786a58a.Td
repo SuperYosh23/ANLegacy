@@ -64,6 +64,7 @@
   /home/superyosh23/theos/vendor/include/HBLog.h \
   /home/superyosh23/LegacyMusic/LTWebAPI.h \
   /home/superyosh23/LegacyMusic/LTWebServer.h \
+  /home/superyosh23/LegacyMusic/LTArtworkBackground.h \
   /home/superyosh23/LegacyMusic/LTYouTubeClient.h \
   /home/superyosh23/LegacyMusic/LTModel.h \
   /home/superyosh23/LegacyMusic/LTPlaylistStore.h \
@@ -205,6 +206,8 @@
 /home/superyosh23/LegacyMusic/LTWebAPI.h:
 
 /home/superyosh23/LegacyMusic/LTWebServer.h:
+
+/home/superyosh23/LegacyMusic/LTArtworkBackground.h:
 
 /home/superyosh23/LegacyMusic/LTYouTubeClient.h:
 

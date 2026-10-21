@@ -1,4 +1,5 @@
 #import <QuartzCore/QuartzCore.h>
+#import "LTArtworkBackground.h"
 #import <CoreGraphics/CoreGraphics.h>
 #import <MediaPlayer/MediaPlayer.h>
 #import <sys/utsname.h>
@@ -2137,13 +2138,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
 }
 
 - (BOOL)artworkBackgroundEnabled {
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    if ([defaults objectForKey:@"LTPlayerArtworkBackground"] == nil) {
-        BOOL modern = ([UIDevice currentDevice].systemVersion.intValue >= 7);
-        [defaults setBool:modern forKey:@"LTPlayerArtworkBackground"];
-        return modern;
-    }
-    return [defaults boolForKey:@"LTPlayerArtworkBackground"];
+    return [LTArtworkBackground enabled];
 }
 
 // Create or remove the album-art background/scrim based on the current toggle.

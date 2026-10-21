@@ -1,4 +1,5 @@
 #import "LTWebAPI.h"
+#import "LTArtworkBackground.h"
 #import "LTYouTubeClient.h"
 #import "LTModel.h"
 #import "LTPlaylistStore.h"
@@ -439,7 +440,7 @@ static const NSInteger kLTWebAudioPort = 3614;
 
     out[@"keepAwake"] = @([defaults boolForKey:@"LTKeepAwake"]);
     out[@"showKbpsCounter"] = @([defaults boolForKey:@"LTShowKbpsCounter"]);
-    out[@"albumArtBackground"] = @([defaults boolForKey:@"LTPlayerArtworkBackground"]);
+    out[@"albumArtBackground"] = @([LTArtworkBackground enabled]);
     out[@"animationsEnabled"] = @([LTTransitionSettings animationsEnabled]);
     out[@"transitionSpeed"] = @([LTTransitionSettings speedMultiplier]);
     out[@"iPodModeEnabled"] = @([defaults boolForKey:@"LTiPodModeEnabled"]);
@@ -486,7 +487,7 @@ static const NSInteger kLTWebAudioPort = 3614;
     } else if ([key isEqualToString:@"showKbpsCounter"]) {
         [defaults setBool:[value boolValue] forKey:@"LTShowKbpsCounter"];
     } else if ([key isEqualToString:@"albumArtBackground"]) {
-        [defaults setBool:[value boolValue] forKey:@"LTPlayerArtworkBackground"];
+        [LTArtworkBackground setEnabled:[value boolValue]];
     } else if ([key isEqualToString:@"animationsEnabled"]) {
         [LTTransitionSettings setAnimationsEnabled:[value boolValue]];
     } else if ([key isEqualToString:@"transitionSpeed"]) {

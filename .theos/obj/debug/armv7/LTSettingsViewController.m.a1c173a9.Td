@@ -64,6 +64,7 @@
   /home/superyosh23/theos/vendor/include/HBLog.h \
   /home/superyosh23/theos/vendor/include/CoreFoundation/CFLogUtilities.h \
   /home/superyosh23/LegacyMusic/LTSettingsViewController.h \
+  /home/superyosh23/LegacyMusic/LTArtworkBackground.h \
   /home/superyosh23/LegacyMusic/LTLog.h \
   /home/superyosh23/LegacyMusic/LTPlaylistStore.h \
   /home/superyosh23/LegacyMusic/LTModel.h \
@@ -220,6 +221,8 @@
 /home/superyosh23/theos/vendor/include/CoreFoundation/CFLogUtilities.h:
 
 /home/superyosh23/LegacyMusic/LTSettingsViewController.h:
+
+/home/superyosh23/LegacyMusic/LTArtworkBackground.h:
 
 /home/superyosh23/LegacyMusic/LTLog.h:
 
