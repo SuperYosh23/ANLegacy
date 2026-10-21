@@ -16,6 +16,21 @@
 @interface UISwitch (LTToggleControl) <LTToggleControl>
 @end
 
+// A Material 3 switch: a track, a thumb, and a check mark in the thumb when it
+// is on.
+//
+// Deliberately NOT a subclass of UISwitch. The platform's switch draws itself
+// with private views, and the touch handling lives in those views: the themed
+// table moves the accessory out of the cell and into the row it draws, and a
+// platform switch that has been re-parented that way stops answering taps
+// altogether - the touch lands on it and nothing happens.
+//
+// So this is a plain control that draws the whole switch and handles its own
+// touches, with none of the platform's underneath to fight. The native theme
+// keeps the real UISwitch.
+@interface LTCardSwitch : UIControl <LTToggleControl>
+@end
+
 // A Material 3 segmented control: a rounded track with a pill behind the
 // selected item.
 //

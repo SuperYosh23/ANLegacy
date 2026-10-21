@@ -47,7 +47,10 @@ static const CGFloat LTIndicatorGap = 8.0f;
 
 @end
 
-@implementation LTCardRowView
+@implementation LTCardRowView {
+    BOOL _loggedHit;
+    BOOL _loggedLayout;
+}
 
 - (void)setTitle:(NSString *)title {
     _title = [title copy];
@@ -160,6 +163,14 @@ static const CGFloat LTIndicatorGap = 8.0f;
     frame.origin.y = CGRectGetMidY(card) - CGRectGetHeight(frame) / 2.0f;
     control.frame = frame;
 
+    if (!_loggedLayout) {
+        _loggedLayout = YES;
+        LTLog(@"LAYOUT row=%@ control=%@ container=%@ containerFrame=%@",
+              NSStringFromCGRect(self.frame), NSStringFromCGRect(control.frame),
+              NSStringFromClass([self.superview class]),
+              NSStringFromCGRect(self.superview.frame));
+    }
+
     // The platform narrows the cell's content view to make room for an
     // accessory view, and it does not widen it again once the accessory has
     // gone. The switch is in the row, against the card's edge, which is past
@@ -179,7 +190,17 @@ static const CGFloat LTIndicatorGap = 8.0f;
     UIView *control = self.accessoryControl;
     if (control) {
         CGPoint local = [self convertPoint:point toView:control];
-        if ([control pointInside:local withEvent:event]) return control;
+        BOOL inside = [control pointInside:local withEvent:event];
+        if (!_loggedHit) {
+            _loggedHit = YES;
+            LTLog(@"HIT row=%@ point=%@ control=%@ local=%@ inside=%d superview=%@ container=%@",
+                  NSStringFromCGRect(self.frame), NSStringFromCGPoint(point),
+                  NSStringFromCGRect(control.frame), NSStringFromCGPoint(local),
+                  inside ? 1 : 0,
+                  NSStringFromClass([control.superview class]),
+                  NSStringFromCGRect(self.superview.bounds));
+        }
+        if (inside) return control;
     }
     return nil;
 }

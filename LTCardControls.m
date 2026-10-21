@@ -2,6 +2,122 @@
 #import "LTTheme.h"
 #import "LTLog.h"
 
+// The switch of the modern themes.
+//
+// It draws itself and handles its own touches, so that nothing of the
+// platform's switch is underneath to interfere. See the header for why.
+@implementation LTCardSwitch {
+    BOOL _on;
+}
+
+// The property comes from the protocol, so it is synthesised explicitly.
+@synthesize on = _on;
+
+- (id)initWithFrame:(CGRect)frame {
+    self = (self = [super initWithFrame:frame]) ? self : nil;
+    if (self) {
+        self.backgroundColor = [UIColor clearColor];
+        self.opaque = NO;
+        _on = NO;
+        // A control used as a cell's accessory view is laid out from its frame,
+        // and a zero-sized one is simply not drawn. The platform's switch got
+        // this for free; ours has to say so.
+        if (CGRectGetWidth(frame) <= 0.0f || CGRectGetHeight(frame) <= 0.0f) {
+            self.frame = CGRectMake(0.0f, 0.0f, 51.0f, 31.0f);
+        }
+    }
+    return self;
+}
+
+- (void)setOn:(BOOL)on {
+    if (_on == on) return;
+    _on = on;
+    [self setNeedsDisplay];
+}
+
+- (CGSize)intrinsicContentSize {
+    return CGSizeMake(51.0f, 31.0f);
+}
+
+- (void)drawRect:(CGRect)rect {
+    CGFloat w = CGRectGetWidth(rect);
+    CGFloat h = CGRectGetHeight(rect);
+    if (w <= 0.0f || h <= 0.0f) return;
+    CGFloat radius = h / 2.0f;
+    CGFloat inset = 2.0f;
+
+    CGRect track = CGRectInset(rect, inset, inset);
+    UIBezierPath *trackPath = [UIBezierPath bezierPathWithRoundedRect:track cornerRadius:radius];
+    if (self.on) {
+        [[LTTheme accent] setFill];
+    } else {
+        [[LTTheme fill] setFill];
+    }
+    [trackPath fill];
+
+    // The thumb: a filled circle on the off side, and on the on side a filled
+    // circle with a check mark in the accent colour, which is Material 3's
+    // switch.
+    CGFloat thumbDiameter = h - inset * 2.0f - 2.0f;
+    CGFloat thumbX = self.on ? (w - inset - thumbDiameter) : inset;
+    CGRect thumb = CGRectMake(thumbX, inset + 1.0f, thumbDiameter, thumbDiameter);
+
+    UIBezierPath *thumbPath = [UIBezierPath bezierPathWithOvalInRect:thumb];
+    if (self.on) {
+        [[UIColor colorWithWhite:1.0f alpha:1.0f] setFill];
+        [thumbPath fill];
+
+        UIBezierPath *tick = [UIBezierPath bezierPath];
+        CGFloat cx = CGRectGetMidX(thumb);
+        CGFloat cy = CGRectGetMidY(thumb);
+        CGFloat s = thumbDiameter * 0.24f;
+        [tick moveToPoint:CGPointMake(cx - s, cy)];
+        [tick addLineToPoint:CGPointMake(cx - s * 0.25f, cy + s * 0.7f)];
+        [tick addLineToPoint:CGPointMake(cx + s, cy - s * 0.75f)];
+        tick.lineWidth = MAX(1.5f, thumbDiameter * 0.11f);
+        tick.lineCapStyle = kCGLineCapRound;
+        tick.lineJoinStyle = kCGLineJoinRound;
+        [[LTTheme accent] setStroke];
+        [tick stroke];
+    } else {
+        [[LTTheme placeholder] setFill];
+        [thumbPath fill];
+    }
+}
+
+// The tap handling is ours, because there is no platform switch underneath to
+// do it for us.
+//
+// The control is a UIControl, so the touch arrives as touchesBegan: and
+// touchesEnded:. The themed table puts the control inside the row it draws, so
+// the row hands the touch straight to it.
+- (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
+    [super touchesBegan:touches withEvent:event];
+    [self setNeedsDisplay];
+}
+
+- (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
+    [super touchesEnded:touches withEvent:event];
+
+    // The touch has to have stayed on the control for it to count, which is
+    // what UIControl's own tracking works out for us.
+    UITouch *touch = [touches anyObject];
+    if (!touch) return;
+    CGPoint point = [touch locationInView:self];
+    if (![self pointInside:point withEvent:event]) return;
+
+    self.on = !self.on;
+    LTLog(@"SWITCH tapped on=%d", self.on);
+    [self sendActionsForControlEvents:UIControlEventValueChanged];
+}
+
+- (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
+    [super touchesCancelled:touches withEvent:event];
+    [self setNeedsDisplay];
+}
+
+@end
+
 @implementation LTCardSegmented {
     UIFont *_titleFont;
 }

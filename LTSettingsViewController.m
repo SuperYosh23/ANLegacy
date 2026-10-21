@@ -85,9 +85,20 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
 
 #pragma mark - Controls
 
+// Makes the switch for the current theme.
+//
+// The native theme uses the platform's own switch. The modern themes use ours,
+// because the themed table moves the accessory out of the cell and into the row
+// it draws, and a platform switch that has been re-parented that way stops
+// answering taps: the touch lands on it and nothing happens.
+- (id<LTToggleControl>)makeSwitch {
+    if ([LTTheme isModern]) return [[LTCardSwitch alloc] init];
+    return [[UISwitch alloc] init];
+}
+
 - (id<LTToggleControl>)awakeSwitch {
     if (!_awakeSwitch) {
-        _awakeSwitch = [[UISwitch alloc] init];
+        _awakeSwitch = [self makeSwitch];
         _awakeSwitch.on = [[NSUserDefaults standardUserDefaults] boolForKey:@"LTKeepAwake"];
         [(UIControl *)_awakeSwitch addTarget:self action:@selector(awakeChanged:) forControlEvents:UIControlEventValueChanged];
     }
@@ -102,7 +113,7 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
 
 - (id<LTToggleControl>)kbpsSwitch {
     if (!_kbpsSwitch) {
-        _kbpsSwitch = [[UISwitch alloc] init];
+        _kbpsSwitch = [self makeSwitch];
         _kbpsSwitch.on = [[NSUserDefaults standardUserDefaults] boolForKey:@"LTShowKbpsCounter"];
         [(UIControl *)_kbpsSwitch addTarget:self action:@selector(kbpsChanged:) forControlEvents:UIControlEventValueChanged];
     }
@@ -115,7 +126,7 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
 
 - (id<LTToggleControl>)bgSwitch {
     if (!_bgSwitch) {
-        _bgSwitch = [[UISwitch alloc] init];
+        _bgSwitch = [self makeSwitch];
         _bgSwitch.on = [self artworkBackgroundEnabled];
         [(UIControl *)_bgSwitch addTarget:self action:@selector(bgChanged:) forControlEvents:UIControlEventValueChanged];
     }
@@ -140,7 +151,7 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
 
 - (id<LTToggleControl>)animSwitch {
     if (!_animSwitch) {
-        _animSwitch = [[UISwitch alloc] init];
+        _animSwitch = [self makeSwitch];
         _animSwitch.on = [LTTransitionSettings animationsEnabled];
         [(UIControl *)_animSwitch addTarget:self action:@selector(animChanged:) forControlEvents:UIControlEventValueChanged];
     }
@@ -153,7 +164,7 @@ typedef NS_ENUM(NSInteger, LTSettingsSection) {
 
 - (id<LTToggleControl>)ipodSwitch {
     if (!_ipodSwitch) {
-        _ipodSwitch = [[UISwitch alloc] init];
+        _ipodSwitch = [self makeSwitch];
         _ipodSwitch.on = [LTiPodViewController isEnabled];
         [(UIControl *)_ipodSwitch addTarget:self action:@selector(ipodChanged:) forControlEvents:UIControlEventValueChanged];
     }
