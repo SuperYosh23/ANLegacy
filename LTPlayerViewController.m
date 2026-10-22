@@ -147,6 +147,7 @@ static BOOL sHasShownSwipeHint = NO;
 @property (nonatomic, assign) CGFloat panBaseX;
 @property (nonatomic, assign) BOOL panCommitted;
 @property (nonatomic, assign) NSInteger panSwipeDir;
+@property (nonatomic, assign) BOOL swipeTransitionInProgress;
 @property (nonatomic, assign) NSInteger lastGlyphMode;
 @property (nonatomic, assign) CGFloat lastDebugPW;
 @property (nonatomic, assign) CGFloat lastDebugPH;
@@ -784,6 +785,7 @@ static BOOL sHasShownSwipeHint = NO;
             BOOL commit = (fabs(tx) > dragSpan * 0.22f) || velocity > 750.0f;
             if (commit && self.panSwipeDir != 0) {
                 self.panCommitted = YES;
+                self.swipeTransitionInProgress = YES;
                 CGFloat dirOff = (self.panSwipeDir > 0) ? 1.0f : -1.0f;
                 CGFloat offX = self.panBaseX * dirOff + self.artworkView.bounds.size.width * dirOff;
                 [UIView animateWithDuration:0.18f animations:^{
@@ -793,6 +795,7 @@ static BOOL sHasShownSwipeHint = NO;
                     self.incomingArtworkView.center = CGPointMake(self.panBaseX, self.artworkView.center.y);
                     self.incomingArtworkView.alpha = 1.0f;
                 } completion:^(BOOL finished){
+                    self.swipeTransitionInProgress = NO;
                     NSInteger dir = self.panSwipeDir;
                     // refreshTrack runs synchronously inside the skip below (the
                     // queue-change notification posts inline), and it resets the
@@ -819,6 +822,7 @@ static BOOL sHasShownSwipeHint = NO;
                     [self resetArtworkPresentation];
                 }];
             } else {
+                self.swipeTransitionInProgress = NO;
                 [UIView animateWithDuration:0.22f animations:^{
                     self.artworkView.center = CGPointMake(self.panBaseX, self.artworkView.center.y);
                     self.artworkView.transform = CGAffineTransformIdentity;
@@ -832,6 +836,7 @@ static BOOL sHasShownSwipeHint = NO;
         case UIGestureRecognizerStateCancelled:
         case UIGestureRecognizerStateFailed: {
             self.panning = NO;
+            self.swipeTransitionInProgress = NO;
             [UIView animateWithDuration:0.22f animations:^{
                 self.artworkView.center = CGPointMake(self.panBaseX, self.artworkView.center.y);
                 self.artworkView.transform = CGAffineTransformIdentity;
@@ -869,6 +874,12 @@ static BOOL sHasShownSwipeHint = NO;
 // from the live view center: after a commit animation the artwork sits far
 // off-screen, so deriving a base from it would park the art out of view.
 - (void)resetArtworkPresentation {
+    if (self.swipeTransitionInProgress) {
+        self.panBaseX = self.artworkRestingCenter.x;
+        self.spinner.center = self.artworkRestingCenter;
+        self.panSwipeDir = 0;
+        return;
+    }
     CGPoint resting = self.artworkRestingCenter;
     self.panBaseX = resting.x;
     self.artworkView.center = resting;
