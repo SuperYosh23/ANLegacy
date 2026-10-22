@@ -795,12 +795,7 @@ static BOOL sHasShownSwipeHint = NO;
                     self.incomingArtworkView.center = CGPointMake(self.panBaseX, self.artworkView.center.y);
                     self.incomingArtworkView.alpha = 1.0f;
                 } completion:^(BOOL finished){
-                    self.swipeTransitionInProgress = NO;
                     NSInteger dir = self.panSwipeDir;
-                    // refreshTrack runs synchronously inside the skip below (the
-                    // queue-change notification posts inline), and it resets the
-                    // artwork presentation. Hold on to the cover that was sliding
-                    // in so it can be restored afterwards.
                     UIImage *preview = self.incomingArtworkView.image;
 
                     // Claim the incoming track's identity BEFORE skipping. Any
@@ -815,11 +810,30 @@ static BOOL sHasShownSwipeHint = NO;
                     } else {
                         [[LTPlayerController sharedController] nextTrack];
                     }
-                    // refreshTrack blanked the artwork while it loads the new
-                    // track's high-res copy; put the preview back so the area is
-                    // never empty in the meantime.
-                    if (preview) self.artworkView.image = preview;
-                    [self resetArtworkPresentation];
+                    // refreshTrack ran synchronously inside the skip above and
+                    // called resetArtworkPresentation. With the swipe flag still
+                    // set, that call only reset bookkeeping and left the sliding
+                    // views alone. Now restore the artwork to its resting position
+                    // with the sliding-in preview (or the previous cover if the
+                    // preview didn't load in time on a fast swipe), then clear the
+                    // flag so later resets work normally.
+                    if (preview) {
+                        self.artworkView.image = preview;
+                    } else if (self.outgoingArtworkImage) {
+                        self.artworkView.image = self.outgoingArtworkImage;
+                        self.outgoingArtworkImage = nil;
+                    }
+                    self.artworkView.center = self.artworkRestingCenter;
+                    self.artworkView.transform = CGAffineTransformIdentity;
+                    self.artworkView.alpha = 1.0f;
+                    self.incomingArtworkView.image = nil;
+                    self.incomingArtworkView.alpha = 0.0f;
+                    self.incomingArtworkView.transform = CGAffineTransformIdentity;
+                    self.incomingArtworkView.center = self.artworkRestingCenter;
+                    self.spinner.center = self.artworkRestingCenter;
+                    self.panBaseX = self.artworkRestingCenter.x;
+                    self.panSwipeDir = 0;
+                    self.swipeTransitionInProgress = NO;
                 }];
             } else {
                 self.swipeTransitionInProgress = NO;
