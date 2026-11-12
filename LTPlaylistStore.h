@@ -21,6 +21,7 @@ extern NSString *const LTRecentsDidChangeNotification;
 + (instancetype)sharedStore;
 
 @property (nonatomic, readonly) NSArray *playlists;
+@property (nonatomic, readonly) NSArray *stations;
 @property (nonatomic, readonly) NSArray *recentTracks;
 @property (nonatomic, readonly) NSArray *libraryTracks;
 
@@ -47,6 +48,11 @@ extern NSString *const LTRecentsDidChangeNotification;
 // Bytes used by the lyrics cache, for the storage screen.
 - (unsigned long long)lyricsCacheSize;
 
+- (void)saveStations;
+- (LTStation *)createStationWithName:(NSString *)name seeds:(NSArray *)seeds;
+- (void)deleteStation:(LTStation *)station;
+- (void)renameStation:(LTStation *)station name:(NSString *)name;
+- (void)setCoverImage:(UIImage *)image forStation:(LTStation *)station;
 - (LTLocalPlaylist *)createPlaylistWithName:(NSString *)name;
 - (void)deletePlaylist:(LTLocalPlaylist *)playlist;
 - (void)renamePlaylist:(LTLocalPlaylist *)playlist name:(NSString *)name;
@@ -132,6 +138,11 @@ confirmingFrom:(UIViewController *)presenter
 - (void)recordTrackPlay:(LTTrack *)track;
 - (void)recordListenedSeconds:(NSTimeInterval)seconds forTrack:(LTTrack *)track;
 - (void)clearListeningStats;
+- (void)clearRecents;
+
+- (NSArray *)topPlayedTracks:(NSInteger)count;
+- (NSArray *)recentlyPlayedTracks:(NSInteger)count;
+- (NSArray *)mostTimeListenedTracks:(NSInteger)count;
 
 // Writes any pending listening-stats changes to disk now. Writes are otherwise
 // debounced by a couple of seconds; call this when the app is about to lose the

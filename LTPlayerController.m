@@ -351,6 +351,8 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
     [self commitStatsDelta];
     self.sourceQueue = [tracks copy];
     self.queue = [tracks copy];
+    self.radioEnabled = NO;
+    self.radioSeedVideoId = nil;
     if (index < 0) index = 0;
     if (index >= (NSInteger)tracks.count) index = 0;
     self.currentIndex = index;
@@ -363,6 +365,8 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
     [self commitStatsDelta];
     self.sourceQueue = [tracks copy];
     self.queue = [tracks copy];
+    self.radioEnabled = NO;
+    self.radioSeedVideoId = nil;
     self.shuffleEnabled = shuffle;
     if (shuffle) {
         self.queue = [self shuffledArray:self.queue];
@@ -397,6 +401,7 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
     self.currentIndex = index;
     [self postQueueChanged];
     [self loadCurrentTrack];
+    [self maybeExtendRadio];
 }
 
 - (void)moveTrackAtIndex:(NSInteger)fromIndex toIndex:(NSInteger)toIndex {
@@ -587,6 +592,7 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
 
     self.pendingVideoId = track.videoId;
     self.isLoading = YES;
+    [[NSNotificationCenter defaultCenter] postNotificationName:LTPlayerStateDidChangeNotification object:self];
     LTLog(@"LOAD videoId=%@ title=%@", track.videoId, track.title);
     __weak LTPlayerController *weakSelf = self;
     [[LTYouTubeClient sharedClient] streamURLForVideo:track.videoId completion:^(NSString *streamURL, BOOL muxedStream, NSInteger audioBitrateKbps, NSError *error) {
@@ -596,6 +602,7 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
         if (error) {
             LTLog(@"ERROR fetch stream: %@", error);
             strongSelf.isLoading = NO;
+            [[NSNotificationCenter defaultCenter] postNotificationName:LTPlayerStateDidChangeNotification object:self];
             [strongSelf showError:error];
             return;
         }
@@ -603,7 +610,7 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
         strongSelf.audioBitrateKbps = audioBitrateKbps;
         [[LTPlaylistStore sharedStore] recordBitrateKbps:audioBitrateKbps forVideoId:track.videoId];
         LTLog(@"FETCH_OK downloading stream for %@ muxed=%d", track.videoId, muxedStream);
-        [strongSelf downloadAndPlayURL:streamURL videoId:track.videoId];
+        [strongSelf streamAndPlayURL:streamURL videoId:track.videoId muxed:muxedStream];
     }];
 }
 
@@ -653,6 +660,31 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
 - (void)playerItemDidEnd:(NSNotification *)notification {
     LTLog(@"FINISH avplayer item end");
     [self nextTrack];
+}
+
+- (void)streamAndPlayURL:(NSString *)urlString videoId:(NSString *)videoId muxed:(BOOL)muxed {
+    if (!urlString.length) {
+        self.isLoading = NO;
+        [[NSNotificationCenter defaultCenter] postNotificationName:LTPlayerStateDidChangeNotification object:self];
+        return;
+    }
+    [self stopAudioPlayer];
+    [self stopMoviePlayer];
+    NSURL *url = [NSURL URLWithString:urlString];
+    AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:AVPlayerItemDidPlayToEndTimeNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(playerItemDidEnd:)
+                                                 name:AVPlayerItemDidPlayToEndTimeNotification
+                                               object:item];
+    self.moviePlayer = [[AVPlayer alloc] initWithPlayerItem:item];
+    if ([self.moviePlayer respondsToSelector:@selector(setVolume:)]) {
+        self.moviePlayer.volume = self.volume;
+    }
+    self.pendingMuxed = muxed;
+    [self updateNowPlayingInfo];
+    [self playMovie];
+    LTLog(@"STREAM started videoId=%@", videoId);
 }
 
 - (void)downloadAndPlayURL:(NSString *)urlString videoId:(NSString *)videoId {
@@ -720,6 +752,78 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
     [self loadLocalFileAtPath:path];
 }
 
+- (void)maybeExtendRadio {
+    LTLog(@"EXTEND radioEnabled=%d seed=%@ idx=%ld qcount=%lu", (int)self.radioEnabled, self.radioSeedVideoId, (long)self.currentIndex, (unsigned long)self.queue.count);
+    if (!self.radioEnabled || !self.radioSeedVideoId.length) return;
+    if (self.currentIndex < 0) return;
+    // Extend proactively when the queue is short, not only when playback is
+    // about to run out, so freshly started stations fill up instead of staying
+    // at their initial handful of songs.
+    if ((NSInteger)self.currentIndex + 2 < (NSInteger)self.queue.count && (NSInteger)self.queue.count >= 15) return;
+    LTTrack *current = [self currentTrack];
+    if (!current) return;
+    __weak LTPlayerController *weakSelf = self;
+    [[LTYouTubeClient sharedClient] fetchRadioForTrack:current completion:^(NSArray *tracks, NSError *error) {
+        LTPlayerController *strongSelf = weakSelf;
+        LTLog(@"EXTEND fetch returned %lu tracks", (unsigned long)tracks.count);
+        if (!strongSelf || !tracks.count) return;
+        NSMutableArray *toAdd = [NSMutableArray array];
+        for (LTTrack *t in tracks) {
+            if ([strongSelf isStationBlacklistedVideoId:t.videoId]) continue;
+            BOOL exists = NO;
+            for (LTTrack *q in strongSelf.queue) {
+                if ([q.videoId isEqualToString:t.videoId]) { exists = YES; break; }
+            }
+            if (!exists) [toAdd addObject:t];
+            if (toAdd.count >= 15) break;
+        }
+        if (toAdd.count) {
+            NSMutableArray *q = [strongSelf.queue mutableCopy] ?: [NSMutableArray array];
+            NSMutableArray *src = [strongSelf.sourceQueue mutableCopy] ?: [NSMutableArray array];
+            [q addObjectsFromArray:toAdd];
+            [src addObjectsFromArray:toAdd];
+            strongSelf.queue = q;
+            strongSelf.sourceQueue = src;
+            [strongSelf postQueueChanged];
+        }
+    }];
+    // Blend in remembered "recommend more" seeds
+    NSArray *liked = [self likedVideoIdsForCurrentStation];
+    if (liked.count) {
+        NSString *vid = [liked objectAtIndex:0];
+        LTTrack *lt = [[LTTrack alloc] init];
+        lt.videoId = vid;
+        [[LTYouTubeClient sharedClient] fetchRadioForTrack:lt completion:^(NSArray *tracks, NSError *error) {
+            LTPlayerController *strongSelf = weakSelf;
+            if (!strongSelf || !tracks.count) {
+                return;
+            }
+            NSMutableArray *toAdd = [NSMutableArray array];
+            for (LTTrack *t in tracks) {
+                if ([strongSelf isStationBlacklistedVideoId:t.videoId]) continue;
+                BOOL exists = NO;
+                for (LTTrack *q in strongSelf.queue) {
+                    if ([q.videoId isEqualToString:t.videoId]) { exists = YES; break; }
+                }
+                if (!exists) [toAdd addObject:t];
+                if (toAdd.count >= 10) break;
+            }
+            if (toAdd.count) {
+                NSMutableArray *q = [strongSelf.queue mutableCopy] ?: [NSMutableArray array];
+                NSMutableArray *src = [strongSelf.sourceQueue mutableCopy] ?: [NSMutableArray array];
+                [q addObjectsFromArray:toAdd];
+                [src addObjectsFromArray:toAdd];
+                strongSelf.queue = q;
+                strongSelf.sourceQueue = src;
+                [strongSelf postQueueChanged];
+            }
+        }];
+#if !__has_feature(objc_arc)
+        [lt release];
+#endif
+    }
+}
+
 - (void)nextTrack {
     [self commitStatsDelta];
     if (self.repeatMode == LTRepeatModeOne && self.currentIndex >= 0) {
@@ -730,10 +834,25 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
         self.currentIndex += 1;
         [self postQueueChanged];
         [self loadCurrentTrack];
+        [self maybeExtendRadio];
     } else if (self.repeatMode == LTRepeatModeAll && self.queue.count) {
         self.currentIndex = 0;
         [self postQueueChanged];
         [self loadCurrentTrack];
+        [self maybeExtendRadio];
+    } else if (self.radioEnabled && self.radioSeedVideoId.length) {
+        [self maybeExtendRadio];
+        if (self.currentIndex + 1 < (NSInteger)self.queue.count) {
+            self.currentIndex += 1;
+            [self postQueueChanged];
+            [self loadCurrentTrack];
+            [self maybeExtendRadio];
+            return;
+        }
+        [self pausePlayback];
+        self.currentIndex = -1;
+        [self postQueueChanged];
+        [[NSNotificationCenter defaultCenter] postNotificationName:LTPlayerDidFinishQueueNotification object:self];
     } else {
         [self pausePlayback];
         self.currentIndex = -1;
@@ -794,6 +913,10 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
     return m;
 }
 
+- (void)extendRadio {
+    [self maybeExtendRadio];
+}
+
 - (void)cycleRepeatMode {
     self.repeatMode = (LTRepeatMode)((self.repeatMode + 1) % 3);
     LTLog(@"REPEAT mode=%d", (int)self.repeatMode);
@@ -823,6 +946,42 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
 - (void)seekToTime:(NSTimeInterval)time {
     [self playerSeekToTime:time];
     [self updateNowPlayingInfo];
+}
+
+- (BOOL)isStationBlacklistedVideoId:(NSString *)videoId {
+    if (!self.queueSourceName.length || !videoId.length) return NO;
+    NSString *key = [NSString stringWithFormat:@"LTStationBlacklist_%@", self.queueSourceName];
+    NSArray *list = [[NSUserDefaults standardUserDefaults] objectForKey:key];
+    return [list containsObject:videoId];
+}
+
+- (void)blacklistVideoIdForCurrentStation:(NSString *)videoId {
+    if (!self.queueSourceName.length || !videoId.length) return;
+    NSString *key = [NSString stringWithFormat:@"LTStationBlacklist_%@", self.queueSourceName];
+    NSMutableArray *list = [[[NSUserDefaults standardUserDefaults] objectForKey:key] mutableCopy];
+    if (!list) list = [NSMutableArray array];
+    if (![list containsObject:videoId]) [list addObject:videoId];
+    [[NSUserDefaults standardUserDefaults] setObject:list forKey:key];
+}
+
+- (NSArray *)likedVideoIdsForCurrentStation {
+    if (!self.queueSourceName.length) return @[];
+    NSString *key = [NSString stringWithFormat:@"LTStationLiked_%@", self.queueSourceName];
+    NSArray *list = [[NSUserDefaults standardUserDefaults] objectForKey:key];
+    return [list isKindOfClass:[NSArray class]] ? list : @[];
+}
+
+- (void)addLikedVideoIdForCurrentStation:(NSString *)videoId {
+    if (!self.queueSourceName.length || !videoId.length) return;
+    NSString *key = [NSString stringWithFormat:@"LTStationLiked_%@", self.queueSourceName];
+    NSMutableArray *list = [[[NSUserDefaults standardUserDefaults] objectForKey:key] mutableCopy];
+    if (!list) list = [NSMutableArray array];
+    if (![list containsObject:videoId]) [list addObject:videoId];
+    [[NSUserDefaults standardUserDefaults] setObject:list forKey:key];
+}
+
+- (BOOL)isStationLikedVideoId:(NSString *)videoId {
+    return [[self likedVideoIdsForCurrentStation] containsObject:videoId];
 }
 
 #pragma mark - AVAudioPlayerDelegate

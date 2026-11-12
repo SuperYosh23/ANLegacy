@@ -39,20 +39,20 @@ static const CGFloat kLTArtworkTop = 20.0f;
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = [LTTheme background];
+    self.view.backgroundColor = [LTTheme cellBackground];
 
     self.artworkView = [[UIImageView alloc] initWithFrame:CGRectZero];
     self.artworkView.contentMode = UIViewContentModeScaleAspectFill;
     self.artworkView.clipsToBounds = YES;
     self.artworkView.layer.cornerRadius = [LTTheme largeCornerRadius];
-    self.artworkView.backgroundColor = [UIColor colorWithWhite:0.24f alpha:1.0f];
+    self.artworkView.backgroundColor = [LTTheme placeholder];
     self.artworkView.image = self.image;
     [self.view addSubview:self.artworkView];
 
     self.titleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     self.titleLabel.text = self.track.title;
     self.titleLabel.font = [UIFont boldSystemFontOfSize:16];
-    self.titleLabel.textColor = [UIColor whiteColor];
+    self.titleLabel.textColor = [LTTheme text];
     self.titleLabel.textAlignment = NSTextAlignmentCenter;
     self.titleLabel.backgroundColor = [UIColor clearColor];
     self.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -61,7 +61,7 @@ static const CGFloat kLTArtworkTop = 20.0f;
     self.artistLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     self.artistLabel.text = self.track.artist;
     self.artistLabel.font = [UIFont systemFontOfSize:14];
-    self.artistLabel.textColor = [UIColor colorWithWhite:1.0f alpha:0.65f];
+    self.artistLabel.textColor = [LTTheme secondaryText];
     self.artistLabel.textAlignment = NSTextAlignmentCenter;
     self.artistLabel.backgroundColor = [UIColor clearColor];
     self.artistLabel.lineBreakMode = NSLineBreakByTruncatingTail;

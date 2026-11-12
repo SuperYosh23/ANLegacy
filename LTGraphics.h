@@ -23,6 +23,7 @@
 + (UIImage *)checkmarkIcon;
 + (UIImage *)removeIcon;
 + (UIImage *)renameIcon;
++ (UIColor *)actionIconColor;
 
 + (UIImage *)blurredImageFromImage:(UIImage *)image;
 

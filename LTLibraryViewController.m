@@ -1,5 +1,6 @@
 #import "LTPeekCoordinator.h"
 #import "LTPlaylistPeekViewController.h"
+#import "LTStationPeekViewController.h"
 #import "LTArtworkPeekViewController.h"
 #import "LTLibraryViewController.h"
 #import "LTLibrarySongsViewController.h"
@@ -9,6 +10,9 @@
 #import "LTMediaCell.h"
 #import "LTYouTubeClient.h"
 #import "LTLocalPlaylistDetailViewController.h"
+#import "LTStationDetailViewController.h"
+#import "LTSmartPlaylistDetailViewController.h"
+#import "LTSeedSearchViewController.h"
 #import "LTGraphics.h"
 #import "LTModel.h"
 #import "LTLog.h"
@@ -22,6 +26,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     LTLibrarySegmentSongs,
     LTLibrarySegmentArtists,
     LTLibrarySegmentAlbums,
+    LTLibrarySegmentStations,
 };
 
 @interface LTLibraryViewController () <UITableViewDataSource, UITableViewDelegate, UIAlertViewDelegate>
@@ -64,7 +69,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     [self.segControl setTitleTextAttributes:@{UITextAttributeFont: font}
                                    forState:UIControlStateNormal];
 
-    self.segControl.frame = CGRectMake(8, 6, width - 28, 30);
+    self.segControl.frame = CGRectMake(8, 6, width - 16, 30);
     self.tableView.frame = CGRectMake(0, tableY, width, bounds.size.height - tableY);
     self.emptyLabel.frame = CGRectMake(24, tableY + 150, width - 48, 60);
 }
@@ -84,7 +89,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     CGRect bounds = self.view.bounds;
     // The modern theme draws its own segmented control; the native one is
     // exactly right in the native theme.
-    NSArray *segments = @[@"Playlists", @"Songs", @"Artists", @"Albums"];
+    NSArray *segments = @[@"Playlists", @"Songs", @"Artists", @"Albums", @"Stations"];
     self.segControl = [LTTheme isModern]
         ? (UISegmentedControl *)[[LTCardSegmented alloc] initWithItems:segments]
         : [[UISegmentedControl alloc] initWithItems:segments];
@@ -126,6 +131,16 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     }];
     [self.peekCoordinator registerPreview];
     LTLog(@"TABPROF library viewDidLoad=%.0fms", (CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(libraryReloadNeeded:) name:@"LTLibraryReloadNeeded" object:nil];
+}
+
+- (void)libraryReloadNeeded:(NSNotification *)n {
+    [self reloadModels];
+    [self reloadForSegment];
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:@"LTLibraryReloadNeeded" object:nil];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -238,6 +253,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
         case LTLibrarySegmentSongs: return self.songs;
         case LTLibrarySegmentArtists: return self.sortedArtists;
         case LTLibrarySegmentAlbums: return self.sortedAlbums;
+        case LTLibrarySegmentStations: return [[LTPlaylistStore sharedStore] stations];
     }
     return nil;
 }
@@ -265,6 +281,12 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
                                                                                                target:self
                                                                                                action:@selector(newPlaylistTapped:)];
         self.navigationItem.rightBarButtonItem.style = UIBarButtonItemStyleBordered;
+    } else if (self.currentSegment == LTLibrarySegmentStations) {
+        self.navigationItem.leftBarButtonItem = nil;
+        self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd
+                                                                                               target:self
+                                                                                               action:@selector(newStationTapped:)];
+        self.navigationItem.rightBarButtonItem.style = UIBarButtonItemStyleBordered;
     } else if (self.currentSegment == LTLibrarySegmentSongs) {
         UIBarButtonItem *shuffleItem = [[UIBarButtonItem alloc] initWithTitle:@"Shuffle"
                                                                         style:UIBarButtonItemStyleBordered
@@ -278,14 +300,215 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
         playItem.enabled = self.songs.count > 0;
         self.navigationItem.leftBarButtonItem = shuffleItem;
         self.navigationItem.rightBarButtonItem = playItem;
+    } else if (self.currentSegment == LTLibrarySegmentStations) {
+        self.navigationItem.leftBarButtonItem = nil;
+        self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd
+                                                                                               target:self
+                                                                                               action:@selector(newStationTapped:)];
+        self.navigationItem.rightBarButtonItem.style = UIBarButtonItemStyleBordered;
     } else {
         self.navigationItem.leftBarButtonItem = nil;
         self.navigationItem.rightBarButtonItem = nil;
     }
 }
 
+- (void)newStationTapped:(id)sender {
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"New Station"
+                                                    message:@"Enter a name for the station."
+                                                   delegate:self
+                                          cancelButtonTitle:@"Cancel"
+                                          otherButtonTitles:@"Create", nil];
+    alert.tag = 710;
+    alert.alertViewStyle = UIAlertViewStylePlainTextInput;
+    [alert show];
+#if !__has_feature(objc_arc)
+    [alert release];
+#endif
+}
+
+- (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
+    // UIKit calls this automatically on tap; handle everything here.
+    if (actionSheet.tag == 9999) {
+        NSString *seedType = nil;
+        if (buttonIndex == 0) seedType = @"track";
+        else if (buttonIndex == 1) seedType = @"artist";
+        else if (buttonIndex == 2) seedType = @"album";
+        if (seedType) {
+            LTSeedSearchViewController *searchVC = [[LTSeedSearchViewController alloc] initWithSeedType:seedType];
+            searchVC.delegate = self;
+            [self.navigationController pushViewController:searchVC animated:YES];
+        }
+        return;
+    }
+    if (actionSheet.tag == 8888) {
+        NSArray *songs = self.songs ?: @[];
+        if (buttonIndex < 0 || buttonIndex >= (NSInteger)songs.count) return;
+        LTTrack *t = [songs objectAtIndex:(NSUInteger)buttonIndex];
+        LTStationSeed *seed = [[LTStationSeed alloc] init];
+        seed.type = @"track";
+        seed.videoId = t.videoId;
+        seed.title = t.title;
+        seed.artist = t.artist;
+        seed.album = t.album;
+        seed.thumbnailURL = t.thumbnailURL;
+        NSString *name = t.artist.length ? [NSString stringWithFormat:@"%@ Radio", t.artist] : (t.title.length ? t.title : @"Station");
+        [[LTPlaylistStore sharedStore] createStationWithName:name seeds:@[seed]];
+#if !__has_feature(objc_arc)
+        [seed release];
+#endif
+        self.currentSegment = LTLibrarySegmentStations;
+        [self.segControl setSelectedSegmentIndex:(NSInteger)LTLibrarySegmentStations];
+        [self reloadForSegment];
+        return;
+    }
+    if (actionSheet.tag == 7777) {
+        NSArray *artists = self.sortedArtists ?: @[];
+        if (buttonIndex < 0 || buttonIndex >= (NSInteger)artists.count) return;
+        NSDictionary *a = [artists objectAtIndex:(NSUInteger)buttonIndex];
+        NSString *aname = [a objectForKey:@"name"] ?: @"Unknown Artist";
+        LTStationSeed *seed = [[LTStationSeed alloc] init];
+        seed.type = @"artist";
+        seed.artist = aname;
+        
+        // Get thumbnail from first track of this artist
+        NSArray *artistTracks = [a objectForKey:@"tracks"];
+        if (artistTracks.count > 0) {
+            LTTrack *firstTrack = [artistTracks objectAtIndex:0];
+            if (firstTrack.thumbnailURL.length) {
+                seed.thumbnailURL = firstTrack.thumbnailURL;
+            }
+        }
+        
+        NSString *name = [NSString stringWithFormat:@"%@ Radio", aname];
+        [[LTPlaylistStore sharedStore] createStationWithName:name seeds:@[seed]];
+#if !__has_feature(objc_arc)
+        [seed release];
+#endif
+        self.currentSegment = LTLibrarySegmentStations;
+        [self.segControl setSelectedSegmentIndex:(NSInteger)LTLibrarySegmentStations];
+        [self reloadForSegment];
+        return;
+    }
+    if (actionSheet.tag == 6666) {
+        NSArray *albums = self.sortedAlbums ?: @[];
+        if (buttonIndex < 0 || buttonIndex >= (NSInteger)albums.count) return;
+        NSDictionary *al = [albums objectAtIndex:(NSUInteger)buttonIndex];
+        NSString *name = [al objectForKey:@"name"] ?: @"Album";
+        NSString *artist = [al objectForKey:@"artist"];
+        LTStationSeed *seed = [[LTStationSeed alloc] init];
+        seed.type = @"album";
+        seed.album = name;
+        seed.artist = artist;
+        
+        // Get thumbnail from first track of this album
+        NSArray *albumTracks = [al objectForKey:@"tracks"];
+        if (albumTracks.count > 0) {
+            LTTrack *firstTrack = [albumTracks objectAtIndex:0];
+            if (firstTrack.thumbnailURL.length) {
+                seed.thumbnailURL = firstTrack.thumbnailURL;
+            }
+        }
+        
+        NSString *sname = artist.length ? [NSString stringWithFormat:@"%@ - %@ Radio", artist, name] : [NSString stringWithFormat:@"%@ Radio", name];
+        [[LTPlaylistStore sharedStore] createStationWithName:sname seeds:@[seed]];
+#if !__has_feature(objc_arc)
+        [seed release];
+#endif
+        self.currentSegment = LTLibrarySegmentStations;
+        [self.segControl setSelectedSegmentIndex:(NSInteger)LTLibrarySegmentStations];
+        [self reloadForSegment];
+        return;
+    }
+}
+
+- (void)createStationFromSong {
+    NSArray *songs = self.songs ?: @[];
+    if (songs.count == 0) {
+        UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"No Songs" message:@"Add songs to your library first." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil];
+        [alert show];
+#if !__has_feature(objc_arc)
+        [alert release];
+#endif
+        return;
+    }
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"Choose a Song"
+                                                       delegate:self
+                                              cancelButtonTitle:nil
+                                         destructiveButtonTitle:nil
+                                              otherButtonTitles:nil];
+    sheet.tag = 8888;
+    for (LTTrack *t in songs) {
+        NSString *name = t.title.length ? t.title : @"Unknown";
+        if (t.artist.length) name = [NSString stringWithFormat:@"%@ - %@", t.artist, t.title];
+        [sheet addButtonWithTitle:name];
+    }
+    [sheet addButtonWithTitle:@"Cancel"];
+    sheet.cancelButtonIndex = (NSInteger)songs.count;
+    [sheet showInView:self.view];
+#if !__has_feature(objc_arc)
+    [sheet release];
+#endif
+}
+
+- (void)createStationFromArtist {
+    NSArray *artists = self.sortedArtists ?: @[];
+    if (artists.count == 0) {
+        UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"No Artists" message:@"Add songs to your library first." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil];
+        [alert show];
+#if !__has_feature(objc_arc)
+        [alert release];
+#endif
+        return;
+    }
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"Choose an Artist"
+                                                       delegate:self
+                                              cancelButtonTitle:nil
+                                         destructiveButtonTitle:nil
+                                              otherButtonTitles:nil];
+    sheet.tag = 7777;
+    for (NSDictionary *a in artists) {
+        [sheet addButtonWithTitle:[a objectForKey:@"name"] ?: @"Unknown"];
+    }
+    [sheet addButtonWithTitle:@"Cancel"];
+    sheet.cancelButtonIndex = (NSInteger)artists.count;
+    [sheet showInView:self.view];
+#if !__has_feature(objc_arc)
+    [sheet release];
+#endif
+}
+
+- (void)createStationFromAlbum {
+    NSArray *albums = self.sortedAlbums ?: @[];
+    if (albums.count == 0) {
+        UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"No Albums" message:@"Add songs to your library first." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil];
+        [alert show];
+#if !__has_feature(objc_arc)
+        [alert release];
+#endif
+        return;
+    }
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"Choose an Album"
+                                                       delegate:self
+                                              cancelButtonTitle:nil
+                                         destructiveButtonTitle:nil
+                                              otherButtonTitles:nil];
+    sheet.tag = 6666;
+    for (NSDictionary *a in albums) {
+        [sheet addButtonWithTitle:[a objectForKey:@"name"] ?: @"Unknown"];
+    }
+    [sheet addButtonWithTitle:@"Cancel"];
+    sheet.cancelButtonIndex = (NSInteger)albums.count;
+    [sheet showInView:self.view];
+#if !__has_feature(objc_arc)
+    [sheet release];
+#endif
+}
+
+- (void)actionSheet:(UIActionSheet *)actionSheet didDismissWithButtonIndex:(NSInteger)buttonIndex {
+    // no-op; handled in clickedButtonAtIndex
+}
+
 - (void)shuffleAllTapped {
-    if (!self.songs.count) return;
     LTPlayerController *player = [LTPlayerController sharedController];
     player.repeatMode = LTRepeatModeAll;
     player.queueSourceName = @"Library";
@@ -396,17 +619,62 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
             [[LTPlaylistStore sharedStore] createPlaylistWithName:name];
             [self showToast:@"Playlist created"];
         }
+        return;
+    }
+    if (alertView.tag == 710 && buttonIndex == 1) {
+        NSString *name = [[alertView textFieldAtIndex:0] text];
+        name = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (!name.length) name = @"New Station";
+        LTStation *station = [[LTPlaylistStore sharedStore] createStationWithName:name seeds:@[]];
+        [self reloadForSegment];
+        if (station) {
+            LTStationDetailViewController *detail = [[LTStationDetailViewController alloc] initWithStation:station];
+            [self.navigationController pushViewController:detail animated:YES];
+#if !__has_feature(objc_arc)
+            [detail release];
+#endif
+        }
     }
 }
 
 #pragma mark - UITableViewDataSource
 
+- (BOOL)smartPlaylistsEnabled {
+    return ![[NSUserDefaults standardUserDefaults] boolForKey:@"LTDisableSmartPlaylists"];
+}
+
+- (NSArray *)smartPlaylists {
+    if (!self.smartPlaylistsEnabled) return @[];
+    return [LTSmartPlaylistDetailViewController smartPlaylistNames];
+}
+
+- (NSArray *)smartTracksForIndex:(NSInteger)idx {
+    LTPlaylistStore *store = [LTPlaylistStore sharedStore];
+    if (idx == 0) return [store topPlayedTracks:50];
+    if (idx == 1) return [store recentlyPlayedTracks:50];
+    return [store mostTimeListenedTracks:50];
+}
+
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    if (self.currentSegment == LTLibrarySegmentPlaylists) {
+        return self.smartPlaylistsEnabled ? 2 : 1;
+    }
     return 1;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if (self.currentSegment == LTLibrarySegmentPlaylists && self.smartPlaylistsEnabled) {
+        if (section == 0) return (NSInteger)self.smartPlaylists.count;
+        return (NSInteger)self.playlists.count;
+    }
     return (NSInteger)[[self currentItems] count];
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if (self.currentSegment == LTLibrarySegmentPlaylists && self.smartPlaylistsEnabled) {
+        return section == 0 ? @"Smart Playlists" : @"Playlists";
+    }
+    return nil;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -414,8 +682,32 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     static NSString *BucketCellId = @"LTLibraryBucketCell";
     // TEMP instrumentation: see LTTabBarController -snapshotContentOfView.
     CFAbsoluteTime tRow = CFAbsoluteTimeGetCurrent();
+
+    // Smart playlists section in Playlists segment
+    if (self.currentSegment == LTLibrarySegmentPlaylists && self.smartPlaylistsEnabled && indexPath.section == 0) {
+        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:BucketCellId];
+        if (!cell) {
+            cell = [[LTSimpleCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:BucketCellId];
+            cell.textLabel.font = [UIFont boldSystemFontOfSize:15];
+            cell.detailTextLabel.font = [UIFont systemFontOfSize:12];
+            cell.detailTextLabel.textColor = [UIColor grayColor];
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        }
+        NSString *name = [self.smartPlaylists objectAtIndex:(NSUInteger)indexPath.row];
+        cell.textLabel.text = name;
+        cell.textLabel.font = [UIFont systemFontOfSize:14];
+        cell.detailTextLabel.text = @"";
+        cell.imageView.image = nil;
+        cell.contentView.frame = CGRectMake(0, 0, cell.bounds.size.width, 36.0f);
+        return cell;
+    }
+
     NSArray *items = [self currentItems];
-    id item = [items objectAtIndex:(NSUInteger)indexPath.row];
+    NSInteger rowIndex = indexPath.row;
+    if (self.currentSegment == LTLibrarySegmentPlaylists && self.smartPlaylistsEnabled && indexPath.section == 1) {
+        // items is self.playlists; rowIndex already correct
+    }
+    id item = [items objectAtIndex:(NSUInteger)rowIndex];
 
     if (self.currentSegment == LTLibrarySegmentSongs) {
         LTMediaCell *cell = [tableView dequeueReusableCellWithIdentifier:TrackCellId];
@@ -459,6 +751,89 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
         cell.textLabel.text = playlist.name;
         cell.detailTextLabel.text = [NSString stringWithFormat:@"%d track%@", (int)playlist.tracks.count, playlist.tracks.count == 1 ? @"" : @"s"];
         [LTPlaylistStore providePlaylistArtwork:playlist toCell:cell];
+    } else if ([item isKindOfClass:[LTStation class]]) {
+        LTStation *station = item;
+        cell.textLabel.text = station.name;
+        if (station.seeds.count) {
+            LTStationSeed *s = [station.seeds objectAtIndex:0];
+            if ([s.type isEqualToString:@"track"] && s.title.length) {
+                cell.detailTextLabel.text = [NSString stringWithFormat:@"From %@", s.title];
+            } else if ([s.type isEqualToString:@"artist"] && s.artist.length) {
+                cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ Radio", s.artist];
+            } else if ([s.type isEqualToString:@"album"] && s.album.length) {
+                cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ Radio", s.album];
+            } else {
+                cell.detailTextLabel.text = @"Radio Station";
+            }
+        } else {
+            cell.detailTextLabel.text = @"Radio Station";
+        }
+        
+        // Custom cover takes priority
+        if (station.coverPath.length) {
+            UIImage *cover = [UIImage imageWithContentsOfFile:station.coverPath];
+            if (cover) {
+                cell.imageView.image = cover;
+                return cell;
+            }
+        }
+
+        // Use station.png with seed overlay logic
+        NSString *stationPath = [[NSBundle mainBundle] pathForResource:@"station" ofType:@"png"];
+        UIImage *stationBase = [UIImage imageWithContentsOfFile:stationPath];
+        
+        // Ensure imageView is properly sized
+        cell.imageView.frame = CGRectMake(0, 0, 44, 44);
+        cell.imageView.contentMode = UIViewContentModeScaleAspectFill;
+        
+        if (station.seeds.count > 0) {
+            LTStationSeed *seed = station.seeds[0];
+            if (seed.thumbnailURL.length) {
+                __weak typeof(cell) weakCell = cell;
+                NSString *artURL = [[LTYouTubeClient sharedClient] highResThumbnailURL:seed.thumbnailURL];
+                [[LTYouTubeClient sharedClient] loadImageWithURL:artURL completion:^(UIImage *seedImage) {
+                    if (!seedImage) {
+                        weakCell.imageView.image = stationBase ?: [LTGraphics musicIcon];
+                        return;
+                    }
+                    
+                    // Create composite image
+                    CGSize size = CGSizeMake(44, 44);
+                    UIGraphicsBeginImageContextWithOptions(size, NO, 0.0f);
+                    
+                    if (stationBase) {
+                        [stationBase drawInRect:CGRectMake(0, 0, size.width, size.height)];
+                    }
+                    
+                    // Green circle in 512x512 image is at 108x109+263+238
+                    // Scaled to 44px: ~9x9 at position ~23,20
+                    CGFloat insetX = 23.0f;
+                    CGFloat insetY = 21.0f;
+                    CGFloat overlayWidth = 9.0f;
+                    CGFloat overlayHeight = 9.0f;
+                    CGRect seedRect = CGRectMake(insetX, insetY, overlayWidth, overlayHeight);
+                    
+                    // Create circular path for clipping
+                    CGContextRef context = UIGraphicsGetCurrentContext();
+                    CGContextSaveGState(context);
+                    UIBezierPath *circlePath = [UIBezierPath bezierPathWithOvalInRect:seedRect];
+                    [circlePath addClip];
+                    
+                    [seedImage drawInRect:seedRect];
+                    
+                    CGContextRestoreGState(context);
+                    
+                    UIImage *composite = UIGraphicsGetImageFromCurrentImageContext();
+                    UIGraphicsEndImageContext();
+                    
+                    weakCell.imageView.image = composite;
+                }];
+            } else {
+                cell.imageView.image = stationBase ?: [LTGraphics musicIcon];
+            }
+        } else {
+            cell.imageView.image = stationBase ?: [LTGraphics musicIcon];
+        }
     } else {
         NSDictionary *bucket = item;
         NSArray *tracks = [bucket objectForKey:@"tracks"];
@@ -645,32 +1020,50 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 #pragma mark - UITableViewDelegate
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (self.currentSegment == LTLibrarySegmentPlaylists && self.smartPlaylistsEnabled && indexPath.section == 0) return 36.0f;
     return 58.0f;
 }
 
 - (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
-    return self.currentSegment == LTLibrarySegmentPlaylists;
+    if (self.currentSegment == LTLibrarySegmentPlaylists && self.smartPlaylistsEnabled && indexPath.section == 0) return NO;
+    if (self.currentSegment == LTLibrarySegmentPlaylists) return YES;
+    if (self.currentSegment == LTLibrarySegmentStations) return YES;
+    return NO;
 }
 
 - (UITableViewCellEditingStyle)tableView:(UITableView *)tableView editingStyleForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (self.currentSegment == LTLibrarySegmentStations) {
+        NSArray *items = [self currentItems];
+        if (indexPath.row < (NSInteger)items.count && [[items objectAtIndex:(NSUInteger)indexPath.row] isKindOfClass:[LTStation class]]) {
+            return UITableViewCellEditingStyleDelete;
+        }
+        return UITableViewCellEditingStyleNone;
+    }
     if (self.currentSegment != LTLibrarySegmentPlaylists) return UITableViewCellEditingStyleNone;
+    if (self.smartPlaylistsEnabled && indexPath.section == 0) return UITableViewCellEditingStyleNone;
     if (indexPath.row >= (NSInteger)self.playlists.count) return UITableViewCellEditingStyleNone;
     return UITableViewCellEditingStyleDelete;
 }
 
+- (NSString *)tableView:(UITableView *)tableView titleForDeleteConfirmationButtonForRowAtIndexPath:(NSIndexPath *)indexPath {
+    return @"Delete";
+}
+
 - (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath {
     if (editingStyle != UITableViewCellEditingStyleDelete) return;
+    if (self.currentSegment == LTLibrarySegmentStations) {
+        NSArray *items = [self currentItems];
+        if (indexPath.row >= (NSInteger)items.count) return;
+        id item = [items objectAtIndex:(NSUInteger)indexPath.row];
+        if ([item isKindOfClass:[LTStation class]]) {
+            [[LTPlaylistStore sharedStore] deleteStation:item];
+            [self reloadForSegment];
+            return;
+        }
+        return;
+    }
     if (indexPath.row >= (NSInteger)self.playlists.count) return;
     LTLocalPlaylist *playlist = [self.playlists objectAtIndex:(NSUInteger)indexPath.row];
-    // Let the store drive the refresh. -deletePlaylist: broadcasts the change
-    // and -storeDidChange: rebuilds the model from it, so that is the only path
-    // that can be right.
-    //
-    // The previous version suppressed that notification across the prompt and
-    // hand-patched self.playlists instead. Suppressing it is what left the row
-    // on screen: the manual reload redrew from an array that still held the
-    // playlist, and it only vanished on the next launch, when reloadModels read
-    // the store afresh. Two refresh paths cannot both be right.
     __weak LTLibraryViewController *weakSelf = self;
     [LTPlaylistStore confirmDeletePlaylist:playlist presenting:self completion:^(BOOL deleted) {
         if (!deleted) return;
@@ -680,9 +1073,19 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+
+    // Smart playlists — use the standard playlist view (smart mode)
+    if (self.currentSegment == LTLibrarySegmentPlaylists && self.smartPlaylistsEnabled && indexPath.section == 0) {
+        NSString *name = [self.smartPlaylists objectAtIndex:(NSUInteger)indexPath.row];
+        LTLocalPlaylistDetailViewController *detail = [[LTLocalPlaylistDetailViewController alloc] initWithSmartIndex:indexPath.row name:name];
+        [self.navigationController pushViewController:detail animated:YES];
+        return;
+    }
+
     NSArray *items = [self currentItems];
-    if (indexPath.row >= (NSInteger)items.count) return;
-    id item = [items objectAtIndex:(NSUInteger)indexPath.row];
+    NSInteger rowIdx = indexPath.row;
+    if (rowIdx >= (NSInteger)items.count) return;
+    id item = [items objectAtIndex:(NSUInteger)rowIdx];
 
     if (self.currentSegment == LTLibrarySegmentSongs) {
         [LTPlayerController sharedController].queueSourceName = @"Library";
@@ -690,6 +1093,9 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
         [(LTTabBarController *)self.tabBarController showNowPlaying];
     } else if (self.currentSegment == LTLibrarySegmentPlaylists && [item isKindOfClass:[LTLocalPlaylist class]]) {
         LTLocalPlaylistDetailViewController *detail = [[LTLocalPlaylistDetailViewController alloc] initWithPlaylist:item];
+        [self.navigationController pushViewController:detail animated:YES];
+    } else if ([item isKindOfClass:[LTStation class]]) {
+        LTStationDetailViewController *detail = [[LTStationDetailViewController alloc] initWithStation:item];
         [self.navigationController pushViewController:detail animated:YES];
     } else if ([item isKindOfClass:[NSDictionary class]]) {
         NSDictionary *bucket = item;
@@ -704,8 +1110,16 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 // time rather than when the coordinator is registered.
 - (LTLocalPlaylist *)peekPlaylistAtIndexPath:(NSIndexPath *)indexPath {
     if (self.currentSegment != LTLibrarySegmentPlaylists) return nil;
+    if (self.smartPlaylistsEnabled && indexPath.section == 0) return nil;
     if ((NSUInteger)indexPath.row >= self.playlists.count) return nil;
     return [self.playlists objectAtIndex:(NSUInteger)indexPath.row];
+}
+
+- (LTStation *)peekStationAtIndexPath:(NSIndexPath *)indexPath {
+    if (self.currentSegment != LTLibrarySegmentStations) return nil;
+    NSArray *stations = [[LTPlaylistStore sharedStore] stations];
+    if ((NSUInteger)indexPath.row >= stations.count) return nil;
+    return [stations objectAtIndex:(NSUInteger)indexPath.row];
 }
 
 - (void)peekCommitPlaylist:(LTLocalPlaylist *)playlist {
@@ -713,9 +1127,21 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     LTLocalPlaylistDetailViewController *detail = [[LTLocalPlaylistDetailViewController alloc] initWithPlaylist:playlist];
     [self.navigationController pushViewController:detail animated:YES];
 }
+
+- (void)peekCommitStation:(LTStation *)station {
+    if (!station.identifier.length) return;
+    LTStationDetailViewController *detail = [[LTStationDetailViewController alloc] initWithStation:station];
+    [self.navigationController pushViewController:detail animated:YES];
+}
+
 - (void)showPlaylistsSegment {
     self.segControl.selectedSegmentIndex = LTLibrarySegmentPlaylists;
     self.currentSegment = LTLibrarySegmentPlaylists;
+    [self reloadForSegment];
+}
+- (void)showSongsSegment {
+    self.segControl.selectedSegmentIndex = LTLibrarySegmentSongs;
+    self.currentSegment = LTLibrarySegmentSongs;
     [self reloadForSegment];
 }
 - (LTTrack *)peekSongAtIndexPath:(NSIndexPath *)indexPath {
@@ -732,8 +1158,14 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     NSIndexPath *indexPath = [self.tableView indexPathForRowAtPoint:point];
     if (!indexPath) return nil;
 
+    // Smart playlist rows intentionally have no 3D Touch peek — pressing does nothing.
+    if (self.currentSegment == LTLibrarySegmentPlaylists && self.smartPlaylistsEnabled && indexPath.section == 0) return nil;
+
     LTLocalPlaylist *playlist = [self peekPlaylistAtIndexPath:indexPath];
     if (playlist) return [[LTPlaylistPeekViewController alloc] initWithPlaylist:playlist];
+
+    LTStation *station = [self peekStationAtIndexPath:indexPath];
+    if (station) return [[LTStationPeekViewController alloc] initWithStation:station];
 
     LTTrack *track = [self peekSongAtIndexPath:indexPath];
     if (track) {
@@ -744,8 +1176,218 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 }
 
 - (void)handlePeekCommit:(UIViewController *)peek {
-    if (![peek isKindOfClass:[LTPlaylistPeekViewController class]]) return;
-    [self peekCommitPlaylist:[(LTPlaylistPeekViewController *)peek playlist]];
+    if ([peek isKindOfClass:[LTPlaylistPeekViewController class]]) {
+        [self peekCommitPlaylist:[(LTPlaylistPeekViewController *)peek playlist]];
+        return;
+    }
+    if ([peek isKindOfClass:[LTStationPeekViewController class]]) {
+        [self peekCommitStation:[(LTStationPeekViewController *)peek station]];
+        return;
+    }
+}
+
+- (void)playStation:(LTStation *)station {
+    if (!station.seeds.count) return;
+    LTStationSeed *seed = [station.seeds objectAtIndex:0];
+
+    UIAlertView *loading = [[UIAlertView alloc] initWithTitle:@"Loading Station"
+                                                     message:@"Fetching music..."
+                                                    delegate:nil
+                                           cancelButtonTitle:nil
+                                          otherButtonTitles:nil];
+    UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhiteLarge];
+    spinner.center = CGPointMake(140.0, 80.0);
+    [spinner startAnimating];
+    [loading addSubview:spinner];
+    [loading show];
+#if !__has_feature(objc_arc)
+    [spinner release];
+#endif
+
+    void (^finish)(void) = ^{
+        [loading dismissWithClickedButtonIndex:0 animated:YES];
+#if !__has_feature(objc_arc)
+        [loading release];
+#endif
+    };
+
+    if ([seed.type isEqualToString:@"track"] && seed.videoId.length) {
+        LTTrack *t = [[LTTrack alloc] init];
+        t.videoId = seed.videoId;
+        t.title = seed.title;
+        t.artist = seed.artist;
+        t.album = seed.album;
+        t.thumbnailURL = seed.thumbnailURL;
+        [[LTYouTubeClient sharedClient] fetchRadioForTrack:t completion:^(NSArray *tracks, NSError *error) {
+            NSMutableArray *q = [NSMutableArray arrayWithObject:t];
+            if (tracks.count) {
+                for (LTTrack *tr in tracks) {
+                    if (![[LTPlayerController sharedController] isStationBlacklistedVideoId:tr.videoId]) [q addObject:tr];
+                }
+            }
+            [[LTPlayerController sharedController] playQueue:q shuffle:NO];
+            LTPlayerController *pc = [LTPlayerController sharedController];
+            pc.radioEnabled = YES;
+            pc.radioSeedVideoId = t.videoId;
+            pc.queueSourceName = station.name;
+            [pc extendRadio];
+            [[NSNotificationCenter defaultCenter] postNotificationName:LTPlayerStateDidChangeNotification object:pc];
+            [self replayLikedForStation:station];
+            finish();
+            [(LTTabBarController *)self.tabBarController showNowPlaying];
+        }];
+#if !__has_feature(objc_arc)
+        [t release];
+#endif
+        return;
+    }
+    if ([seed.type isEqualToString:@"artist"] && seed.artist.length) {
+        void (^playCatalog)(NSString *) = ^(NSString *resolvedBrowseId) {
+            if (resolvedBrowseId.length) {
+                seed.browseId = resolvedBrowseId;
+                [[LTPlaylistStore sharedStore] saveStations];
+                [[LTYouTubeClient sharedClient] browseArtist:resolvedBrowseId
+                                                  completion:^(NSDictionary *info, NSArray *topSongs, NSArray *allSongs, NSArray *albums, NSError *error) {
+                    if (allSongs.count) {
+                        [[LTPlayerController sharedController] playQueue:allSongs shuffle:YES];
+                        LTPlayerController *pc = [LTPlayerController sharedController];
+                        pc.radioEnabled = YES;
+                        LTTrack *firstSeed = [allSongs objectAtIndex:0];
+                        if (firstSeed.videoId.length) pc.radioSeedVideoId = firstSeed.videoId;
+                        pc.queueSourceName = station.name;
+                        [[NSNotificationCenter defaultCenter] postNotificationName:LTPlayerStateDidChangeNotification object:pc];
+                        [pc extendRadio];
+                    } else {
+                        UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"No Songs"
+                                                                         message:@"Could not find songs for this artist."
+                                                                        delegate:nil
+                                                               cancelButtonTitle:@"OK"
+                                                               otherButtonTitles:nil];
+                        [alert show];
+                    }
+                    [self replayLikedForStation:station];
+                    finish();
+                    [(LTTabBarController *)self.tabBarController showNowPlaying];
+                } avatarURL:nil];
+            } else {
+                // Fallback to name-based radio
+                [[LTYouTubeClient sharedClient] fetchRadioForArtist:seed.artist completion:^(NSArray *tracks, NSError *error) {
+                    if (tracks.count) {
+                        NSMutableArray *filtered = [NSMutableArray array];
+                        for (LTTrack *t in tracks) {
+                            if (![[LTPlayerController sharedController] isStationBlacklistedVideoId:t.videoId]) [filtered addObject:t];
+                        }
+                        [[LTPlayerController sharedController] playQueue:filtered shuffle:NO];
+                        LTPlayerController *pc = [LTPlayerController sharedController];
+                        pc.radioEnabled = YES;
+                        LTTrack *firstFb = filtered.count ? [filtered objectAtIndex:0] : nil;
+                        if (firstFb.videoId.length) pc.radioSeedVideoId = firstFb.videoId;
+                        pc.queueSourceName = station.name;
+                        [pc extendRadio];
+                        [[NSNotificationCenter defaultCenter] postNotificationName:LTPlayerStateDidChangeNotification object:pc];
+                    }
+                    [self replayLikedForStation:station];
+                    finish();
+                    [(LTTabBarController *)self.tabBarController showNowPlaying];
+                }];
+            }
+        };
+        if (seed.browseId.length) {
+            playCatalog(seed.browseId);
+        } else {
+            [[LTYouTubeClient sharedClient] resolveArtistBrowseId:seed.artist completion:playCatalog];
+        }
+        return;
+    }
+    if ([seed.type isEqualToString:@"album"] && seed.album.length) {
+        NSString *q = seed.artist.length ? [NSString stringWithFormat:@"%@ %@", seed.artist, seed.album] : seed.album;
+        [[LTYouTubeClient sharedClient] searchVideosWithQuery:q completion:^(NSArray *tracks, NSError *error) {
+            if (tracks.count) {
+                NSMutableArray *filtered = [NSMutableArray array];
+                for (LTTrack *t in tracks) {
+                    if (![[LTPlayerController sharedController] isStationBlacklistedVideoId:t.videoId]) [filtered addObject:t];
+                }
+                if (!filtered.count) filtered = [tracks mutableCopy];
+                LTTrack *first = [filtered objectAtIndex:0];
+                [[LTYouTubeClient sharedClient] fetchRadioForTrack:first completion:^(NSArray *radioTracks, NSError *error) {
+                    NSMutableArray *q = [NSMutableArray arrayWithObject:first];
+                    if (radioTracks.count) {
+                        for (LTTrack *tr in radioTracks) {
+                            if (![[LTPlayerController sharedController] isStationBlacklistedVideoId:tr.videoId]) [q addObject:tr];
+                        }
+                    }
+                    [[LTPlayerController sharedController] playQueue:q shuffle:NO];
+                    LTPlayerController *pc = [LTPlayerController sharedController];
+                    pc.radioEnabled = YES;
+                    pc.radioSeedVideoId = first.videoId;
+                    pc.queueSourceName = station.name;
+                    [pc extendRadio];
+                    [[NSNotificationCenter defaultCenter] postNotificationName:LTPlayerStateDidChangeNotification object:pc];
+                    [self replayLikedForStation:station];
+                    finish();
+                    [(LTTabBarController *)self.tabBarController showNowPlaying];
+                }];
+            } else {
+                finish();
+            }
+        }];
+        return;
+    }
+    finish();
+}
+
+#pragma mark - LTSeedSearchViewControllerDelegate
+
+- (void)seedSearchViewController:(LTSeedSearchViewController *)controller didSelectSeed:(LTStationSeed *)seed {
+    NSString *name = @"Station";
+    if ([seed.type isEqualToString:@"track"]) {
+        name = seed.artist.length ? [NSString stringWithFormat:@"%@ Radio", seed.artist] : (seed.title.length ? seed.title : @"Station");
+    } else if ([seed.type isEqualToString:@"artist"]) {
+        name = [NSString stringWithFormat:@"%@ Radio", seed.artist.length ? seed.artist : @"Station"];
+    } else if ([seed.type isEqualToString:@"album"]) {
+        name = seed.artist.length ? [NSString stringWithFormat:@"%@ - %@ Radio", seed.artist, seed.album] : [NSString stringWithFormat:@"%@ Radio", seed.album.length ? seed.album : @"Station"];
+    }
+    [[LTPlaylistStore sharedStore] createStationWithName:name seeds:@[seed]];
+    self.currentSegment = LTLibrarySegmentStations;
+    [self.segControl setSelectedSegmentIndex:(NSInteger)LTLibrarySegmentStations];
+    [self reloadForSegment];
+}
+
+- (void)replayLikedForStation:(LTStation *)station {
+    LTPlayerController *pc = [LTPlayerController sharedController];
+    NSArray *liked = [pc likedVideoIdsForCurrentStation];
+    if (!liked.count) return;
+    NSInteger cap = 3;
+    if (liked.count < cap) cap = liked.count;
+    for (NSInteger i = 0; i < cap; i++) {
+        NSString *vid = [liked objectAtIndex:(NSUInteger)i];
+        if (!vid.length) continue;
+        LTTrack *t = [[LTTrack alloc] init];
+        t.videoId = vid;
+        [[LTYouTubeClient sharedClient] fetchRadioForTrack:t completion:^(NSArray *tracks, NSError *error) {
+            if (!tracks.count) {
+#if !__has_feature(objc_arc)
+                [t release];
+#endif
+                return;
+            }
+            NSMutableArray *toAdd = [NSMutableArray array];
+            for (LTTrack *tr in tracks) {
+                if ([pc isStationBlacklistedVideoId:tr.videoId]) continue;
+                BOOL exists = NO;
+                for (LTTrack *q in pc.queue) {
+                    if ([q.videoId isEqualToString:tr.videoId]) { exists = YES; break; }
+                }
+                if (!exists) [toAdd addObject:tr];
+                if (toAdd.count >= 10) break;
+            }
+            if (toAdd.count) [pc enqueueTracks:toAdd];
+        }];
+#if !__has_feature(objc_arc)
+        // keep t alive until fetch completes; release after? fetch holds t? It uses t.videoId only synchronously? fetchRadioForTrack reads track.videoId synchronously before async. So we can release now.
+        [t release];
+#endif
+    }
 }
 
 @end

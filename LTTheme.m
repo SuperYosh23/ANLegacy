@@ -133,10 +133,26 @@ static UIColor *LTRGB(int hex) {
                            alpha:1.0f];
 }
 
++ (UIStatusBarStyle)statusBarStyle {
+    LTThemeStyle t = [self currentTheme];
+    if (t == LTThemeStyleModernDark) {
+        return UIStatusBarStyleLightContent;
+    }
+    return UIStatusBarStyleDefault;
+}
+
++ (UIColor *)statusBarBackgroundColor {
+    LTThemeStyle t = [self currentTheme];
+    if (t == LTThemeStyleModernDark) {
+        return [UIColor blackColor];
+    }
+    return [UIColor whiteColor];
+}
+
 + (UIColor *)background {
     LTThemeStyle t = [self currentTheme];
-    if (t == LTThemeStyleModernLight) return LTRGB(0xFEF7FF);   // surface-dim
-    if (t == LTThemeStyleModernDark) return LTRGB(0x141218);    // surface-dim
+    if (t == LTThemeStyleModernLight) return LTRGB(0xFFFBFE);
+    if (t == LTThemeStyleModernDark) return LTRGB(0x1C1B1F);
     return [self isDark] ? [UIColor blackColor] : [UIColor whiteColor];
 }
 

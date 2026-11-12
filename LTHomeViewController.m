@@ -3,6 +3,9 @@
 #import "LTPeekCoordinator.h"
 #import "LTPlaylistPeekViewController.h"
 #import "LTPlaylistStore.h"
+#import "LTLog.h"
+#import "LTLastFmScrobbler.h"
+#import "LTYouTubeClient.h"
 #import "LTPlayerController.h"
 #import "LTTabBarController.h"
 #import "LTLocalPlaylistDetailViewController.h"
@@ -293,6 +296,7 @@ const CGFloat kHomeTileArtRatio = 104.0f / 116.0f;
 - (void)reloadData {
     self.recentTracks = [[LTPlaylistStore sharedStore] recentTracks];
     self.playlists = [[LTPlaylistStore sharedStore] playlists];
+
     [self updateBannerText];
     [self.tableView reloadData];
     if (!self.recentTracks.count && !self.playlists.count) {
@@ -319,6 +323,7 @@ const CGFloat kHomeTileArtRatio = 104.0f / 116.0f;
 - (NSInteger)playlistSection {
     return [self hasRecents] ? 1 : 0;
 }
+
 
 #pragma mark - UITableViewDataSource
 

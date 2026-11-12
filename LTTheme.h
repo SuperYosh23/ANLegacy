@@ -60,6 +60,8 @@ extern NSString *const LTThemeDidChangeNotification;
 + (UIColor *)secondaryText;      // captions, detail text
 + (UIColor *)separator;
 + (UIColor *)accent;
++ (UIStatusBarStyle)statusBarStyle;
++ (UIColor *)statusBarBackgroundColor;
 
 // Whether the surfaces the app draws itself should be skeuomorphic.
 //

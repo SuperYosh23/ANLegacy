@@ -28,7 +28,7 @@
 
 static BOOL sHasShownSwipeHint = NO;
 
-@interface LTPlayerViewController () <UIScrollViewDelegate, UITableViewDataSource, UITableViewDelegate, UIGestureRecognizerDelegate>
+@interface LTPlayerViewController () <UIScrollViewDelegate, UITableViewDataSource, UITableViewDelegate, UIGestureRecognizerDelegate, UIActionSheetDelegate>
 @property (nonatomic, strong) UIPanGestureRecognizer *swipePan;
 @property (nonatomic, strong) UIPanGestureRecognizer *mainVerticalPan;
 @property (nonatomic, strong) UIPanGestureRecognizer *queueDrag;
@@ -127,8 +127,12 @@ static BOOL sHasShownSwipeHint = NO;
 @property (nonatomic, strong) UIButton *playButton;
 @property (nonatomic, strong) UIButton *nextButton;
 @property (nonatomic, strong) UIButton *shuffleButton;
+@property (nonatomic, strong) UIButton *stationMenuButton;
 @property (nonatomic, strong) UIButton *repeatButton;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
+@property (nonatomic, strong) UIView *spinnerBackdrop;
+@property (nonatomic, strong) UIView *customMenuBackdrop;
+@property (nonatomic, strong) UIView *customMenuContainer;
 // Track currently on screen, so the artwork slide only plays when the cover
 // actually changes and not when the high-res replaces the thumbnail.
 @property (nonatomic, copy) NSString *artworkVideoId;
@@ -233,6 +237,10 @@ static BOOL sHasShownSwipeHint = NO;
     [self.artworkPeek registerPreview];
 
     self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhiteLarge];
+    self.spinnerBackdrop = [[UIView alloc] initWithFrame:CGRectZero];
+    self.spinnerBackdrop.backgroundColor = [UIColor colorWithWhite:0.0f alpha:0.55f];
+    self.spinnerBackdrop.hidden = YES;
+    [self.mainPane addSubview:self.spinnerBackdrop];
     [self.mainPane addSubview:self.spinner];
 
     self.titleLabel = [[UILabel alloc] init];
@@ -301,6 +309,14 @@ static BOOL sHasShownSwipeHint = NO;
     [self.nextButton addTarget:self action:@selector(nextTapped:) forControlEvents:UIControlEventTouchUpInside];
     [self.mainPane addSubview:self.nextButton];
 
+    self.stationMenuButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    [self.stationMenuButton setTitle:@"⋯" forState:UIControlStateNormal];
+    self.stationMenuButton.titleLabel.font = [UIFont boldSystemFontOfSize:24];
+    [self.stationMenuButton setTitleColor:[UIColor blackColor] forState:UIControlStateNormal];
+    [self.stationMenuButton addTarget:self action:@selector(stationMenuTapped:) forControlEvents:UIControlEventTouchUpInside];
+    self.stationMenuButton.hidden = YES;
+    [self.mainPane addSubview:self.stationMenuButton];
+
     self.shuffleButton = [self makeIconButton:@"IcoShuffle" selectedImage:@"IcoShuffleBlue" action:@selector(shuffleTapped:)];
     [self.mainPane addSubview:self.shuffleButton];
 
@@ -340,8 +356,10 @@ static BOOL sHasShownSwipeHint = NO;
     }
     self.airPlayButton = [self makeUtilityButtonWithImage:[LTLucideIcons iconNamed:@"airplay" size:20.0f color:glyphColor]
                                                    action:@selector(airPlayTapped)];
-    self.playlistButton = [self makeUtilityButtonWithImage:[LTLucideIcons iconNamed:@"list-music" size:20.0f color:glyphColor]
-                                                    action:@selector(addToPlaylistTapped)];
+    self.playlistButton = [self makeUtilityButtonWithImage:nil action:@selector(menuTapped)];
+    [self.playlistButton setTitle:@"\u22EF" forState:UIControlStateNormal];
+    self.playlistButton.titleLabel.font = [UIFont boldSystemFontOfSize:22.0f];
+    [self.playlistButton setTitleColor:glyphColor forState:UIControlStateNormal];
     [self.mainPane addSubview:self.airPlayButton];
     [self.mainPane addSubview:self.playlistButton];
 
@@ -1084,6 +1102,183 @@ static const CGFloat transportRowButtonSize = 36.0f;
     return button;
 }
 
+- (void)menuTapped {
+    if (self.pressGlow) { self.pressGlow.alpha = 0.0f; self.pressGlow.hidden = YES; }
+    [self dismissCustomMenu];
+    LTPlayerController *pc = [LTPlayerController sharedController];
+    LTTrack *cur = [pc currentTrack];
+    NSMutableArray *items = [NSMutableArray arrayWithObjects:@"Add to Playlist", @"Add to Library", nil];
+    NSString *downloadLabel = ([[LTPlaylistStore sharedStore] isTrackDownloaded:cur]) ? @"Remove Download" : @"Add to Download Queue";
+    [items addObject:downloadLabel];
+    if ([pc radioEnabled]) {
+        [items addObject:@"Recommend more songs like this"];
+        [items addObject:@"Don't recommend songs like this"];
+        [items addObject:@"Block song from station"];
+    }
+
+    CGRect bounds = self.view.bounds;
+    CGFloat screenH = bounds.size.height;
+    CGFloat panelWidth = MIN(340.0f, bounds.size.width - 24.0f);
+    CGFloat rowHeight = 52.0f;
+    CGFloat panelHeight = rowHeight * (items.count + 1) + 16.0f;
+
+    CGFloat bottomInset = 0;
+    @try {
+        bottomInset = LTSafeAreaInsets(self.view).bottom;
+    } @catch (NSException *e) { bottomInset = 0; }
+
+    self.customMenuBackdrop = [[UIView alloc] initWithFrame:bounds];
+    self.customMenuBackdrop.backgroundColor = [UIColor colorWithWhite:0.0f alpha:[LTTheme isDark] ? 0.6f : 0.45f];
+    self.customMenuBackdrop.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(customMenuBackdropTapped:)];
+    [self.customMenuBackdrop addGestureRecognizer:tap];
+#if !__has_feature(objc_arc)
+    [tap release];
+#endif
+    [self.view addSubview:self.customMenuBackdrop];
+
+    self.customMenuContainer = [[UIView alloc] initWithFrame:CGRectMake((bounds.size.width - panelWidth) / 2.0f,
+                                                                         screenH - panelHeight - 12.0f - bottomInset,
+                                                                         panelWidth, panelHeight)];
+    self.customMenuContainer.backgroundColor = [LTTheme cellBackground];
+    self.customMenuContainer.layer.cornerRadius = [LTTheme isModern] ? 24.0f : [LTTheme largeCornerRadius];
+    self.customMenuContainer.clipsToBounds = YES;
+    self.customMenuContainer.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin |
+                                                UIViewAutoresizingFlexibleTopMargin;
+    [self.view addSubview:self.customMenuContainer];
+
+    CGFloat y = 8.0f;
+    for (NSInteger i = 0; i < (NSInteger)items.count; i++) {
+        NSString *title = [items objectAtIndex:(NSUInteger)i];
+        UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
+        btn.frame = CGRectMake(0, y, panelWidth, rowHeight);
+        btn.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
+        btn.titleLabel.font = [UIFont systemFontOfSize:16];
+        [btn setTitle:title forState:UIControlStateNormal];
+        [btn setTitleColor:[LTTheme text] forState:UIControlStateNormal];
+        btn.tag = i;
+        [btn addTarget:self action:@selector(customMenuItemTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [self.customMenuContainer addSubview:btn];
+        y += rowHeight;
+        if (i < (NSInteger)items.count - 1) {
+            UIView *sep = [[UIView alloc] initWithFrame:CGRectMake(16, y - 0.5f, panelWidth - 32, 1.0f)];
+            sep.backgroundColor = [LTTheme separator];
+            [self.customMenuContainer addSubview:sep];
+        }
+    }
+
+    // Cancel button
+    UIButton *cancel = [UIButton buttonWithType:UIButtonTypeCustom];
+    cancel.frame = CGRectMake(0, y, panelWidth, rowHeight);
+    cancel.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+    [cancel setTitle:@"Cancel" forState:UIControlStateNormal];
+    [cancel setTitleColor:[LTTheme accent] forState:UIControlStateNormal];
+    [cancel addTarget:self action:@selector(dismissCustomMenu) forControlEvents:UIControlEventTouchUpInside];
+    [self.customMenuContainer addSubview:cancel];
+
+    self.customMenuContainer.alpha = 0.0f;
+    self.customMenuContainer.transform = CGAffineTransformMakeScale(0.95f, 0.95f);
+    [UIView animateWithDuration:[LTTransitionSettings durationFor:0.18] animations:^{
+        self.customMenuContainer.alpha = 1.0f;
+        self.customMenuContainer.transform = CGAffineTransformIdentity;
+        self.customMenuBackdrop.alpha = 1.0f;
+    }];
+}
+
+- (void)customMenuBackdropTapped:(UITapGestureRecognizer *)g {
+    [self dismissCustomMenu];
+}
+
+- (void)dismissCustomMenu {
+    if (!self.customMenuContainer) return;
+    [UIView animateWithDuration:[LTTransitionSettings durationFor:0.15] animations:^{
+        self.customMenuContainer.alpha = 0.0f;
+        self.customMenuContainer.transform = CGAffineTransformMakeScale(0.95f, 0.95f);
+        self.customMenuBackdrop.alpha = 0.0f;
+    } completion:^(BOOL finished) {
+        [self.customMenuContainer removeFromSuperview];
+        [self.customMenuBackdrop removeFromSuperview];
+        self.customMenuContainer = nil;
+        self.customMenuBackdrop = nil;
+    }];
+}
+
+- (void)customMenuItemTapped:(UIButton *)sender {
+    NSInteger index = sender.tag;
+    LTPlayerController *pc = [LTPlayerController sharedController];
+    LTTrack *current = [pc currentTrack];
+    // Build item list to map index (no Cancel; cancel is a separate button)
+    NSMutableArray *items = [NSMutableArray arrayWithObjects:@"Add to Playlist", @"Add to Library", nil];
+    NSString *downloadLabel2 = ([[LTPlaylistStore sharedStore] isTrackDownloaded:current]) ? @"Remove Download" : @"Add to Download Queue";
+    [items addObject:downloadLabel2];
+    if ([pc radioEnabled]) {
+        [items addObject:@"Recommend more songs like this"];
+        [items addObject:@"Don't recommend songs like this"];
+        [items addObject:@"Block song from station"];
+    }
+    NSString *title = (index >= 0 && index < (NSInteger)items.count) ? [items objectAtIndex:(NSUInteger)index] : nil;
+    [self dismissCustomMenu];
+    if (!title || [title isEqualToString:@"Cancel"]) return;
+    if ([title isEqualToString:@"Add to Playlist"]) {
+        [self addToPlaylistTapped];
+        return;
+    }
+    if ([title isEqualToString:@"Add to Library"]) {
+        LTTrack *tr = [[LTPlayerController sharedController] currentTrack];
+        if (tr) {
+            [[LTPlaylistStore sharedStore] addTrackToLibrary:tr];
+            [self showToast:@"Added to library"];
+        }
+        return;
+    }
+    if ([title isEqualToString:@"Add to Download Queue"] || [title isEqualToString:@"Remove Download"]) {
+        LTTrack *tr = [[LTPlayerController sharedController] currentTrack];
+        if (tr) {
+            if ([[LTPlaylistStore sharedStore] isTrackDownloaded:tr]) {
+                [[LTPlaylistStore sharedStore] removeDownloadsForTracks:@[tr]];
+                [self showToast:@"Removed download"];
+            } else {
+                [[LTPlaylistStore sharedStore] enqueueDownloads:@[tr]];
+                [self showToast:@"Added to download queue"];
+            }
+        }
+        return;
+    }
+    if ([title isEqualToString:@"Recommend more songs like this"]) {
+        if (current) {
+            [pc addLikedVideoIdForCurrentStation:current.videoId];
+            [[LTYouTubeClient sharedClient] fetchRadioForTrack:current completion:^(NSArray *tracks, NSError *error) {
+                if (tracks.count) {
+                    NSMutableArray *toAdd = [NSMutableArray array];
+                    for (LTTrack *t in tracks) {
+                        if ([pc isStationBlacklistedVideoId:t.videoId]) continue;
+                        BOOL exists = NO;
+                        for (LTTrack *q in pc.queue) {
+                            if ([q.videoId isEqualToString:t.videoId]) { exists = YES; break; }
+                        }
+                        if (!exists) [toAdd addObject:t];
+                    }
+                    if (toAdd.count) [pc enqueueTracks:toAdd];
+                }
+            }];
+        }
+        return;
+    }
+    if ([title isEqualToString:@"Don't recommend songs like this"]) {
+        if (current) [pc blacklistVideoIdForCurrentStation:current.videoId];
+        [pc nextTrack];
+        return;
+    }
+    if ([title isEqualToString:@"Block song from station"]) {
+        if (current) [pc blacklistVideoIdForCurrentStation:current.videoId];
+        NSInteger i = pc.currentIndex;
+        if (i >= 0 && i < (NSInteger)pc.queue.count) {
+            [pc removeTrackAtIndex:i];
+        }
+        return;
+    }
+}
+
 - (void)airPlayTapped {
     // Forward the tap to the route button MPVolumeView keeps inside itself.
     for (UIView *view in self.routeVolumeView.subviews) {
@@ -1389,6 +1584,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
         self.nextButton.frame = CGRectMake(width - sideMargin - midSize, areaBottom - cornerInset - midSize / 2.0f, midSize, midSize);
         self.shuffleButton.frame = CGRectMake(sideMargin, areaTop + cornerInset - sideSize / 2.0f, sideSize, sideSize);
         self.repeatButton.frame = CGRectMake(width - sideMargin - sideSize, areaTop + cornerInset - sideSize / 2.0f, sideSize, sideSize);
+        self.stationMenuButton.frame = CGRectMake((width - sideSize) / 2.0f, areaTop + cornerInset - sideSize / 2.0f, sideSize, sideSize);
 
         [self applyCircleToButton:self.playButton diameter:playSize];
         [self applyCircleToButton:self.prevButton diameter:midSize];
@@ -1512,6 +1708,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
     CGFloat smallY = ctrlBottom - smallSize;
     self.shuffleButton.frame = CGRectMake(ctrlRight - smallSize * 2.0f - 16.0f, smallY, smallSize, smallSize);
     self.repeatButton.frame = CGRectMake(ctrlRight - smallSize, smallY, smallSize, smallSize);
+    self.stationMenuButton.frame = CGRectMake(C - smallSize / 2.0f, smallY - smallSize - 8.0f, smallSize, smallSize);
 
     [self applyCircleToButton:self.playButton diameter:playSize];
     [self applyCircleToButton:self.prevButton diameter:midSize];
@@ -2174,8 +2371,10 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
         self.backgroundImageView = nil;
         [self.scrimView removeFromSuperview];
         self.scrimView = nil;
+        self.view.backgroundColor = [UIColor blackColor];
         return;
     }
+    self.view.backgroundColor = [LTTheme background];
     if (!self.backgroundImageView) {
         self.backgroundImageView = [[UIImageView alloc] initWithFrame:self.view.bounds];
         self.backgroundImageView.contentMode = UIViewContentModeScaleAspectFill;
@@ -2329,9 +2528,21 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     self.bitrateLabel.text = (showKbps && kbps > 0) ? [NSString stringWithFormat:@"%d kbps", (int)kbps] : @"";
     if ([controller isLoading]) {
         [self.spinner startAnimating];
+        self.spinnerBackdrop.hidden = NO;
+        self.spinnerBackdrop.frame = self.mainPane.bounds;
     } else {
         [self.spinner stopAnimating];
+        self.spinnerBackdrop.hidden = YES;
     }
+    self.stationMenuButton.hidden = YES;
+    UIColor *glyphColor = [UIColor blackColor];
+    if ([LTTheme isModern]) glyphColor = [LTTheme isDark] ? [UIColor whiteColor] : [UIColor blackColor];
+    [self.playlistButton setTitle:@"\u22EF" forState:UIControlStateNormal];
+    [self.playlistButton setImage:nil forState:UIControlStateNormal];
+    self.playlistButton.titleLabel.font = [UIFont boldSystemFontOfSize:22.0f];
+    [self.playlistButton setTitleColor:glyphColor forState:UIControlStateNormal];
+    [self.playlistButton removeTarget:nil action:NULL forControlEvents:UIControlEventTouchUpInside];
+    [self.playlistButton addTarget:self action:@selector(menuTapped) forControlEvents:UIControlEventTouchUpInside];
 
     [self applyTransportImages];
 }
@@ -2339,6 +2550,75 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
 // On the tall edge-to-edge layout the transport controls are drawn much larger,
 // so they are rendered from the Font Awesome glyphs at the size they need rather
 // than the fixed 30x30 bitmap assets. Older layouts keep the original bitmaps.
+- (void)stationMenuTapped:(id)sender {
+    if (self.pressGlow) { self.pressGlow.alpha = 0.0f; self.pressGlow.hidden = YES; }
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"Station Options"
+                                                       delegate:self
+                                              cancelButtonTitle:@"Cancel"
+                                         destructiveButtonTitle:nil
+                                              otherButtonTitles:@"Recommend more songs like this", @"Don't recommend songs like this", @"Prevent this song from playing on this station", nil];
+    sheet.tag = 5555;
+    [sheet showInView:self.view];
+#if !__has_feature(objc_arc)
+    [sheet release];
+#endif
+}
+
+- (void)actionSheet:(UIActionSheet *)actionSheet didDismissWithButtonIndex:(NSInteger)buttonIndex {
+    if (actionSheet.tag == 7777) {
+        LTPlayerController *pc = [LTPlayerController sharedController];
+        LTTrack *current = [pc currentTrack];
+        // button 0 = Add to Playlist
+        if (buttonIndex == 0) {
+            [self addToPlaylistTapped];
+            return;
+        }
+        NSInteger idx = 1;
+        if ([pc radioEnabled]) {
+            if (buttonIndex == idx) {
+                // Recommend more songs like this
+                if (current) {
+                    [[LTYouTubeClient sharedClient] fetchRadioForTrack:current completion:^(NSArray *tracks, NSError *error) {
+                        if (tracks.count) {
+                            NSMutableArray *toAdd = [NSMutableArray array];
+                            for (LTTrack *t in tracks) {
+                                if ([pc isStationBlacklistedVideoId:t.videoId]) continue;
+                                BOOL exists = NO;
+                                for (LTTrack *q in pc.queue) {
+                                    if ([q.videoId isEqualToString:t.videoId]) { exists = YES; break; }
+                                }
+                                if (!exists) [toAdd addObject:t];
+                            }
+                            if (toAdd.count) [pc enqueueTracks:toAdd];
+                        }
+                    }];
+                }
+                return;
+            }
+            idx++;
+            if (buttonIndex == idx) {
+                // Don't recommend songs like this
+                if (current) [pc blacklistVideoIdForCurrentStation:current.videoId];
+                [pc nextTrack];
+                return;
+            }
+            idx++;
+            if (buttonIndex == idx) {
+                // Prevent this song from playing on this station
+                if (current) [pc blacklistVideoIdForCurrentStation:current.videoId];
+                NSInteger i = pc.currentIndex;
+                if (i >= 0 && i < (NSInteger)pc.queue.count) {
+                    [pc removeTrackAtIndex:i];
+                }
+                return;
+            }
+        }
+        return;
+    }
+    // legacy tag 5555 (no longer used)
+    if (actionSheet.tag != 5555) return;
+}
+
 - (void)applyTransportImages {
     LTPlayerController *controller = [LTPlayerController sharedController];
 

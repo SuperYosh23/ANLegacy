@@ -383,6 +383,112 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
     }];
 }
 
+- (BOOL)arrayContainsVideoId:(NSArray *)arr videoId:(NSString *)vid {
+    for (LTTrack *t in arr) {
+        if ([t.videoId isEqualToString:vid]) return YES;
+    }
+    return NO;
+}
+
+- (void)extractRadioTracksFromContents:(NSArray *)contents intoArray:(NSMutableArray *)tracks excludeVideoId:(NSString *)exclude {
+    if (![contents isKindOfClass:[NSArray class]]) return;
+    for (id c in contents) {
+        if (![c isKindOfClass:[NSDictionary class]]) continue;
+        NSDictionary *ppr = [c objectForKey:@"playlistPanelVideoRenderer"];
+        if (ppr) {
+            LTTrack *t = [self trackFromPlaylistPanelVideoRenderer:ppr];
+            if (t && ![t.videoId isEqualToString:exclude] && ![self arrayContainsVideoId:tracks videoId:t.videoId]) [tracks addObject:t];
+        }
+    }
+}
+
+- (LTTrack *)trackFromPlaylistPanelVideoRenderer:(NSDictionary *)r {
+    NSString *videoId = [r objectForKey:@"videoId"];
+    if (![videoId isKindOfClass:[NSString class]] || !videoId.length) return nil;
+    LTTrack *t = [[LTTrack alloc] init];
+    t.videoId = videoId;
+    NSArray *truns = LTPath(r, @"title", @"runs", nil);
+    if ([truns isKindOfClass:[NSArray class]]) {
+        t.title = [self textFromRuns:truns];
+    } else {
+        t.title = LTPath(r, @"title", @"simpleText", nil);
+    }
+    if (!t.title.length && [[r objectForKey:@"title"] isKindOfClass:[NSString class]]) t.title = [r objectForKey:@"title"];
+    NSArray *byline = LTPath(r, @"longBylineText", @"runs", nil);
+    if ([byline isKindOfClass:[NSArray class]] && byline.count) {
+        NSArray *f = [self filteredRuns:byline];
+        if (f.count) t.artist = [f objectAtIndex:0];
+    }
+    t.thumbnailURL = [self videoThumbnailURL:r];
+    NSString *len = LTPath(r, @"lengthText", @"simpleText", nil);
+    if (!len) len = LTPath(r, @"lengthText", @"runs", @0, @"text", nil);
+    if ([len isKindOfClass:[NSString class]] && len.length) t.duration = [[self class] timeFromString:len];
+    return t;
+}
+
+- (void)fetchRadioForTrack:(LTTrack *)track completion:(void (^)(NSArray *tracks, NSError *error))completion {
+    if (!track.videoId.length) {
+        if (completion) completion(nil, [self errorWithCode:1 message:@"Missing video id"]);
+        return;
+    }
+    NSDictionary *body = @{
+        @"context": [self webRemixContext],
+        @"enablePersistentPlaylistPanel": @YES,
+        @"isAudioOnly": @YES,
+        @"tunerSettingValue": @"AUTOMIX_SETTING_NORMAL",
+        @"videoId": track.videoId,
+        @"playlistId": [NSString stringWithFormat:@"RDAMVM%@", track.videoId],
+        @"watchEndpointMusicSupportedConfigs": @{
+            @"watchEndpointMusicConfig": @{
+                @"hasPersistentPlaylistPanel": @YES,
+                @"musicVideoType": @"MUSIC_VIDEO_TYPE_ATV",
+            }
+        },
+    };
+    [self postToHost:@"music.youtube.com" path:@"next" body:body completion:^(id json, NSError *error) {
+        if (error || ![json isKindOfClass:[NSDictionary class]]) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        NSMutableArray *tracks = [NSMutableArray array];
+        NSArray *tabs = LTPath(json, @"contents", @"singleColumnMusicWatchNextResultsRenderer", @"tabbedRenderer", @"watchNextTabbedResultsRenderer", @"tabs", nil);
+        if ([tabs isKindOfClass:[NSArray class]]) {
+            for (id tab in tabs) {
+                NSDictionary *tabRenderer = [tab objectForKey:@"tabRenderer"];
+                if (![tabRenderer isKindOfClass:[NSDictionary class]]) continue;
+                NSArray *contents = LTPath(tabRenderer, @"content", @"tabRendererContent", @"listPanelRenderer", @"contents", nil);
+                if (![contents isKindOfClass:[NSArray class]]) {
+                    contents = LTPath(tabRenderer, @"content", @"sectionListRenderer", @"contents", nil);
+                }
+                [self extractRadioTracksFromContents:contents intoArray:tracks excludeVideoId:track.videoId];
+                if (tracks.count > 30) break;
+            }
+        }
+        if (!tracks.count) {
+            [self enumerateRenderersIn:json key:@"playlistPanelVideoRenderer" block:^(NSDictionary *r) {
+                LTTrack *t = [self trackFromPlaylistPanelVideoRenderer:r];
+                if (t && ![t.videoId isEqualToString:track.videoId] && ![self arrayContainsVideoId:tracks videoId:t.videoId]) [tracks addObject:t];
+            }];
+        }
+        if (completion) completion(tracks, nil);
+    }];
+}
+
+- (void)fetchRadioForArtist:(NSString *)artist completion:(void (^)(NSArray *tracks, NSError *error))completion {
+    if (!artist.length) {
+        if (completion) completion(nil, [self errorWithCode:1 message:@"Missing artist"]);
+        return;
+    }
+    [self searchVideosWithQuery:artist completion:^(NSArray *tracks, NSError *error) {
+        if (!tracks.count) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        LTTrack *seed = [tracks objectAtIndex:0];
+        [self fetchRadioForTrack:seed completion:completion];
+    }];
+}
+
 - (void)searchVideosWithQuery:(NSString *)query
                    completion:(void (^)(NSArray *tracks, NSError *error))completion {
     if (!query.length) {
@@ -745,6 +851,42 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
             return;
         }
         [strongSelf channelAvatarURLForBrowseId:browseId completion:finish];
+    }];
+}
+
+- (void)resolveArtistBrowseId:(NSString *)name
+                   completion:(void (^)(NSString *browseId))completion {
+    if (!completion) return;
+    NSString *trimmed = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!trimmed.length) { completion(nil); return; }
+    NSString *key = [trimmed lowercaseString];
+    __weak LTYouTubeClient *weakSelf = self;
+    [self searchWithQuery:trimmed type:@"artists" completion:^(NSArray *items, NSError *error) {
+        LTYouTubeClient *strongSelf = weakSelf;
+        if (!strongSelf) { completion(nil); return; }
+        NSString *browseId = nil;
+        NSString *partialId = nil;
+        for (id item in items) {
+            if (![item isKindOfClass:[LTBrowseItem class]]) continue;
+            LTBrowseItem *bi = item;
+            if (bi.kind != LTBrowseKindArtist || !bi.browseId.length) continue;
+            if ([[bi.title lowercaseString] isEqualToString:key]) { browseId = bi.browseId; break; }
+            if (!partialId && [bi.title rangeOfString:trimmed options:NSCaseInsensitiveSearch].location != NSNotFound) {
+                partialId = bi.browseId;
+            }
+        }
+        if (!browseId.length) browseId = partialId;
+        // Fallback: first artist result
+        if (!browseId.length) {
+            for (id item in items) {
+                if ([item isKindOfClass:[LTBrowseItem class]]) {
+                    LTBrowseItem *bi = item;
+                    if (bi.kind == LTBrowseKindArtist && bi.browseId.length) { browseId = bi.browseId; break; }
+                }
+            }
+        }
+        LTLog(@"RESOLVE artist '%@' -> browseId=%@", trimmed, browseId ?: @"(none)");
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(browseId); });
     }];
 }
 

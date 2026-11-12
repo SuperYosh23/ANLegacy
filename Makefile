@@ -28,6 +28,8 @@ LegacyMusic_FILES = main.m \
 	LTSplitContainerViewController.m \
 	LTHomeViewController.m \
 	LTSettingsViewController.m \
+	LTSpotifyImportViewController.m \
+	LTSpotifyConnectViewController.m \
 	LTArtworkBackground.m \
 	LTGraphics.m \
 	LTHaptics.m \
@@ -39,6 +41,7 @@ LegacyMusic_FILES = main.m \
 	LTLyricsPaperView.m \
 	LTLyricsSettings.m \
 	LTPlaylistPeekViewController.m \
+	LTStationPeekViewController.m \
 	LTPeekCoordinator.m \
 	LTArtworkPeekViewController.m \
 	LTLucideIcons.m \
@@ -50,12 +53,17 @@ LegacyMusic_FILES = main.m \
 	LTPlayerController.m \
 	LTQueueViewController.m \
 	LTPlaylistStore.m \
+	LTLastFmScrobbler.m \
+	LTLastFmAuthViewController.m \
 	LTDownloadQueueViewController.m \
 	LTPlaylistPicker.m \
 	LTSongMenu.m \
 	LTSyncServer.m \
 	LTP2PSync.m \
 	LTLocalPlaylistDetailViewController.m \
+	LTSmartPlaylistDetailViewController.m \
+	LTStationDetailViewController.m \
+	LTSeedSearchViewController.m \
 	LTMediaCell.m \
 	LTTextUtils.m \
 	LTTheme.m \
@@ -86,9 +94,18 @@ LegacyMusic_FILES = main.m \
 	LTDebugMenuViewController.m \
 	LTDebugSettings.m \
 	LTiPodViewController.m
-LegacyMusic_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore MediaPlayer WebKit
-LegacyMusic_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-objc-interface-ivars
-LegacyMusic_LDFLAGS = -Wl,-U,_memcpy -Wl,-U,__Unwind_Resume
+LegacyMusic_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore MediaPlayer WebKit CoreImage
+LegacyMusic_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-objc-interface-ivars -Isrc -Isrc/Net -Isrc/Spotify -Isrc/Audio -Isrc/UI -Isrc/Util -Ivendor -Ivendor/mbedtls/include -Ivendor/mbedtls/library
+LegacyMusic_LDFLAGS = -Wl,-U,_memcpy -Wl,-U,__Unwind_Resume -lz
+
+# Sixify (spotify-ios6) protocol sources — MIT licensed, see THIRD-PARTY-NOTICES.
+LegacyMusic_FILES += $(wildcard src/*.m) \
+                    $(wildcard src/Spotify/*.m) $(wildcard src/Spotify/*.c) \
+                    $(wildcard src/Net/*.m) $(wildcard src/Net/*.c) \
+                    $(wildcard src/Util/*.m) $(wildcard src/Util/*.c) \
+                    $(wildcard src/Audio/*.m) $(wildcard src/Audio/*.c) \
+                    vendor/mbedtls_glue.c vendor/s6_stb_vorbis.c \
+                    $(wildcard vendor/mbedtls/library/*.c)
 
 # WebKit is weak-linked on purpose. The framework itself has existed since
 # iOS 2 (it used to hold UIWebView), but WKWebView only arrived in iOS 8, so

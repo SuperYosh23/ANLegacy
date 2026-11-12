@@ -5,6 +5,7 @@
 #import "LTSettingsViewController.h"
 #import "LTPlayerViewController.h"
 #import "LTPlayerController.h"
+#import "LTLastFmScrobbler.h"
 #import "LTPlaylistStore.h"
 #import "LTTabBarController.h"
 #import "LTSplitContainerViewController.h"
@@ -75,7 +76,6 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     // The status bar area is painted by the window, so a window that is not the
     // theme's background shows as a black band at the top of the screen.
     self.window.backgroundColor = [LTTheme background];
-    [LTAppDelegate applyStatusBarStyle];
 
     if ([LTiPodViewController isEnabled]) {
         self.window.rootViewController = [[LTiPodViewController alloc] init];
@@ -85,9 +85,21 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     // The root view fills the window, so it - not the window - is what shows
     // behind the status bar. Without this the bar sits on a black band.
     self.window.rootViewController.view.backgroundColor = [LTTheme background];
+    
+    // Set status bar background and style based on theme
+    {
+        UIView *statusBar = [[[UIApplication sharedApplication] valueForKey:@"statusBarWindow"] valueForKey:@"statusBar"];
+        if ([statusBar respondsToSelector:@selector(setBackgroundColor:)]) {
+            statusBar.backgroundColor = [LTTheme statusBarBackgroundColor];
+        }
+        [[UIApplication sharedApplication] setStatusBarStyle:[LTTheme statusBarStyle]];
+    }
+    
     [self.window makeKeyAndVisible];
     [LTAppDelegate applyDisplayModeAnimated:NO];
     [LTAppDelegate installQuickActions];
+    [LTLastFmScrobbler sharedScrobbler];
+    [[LTLastFmScrobbler sharedScrobbler] flushPendingScrobbles];
     [self logRootHierarchy];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(themeDidChange:)
@@ -123,14 +135,6 @@ static void LTUncaughtExceptionHandler(NSException *e) {
 //
 // iPod mode is left alone: it has its own chrome and deliberately does not
 // follow the theme.
-// The status bar's content has to contrast with the theme's background.
-+ (void)applyStatusBarStyle {
-    UIStatusBarStyle style = ([LTTheme isModern] && [LTTheme isDark])
-        ? UIStatusBarStyleLightContent
-        : UIStatusBarStyleDefault;
-    [[UIApplication sharedApplication] setStatusBarStyle:style];
-}
-
 - (void)themeDidChange:(NSNotification *)notification {
     if ([LTiPodViewController isEnabled]) return;
     UIViewController *root = [LTAppDelegate rootViewControllerForTheme];
@@ -138,8 +142,17 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     // The root view fills the window, so it - not the window - is what shows
     // behind the status bar. Without this the bar sits on a black band.
     root.view.backgroundColor = [LTTheme background];
+    
+    // Update status bar for new theme
+    {
+        UIView *statusBar = [[[UIApplication sharedApplication] valueForKey:@"statusBarWindow"] valueForKey:@"statusBar"];
+        if ([statusBar respondsToSelector:@selector(setBackgroundColor:)]) {
+            statusBar.backgroundColor = [LTTheme statusBarBackgroundColor];
+        }
+        [[UIApplication sharedApplication] setStatusBarStyle:[LTTheme statusBarStyle]];
+    }
+    
     [self.window makeKeyAndVisible];
-    [LTAppDelegate applyStatusBarStyle];
     [LTAppDelegate applyDisplayModeAnimated:NO];
 }
 
@@ -452,7 +465,7 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     // does not get a blank icon for the ones added in 9.1.
     NSMutableArray *items = [NSMutableArray array];
     NSArray *specs = @[@[@"search",     @"Search",      @(UIApplicationShortcutIconTypeSearch)],
-                       @[@"playlists",  @"Playlists",   @(UIApplicationShortcutIconTypeCompose)],
+                       @[@"library",  @"Library",   @(UIApplicationShortcutIconTypeCompose)],
                        @[@"nowplaying", @"Now Playing", @(UIApplicationShortcutIconTypePlay)],
                        // Shuffle arrived as an icon type in iOS 9.1; 9.0 devices
                        // would draw it blank, which no 3D Touch iPhone shipped with.
@@ -505,11 +518,11 @@ static void LTUncaughtExceptionHandler(NSException *e) {
         if ([root isKindOfClass:[LTSearchViewController class]]) {
             [(LTSearchViewController *)root focusSearchField];
         }
-    } else if ([type isEqualToString:@"playlists"]) {
+    } else if ([type isEqualToString:@"library"]) {
         [tabs setSelectedIndex:2];
         UIViewController *root = [LTAppDelegate rootOfTab:2 inTabs:tabs];
         if ([root isKindOfClass:[LTLibraryViewController class]]) {
-            [(LTLibraryViewController *)root showPlaylistsSegment];
+            [(LTLibraryViewController *)root showSongsSegment];
         }
     } else if ([type isEqualToString:@"nowplaying"]) {
         [tabs showNowPlaying];
@@ -537,4 +550,40 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     return nil;
 }
 
+
+
+- (BOOL)application:(UIApplication *)application openURL:(NSURL *)url sourceApplication:(NSString *)sourceApplication annotation:(id)annotation {
+    if (![[url scheme] isEqualToString:@"legacymusic"]) return NO;
+    // lastfm?token=...
+    NSString *token = nil;
+    NSString *q = [url query];
+    for (NSString *pair in [q componentsSeparatedByString:@"&"]) {
+        NSArray *kv = [pair componentsSeparatedByString:@"="];
+        if (kv.count == 2 && [[kv objectAtIndex:0] isEqualToString:@"token"]) {
+            token = [kv objectAtIndex:1];
+            break;
+        }
+    }
+    if (token.length) {
+        [[LTLastFmScrobbler sharedScrobbler] fetchSessionForToken:token completion:^(BOOL ok, NSError *err) {
+            if (!ok) {
+                UIAlertView *a = [[UIAlertView alloc] initWithTitle:@"Last.fm"
+                                                            message:err.localizedDescription ?: @"Failed"
+                                                           delegate:nil
+                                                  cancelButtonTitle:@"OK"
+                                                  otherButtonTitles:nil];
+                [a show];
+            } else {
+                UIAlertView *a = [[UIAlertView alloc] initWithTitle:@"Last.fm"
+                                                            message:@"Connected!"
+                                                           delegate:nil
+                                                  cancelButtonTitle:@"OK"
+                                                  otherButtonTitles:nil];
+                [a show];
+            }
+        }];
+        return YES;
+    }
+    return NO;
+}
 @end

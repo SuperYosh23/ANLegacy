@@ -20,6 +20,9 @@ extern NSString *const LTBrowserUserAgent;
 // mimeType, bitrate (bps), audioSampleRate, muxed.
 @property (nonatomic, copy) NSDictionary *lastFormatInfo;
 
+- (void)fetchRadioForTrack:(LTTrack *)track completion:(void (^)(NSArray *tracks, NSError *error))completion;
+- (void)fetchRadioForArtist:(NSString *)artist completion:(void (^)(NSArray *tracks, NSError *error))completion;
+
 - (void)searchWithQuery:(NSString *)query type:(NSString *)type
              completion:(void (^)(NSArray *items, NSError *error))completion;
 
@@ -44,6 +47,9 @@ extern NSString *const LTBrowserUserAgent;
 
 - (void)resolveArtistAvatarForName:(NSString *)name
                         completion:(void (^)(NSString *avatarURL))completion;
+
+- (void)resolveArtistBrowseId:(NSString *)name
+                   completion:(void (^)(NSString *browseId))completion;
 
 - (void)fetchTrendingSongsWithCompletion:(void (^)(NSArray *tracks, NSError *error))completion;
 

@@ -36,6 +36,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
 
 @interface LTPlaylistStore () <NSURLConnectionDataDelegate>
 @property (nonatomic, strong) NSMutableArray *playlists;
+@property (nonatomic, strong) NSMutableArray *stations;
 // Persistent pending queue (LTDownloadItem). Survives relaunch.
 @property (nonatomic, strong) NSMutableArray *downloadQueue;
 @property (nonatomic, strong) NSURLConnection *downloadConnection;
@@ -283,11 +284,13 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     self = [super init];
     if (self) {
         _playlists = [NSMutableArray array];
+        _stations = [NSMutableArray array];
         _downloadQueue = [NSMutableArray array];
         _libraryTracks = [NSMutableArray array];
         _artistAvatarURLs = [NSMutableDictionary dictionary];
         [self ensureDirectories];
         [self loadPlaylists];
+        [self loadStations];
         [self loadLibrary];
         [self loadArtistAvatars];
         [self loadDownloadQueue];
@@ -412,6 +415,10 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     return [[self baseDirectory] stringByAppendingPathComponent:@"playlists.plist"];
 }
 
+- (NSString *)stationsFilePath {
+    return [[self baseDirectory] stringByAppendingPathComponent:@"stations.plist"];
+}
+
 - (void)loadPlaylists {
     NSArray *plist = [NSArray arrayWithContentsOfFile:[self playlistsFilePath]];
     if (![plist isKindOfClass:[NSArray class]]) return;
@@ -422,12 +429,31 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     LTLog(@"STORE loaded %d playlists", (int)self.playlists.count);
 }
 
+- (void)loadStations {
+    NSArray *plist = [NSArray arrayWithContentsOfFile:[self stationsFilePath]];
+    if (![plist isKindOfClass:[NSArray class]]) return;
+    for (NSDictionary *dict in plist) {
+        LTStation *station = [LTStation stationWithDictionary:dict];
+        if (station.identifier.length) [_stations addObject:station];
+    }
+    LTLog(@"STORE loaded %d stations", (int)self.stations.count);
+}
+
 - (void)savePlaylists {
     NSMutableArray *plist = [NSMutableArray array];
     for (LTLocalPlaylist *playlist in self.playlists) {
         [plist addObject:[playlist dictionaryRepresentation]];
     }
     BOOL ok = [plist writeToFile:[self playlistsFilePath] atomically:YES];
+    if (!ok) LTLog(@"STORE save failed");
+}
+
+- (void)saveStations {
+    NSMutableArray *plist = [NSMutableArray array];
+    for (LTStation *station in self.stations) {
+        [plist addObject:[station dictionaryRepresentation]];
+    }
+    BOOL ok = [plist writeToFile:[self stationsFilePath] atomically:YES];
     if (!ok) LTLog(@"STORE save failed");
 }
 
@@ -530,6 +556,60 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     [self saveLibrary];
     [self postPlaylistsChanged];
     LTLog(@"STORE removed %@ from library", track.videoId);
+}
+
+- (NSArray *)stations {
+    return [_stations copy];
+}
+
+- (LTStation *)createStationWithName:(NSString *)name seeds:(NSArray *)seeds {
+    NSString *trimmed = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!trimmed.length) trimmed = @"New Station";
+    LTStation *station = [[LTStation alloc] init];
+    station.identifier = [[NSUUID UUID] UUIDString];
+    station.name = trimmed;
+    station.seeds = [seeds mutableCopy] ?: [NSMutableArray array];
+    [_stations addObject:station];
+    [self saveStations];
+    [[NSNotificationCenter defaultCenter] postNotificationName:LTPlaylistsDidChangeNotification object:self];
+    return station;
+}
+
+- (void)deleteStation:(LTStation *)station {
+    if (!station) return;
+    [_stations removeObject:station];
+    [self saveStations];
+    [[NSNotificationCenter defaultCenter] postNotificationName:LTPlaylistsDidChangeNotification object:self];
+}
+
+- (void)renameStation:(LTStation *)station name:(NSString *)name {
+    if (!station) return;
+    NSString *trimmed = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!trimmed.length) return;
+    station.name = trimmed;
+    [self saveStations];
+    [[NSNotificationCenter defaultCenter] postNotificationName:LTPlaylistsDidChangeNotification object:self];
+}
+
+- (void)setCoverImage:(UIImage *)image forStation:(LTStation *)station {
+    if (!station.identifier.length) return;
+    // Remove old cover if exists
+    if (station.coverPath.length) {
+        [[NSFileManager defaultManager] removeItemAtPath:station.coverPath error:nil];
+        station.coverPath = nil;
+    }
+    if (image) {
+        NSString *path = [[self artDirectory] stringByAppendingPathComponent:
+                          [NSString stringWithFormat:@"station-cover-%@.jpg", station.identifier]];
+        NSData *data = UIImageJPEGRepresentation(image, 0.85);
+        if (data) {
+            [data writeToFile:path atomically:YES];
+            station.coverPath = path;
+            LTLog(@"STORE saved cover for station %@ at %@", station.name, path);
+        }
+    }
+    [self saveStations];
+    [[NSNotificationCenter defaultCenter] postNotificationName:LTPlaylistsDidChangeNotification object:self];
 }
 
 - (NSArray *)downloadedTracks {
@@ -924,6 +1004,12 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"LTSearchHistory"];
 }
 
+- (void)clearRecents {
+    [[NSFileManager defaultManager] removeItemAtPath:[self recentsFilePath] error:nil];
+    _recentsCache = nil;
+    [[NSNotificationCenter defaultCenter] postNotificationName:LTRecentsDidChangeNotification object:self];
+}
+
 #pragma mark - Listening stats
 
 - (NSString *)statsFilePath {
@@ -1126,6 +1212,68 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
         [entries addObject:entry];
     }
     return entries;
+}
+
+- (NSArray *)topPlayedTracks:(NSInteger)count {
+    NSArray *entries = [self mostPlayedTracks];
+    NSMutableArray *out = [NSMutableArray array];
+    for (id e in entries) {
+        if ((NSInteger)out.count >= count) break;
+        // Extract track via helper below; entries are LTStatsEntry
+        NSString *vid = nil;
+        if ([e respondsToSelector:@selector(videoId)]) vid = [e valueForKey:@"videoId"];
+        if (!vid) continue;
+        // Try library first
+        LTTrack *found = nil;
+        for (LTTrack *t in self.libraryTracks) {
+            if ([t.videoId isEqualToString:vid]) { found = t; break; }
+        }
+        if (!found) {
+            // Search in playlists
+            for (LTLocalPlaylist *pl in self.playlists) {
+                for (LTTrack *t in pl.tracks) {
+                    if ([t.videoId isEqualToString:vid]) { found = t; break; }
+                }
+                if (found) break;
+            }
+        }
+        if (!found) {
+            for (LTTrack *t in self.recentTracks) {
+                if ([t.videoId isEqualToString:vid]) { found = t; break; }
+            }
+        }
+        if (found) [out addObject:found];
+    }
+    return out;
+}
+
+- (NSArray *)recentlyPlayedTracks:(NSInteger)count {
+    NSArray *recents = [self recentTracks];
+    if ((NSInteger)recents.count <= count) return recents;
+    return [recents subarrayWithRange:NSMakeRange(0, count)];
+}
+
+- (NSArray *)mostTimeListenedTracks:(NSInteger)count {
+    NSMutableArray *sorted = [[self mostPlayedTracks] mutableCopy];
+    // mostPlayedTracks is sorted by plays; re-sort by seconds via statsEntries
+    NSArray *entries = [self statsEntries];
+    sorted = [[entries sortedArrayUsingComparator:^NSComparisonResult(LTStatsEntry *a, LTStatsEntry *b) {
+        if (a.seconds != b.seconds) return (a.seconds > b.seconds) ? NSOrderedAscending : NSOrderedDescending;
+        return [a.title compare:b.title];
+    }] mutableCopy];
+    NSMutableArray *out = [NSMutableArray array];
+    for (id e in sorted) {
+        if ((NSInteger)out.count >= count) break;
+        NSString *vid = nil;
+        if ([e respondsToSelector:@selector(videoId)]) vid = [e valueForKey:@"videoId"];
+        if (!vid) continue;
+        LTTrack *found = nil;
+        for (LTTrack *t in self.libraryTracks) { if ([t.videoId isEqualToString:vid]) { found = t; break; } }
+        if (!found) { for (LTLocalPlaylist *pl in self.playlists) { for (LTTrack *t in pl.tracks) { if ([t.videoId isEqualToString:vid]) { found = t; break; } } if (found) break; } }
+        if (!found) { for (LTTrack *t in self.recentTracks) { if ([t.videoId isEqualToString:vid]) { found = t; break; } } }
+        if (found) [out addObject:found];
+    }
+    return out;
 }
 
 - (NSArray *)mostPlayedTracks {
@@ -1822,6 +1970,14 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     return result;
 }
 
+- (NSArray *)stationsSyncArray {
+    NSMutableArray *result = [NSMutableArray array];
+    for (LTStation *station in self.stations) {
+        [result addObject:[station dictionaryRepresentation]];
+    }
+    return result;
+}
+
 - (NSDictionary *)statsSyncDict {
     NSDictionary *dict = [self statsFileDict];
     NSDictionary *tracks = [dict objectForKey:@"tracks"];
@@ -1850,6 +2006,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
         @"deviceId": [self syncDeviceId],
         @"timestamp": @([[NSDate date] timeIntervalSince1970]),
         @"playlists": [self syncArrayRepresentation],
+        @"stations": [self stationsSyncArray],
         @"library": [self librarySyncArray],
         @"recents": [self recentsSyncArray],
         @"stats": [self statsSyncDict],
@@ -1875,6 +2032,24 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     if ([playlists isKindOfClass:[NSArray class]]) {
         NSInteger m = [self mergeSyncArray:playlists];
         if (m > 0) changed = YES;
+    }
+
+    NSArray *stations = payload[@"stations"];
+    if ([stations isKindOfClass:[NSArray class]]) {
+        for (NSDictionary *dict in stations) {
+            if (![dict isKindOfClass:[NSDictionary class]]) continue;
+            LTStation *incoming = [LTStation stationWithDictionary:dict];
+            if (!incoming.identifier.length) continue;
+            BOOL exists = NO;
+            for (LTStation *local in self.stations) {
+                if ([local.identifier isEqualToString:incoming.identifier]) { exists = YES; break; }
+            }
+            if (!exists) {
+                [_stations addObject:incoming];
+                changed = YES;
+            }
+        }
+        if (changed) [self saveStations];
     }
 
     NSArray *library = payload[@"library"];
