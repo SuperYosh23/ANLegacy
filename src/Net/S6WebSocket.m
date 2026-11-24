@@ -50,7 +50,7 @@ enum {
     if (![socket connectToHost:url.host port:port verify:verify connectTimeoutMs:15000 readTimeoutMs:15000 error:error]) return NO;
 
     uint8_t nonce[16];
-    for (int i = 0; i < 16; i++) nonce[i] = (uint8_t)arc4random_uniform(256);
+    for (int i = 0; i < 16; i++) nonce[i] = (uint8_t)(arc4random() % 256);
     NSString *key = [S6Utils base64Encode:[NSData dataWithBytes:nonce length:sizeof(nonce)]];
     NSString *path = url.path.length ? url.path : @"/";
     NSString *query = url.query.length ? [@"?" stringByAppendingString:url.query] : @"";
@@ -81,9 +81,9 @@ enum {
         end = [header rangeOfData:[NSData dataWithBytes:"\r\n\r\n" length:4] options:0 range:NSMakeRange(0, header.length)];
     }
     NSString *head = [[NSString alloc] initWithData:[header subdataWithRange:NSMakeRange(0, end.location)] encoding:NSISOLatin1StringEncoding] ?: @"";
-    NSString *statusLine = [[head componentsSeparatedByString:@"\r\n"] firstObject];
+    NSArray *_hlines = [head componentsSeparatedByString:@"\r\n"]; NSString *statusLine = [_hlines count] ? [_hlines objectAtIndex:0] : @"";
     NSArray *parts = [statusLine componentsSeparatedByString:@" "];
-    NSInteger status = parts.count > 1 ? [parts[1] integerValue] : 0;
+    NSInteger status = parts.count > 1 ? [[parts objectAtIndex:1] integerValue] : 0;
     if (status != 101) {
         if (error) *error = S6MakeError(status > 0 ? status : S6ErrorBadResponse, [NSString stringWithFormat:L(@"Unexpected response: %@"), statusLine ?: @""]);
         return NO;
@@ -113,7 +113,7 @@ enum {
         for (int i = 7; i >= 0; i--) head[h++] = (uint8_t)((unsigned long long)length >> (8 * i));
     }
     uint8_t mask[4];
-    for (int i = 0; i < 4; i++) mask[i] = (uint8_t)arc4random_uniform(256);
+    for (int i = 0; i < 4; i++) mask[i] = (uint8_t)(arc4random() % 256);
     memcpy(head + h, mask, 4);
     h += 4;
     [frame appendBytes:head length:h];
@@ -225,13 +225,13 @@ enum {
     NSInteger n = [self.socket readIntoBuffer:chunk maxLength:sizeof(chunk) error:&readError];
     if (n == 0) {
         if (closed) *closed = YES;
-        return @[];
+        return [NSArray array];
     }
     if (n < 0) {
-        if (readError.code == S6ErrorTimeout) return @[];   // (nothing complete in time: the caller reads again)
+        if (readError.code == S6ErrorTimeout) return [NSArray array];   // (nothing complete in time: the caller reads again)
         if (error) *error = readError;
         if (closed) *closed = YES;
-        return @[];
+        return [NSArray array];
     }
     [_incoming appendBytes:chunk length:(NSUInteger)n];
     return [self takeFrames:closed error:error];

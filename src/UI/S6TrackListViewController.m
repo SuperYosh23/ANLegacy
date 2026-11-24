@@ -45,7 +45,7 @@ static NSString * const S6TrackCellId = @"track";
 {
     if ((self = [super initWithStyle:UITableViewStylePlain])) {
         _kind = kind;
-        _tracks = @[];
+        _tracks = [NSArray array];
     }
     return self;
 }
@@ -308,7 +308,7 @@ static NSString * const S6TrackCellId = @"track";
     }
     [self startLoading];
     NSUInteger generation = ++self.generation;
-    __weak S6TrackListViewController *weakSelf = self;
+    __unsafe_unretained S6TrackListViewController *weakSelf = self;
     // (if/else, not a switch: blocks in case labels without braces are a compile error under ARC)
     if (self.kind == S6ListAlbum) {
         [S6Catalog album:self.album.uri completion:^(S6Album *album, NSError *error) {
@@ -320,7 +320,7 @@ static NSString * const S6TrackCellId = @"track";
                 me.contextURI = album.uri;
                 me.saved = album.saved;
             }
-            me.tracks = album.tracks ?: @[];
+            me.tracks = album.tracks ?: [NSArray array];
             [me finishLoadingWithError:me.tracks.count ? nil : error empty:!me.tracks.count emptyMessage:L(@"Nothing here.")];
             [me showHeader];
         }];
@@ -342,13 +342,13 @@ static NSString * const S6TrackCellId = @"track";
 // Playlists, Liked Songs and a show's episodes come page after page; the list grows as they arrive
 - (void)loadFrom:(NSInteger)offset into:(NSMutableArray *)all generation:(NSUInteger)generation
 {
-    __weak S6TrackListViewController *weakSelf = self;
+    __unsafe_unretained S6TrackListViewController *weakSelf = self;
     S6ListKind kind = self.kind;
     NSInteger max = kind == S6ListShow ? 300 : 3000;
     void (^page)(NSArray *, NSInteger, NSError *) = [^(NSArray *tracks, NSInteger total, NSError *error) {
         S6TrackListViewController *me = weakSelf;
         if (!me || generation != me.generation) return;
-        [all addObjectsFromArray:tracks ?: @[]];
+        [all addObjectsFromArray:tracks ?: [NSArray array]];
         me.tracks = [all copy];
         me.total = total;
         if (!error && tracks.count && (NSInteger)all.count < MIN(total, max)) {
@@ -400,7 +400,7 @@ static NSString * const S6TrackCellId = @"track";
     BOOL saved = !self.saved;
     self.saved = saved;
     [self showHeader];
-    __weak S6TrackListViewController *weakSelf = self;
+    __unsafe_unretained S6TrackListViewController *weakSelf = self;
     [S6Catalog setSaved:saved uris:@[ uri ] completion:^(NSError *error) {
         if (!error) return;
         [S6Router toast:error.localizedDescription];

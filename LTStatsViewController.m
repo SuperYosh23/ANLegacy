@@ -1,4 +1,5 @@
 #import "LTStatsViewController.h"
+#import "LTTraitCompat.h"
 #import "LTCardControls.h"
 #import "LTPlaylistStore.h"
 #import "LTPlayerController.h"
@@ -37,7 +38,7 @@ static NSString *LTFormatDuration(NSTimeInterval seconds) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     if ([self respondsToSelector:@selector(setEdgesForExtendedLayout:)]) {
-        self.edgesForExtendedLayout = UIRectEdgeNone;
+        [(id)self setValue:[NSNumber numberWithInteger:0] forKey:@"edgesForExtendedLayout"];
     }
     self.title = @"Listening Stats";
     self.view.backgroundColor = [LTTheme groupedBackground];
@@ -125,7 +126,7 @@ static NSString *LTFormatDuration(NSTimeInterval seconds) {
     [self.view addSubview:_tableView];
 }
 
-- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+- (void)traitCollectionDidChange:(id)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     self.view.backgroundColor = [LTTheme groupedBackground];
     _tableView.backgroundColor = [LTTheme groupedBackground];

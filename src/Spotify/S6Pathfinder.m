@@ -67,13 +67,13 @@ static NSString * const S6PathfinderURL = @"https://api-partner.spotify.com/path
     return hashes;
 }
 
-+ (NSString *)hashFor:(NSString *)operation { return [self hashes][operation]; }
++ (NSString *)hashFor:(NSString *)operation { return [[self hashes] objectForKey:operation]; }
 
 + (dispatch_queue_t)queue
 {
     static dispatch_queue_t q;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ q = dispatch_queue_create("com.samcejko.sixify.pathfinder", DISPATCH_QUEUE_CONCURRENT); });
+    dispatch_once(&once, ^{ q = dispatch_queue_create("com.samcejko.sixify.pathfinder", NULL /* DISPATCH_QUEUE_CONCURRENT unavailable on iOS 4.0 */); });
     return q;
 }
 
@@ -81,7 +81,7 @@ static NSString * const S6PathfinderURL = @"https://api-partner.spotify.com/path
               status:(NSInteger *)status error:(NSError **)error
 {
     if (![[S6Session shared] waitUntilReady:20 error:error]) return nil;
-    NSDictionary *body = @{ @"variables": variables ?: @{}, @"operationName": operation ?: @"",
+    NSDictionary *body = @{ @"variables": variables ?: [NSDictionary dictionary], @"operationName": operation ?: @"",
                             @"extensions": @{ @"persistedQuery": @{ @"version": @1, @"sha256Hash": hash ?: @"" } } };
     NSData *json = [S6Utils JSONDataFromObject:body];
     for (int attempt = 0; attempt < 2; attempt++) {
@@ -91,11 +91,11 @@ static NSString * const S6PathfinderURL = @"https://api-partner.spotify.com/path
             @"Authorization": [@"Bearer " stringByAppendingString:token],
             @"Content-Type": @"application/json;charset=UTF-8",
             @"Accept": @"application/json",
-            @"Accept-Language": [[NSLocale preferredLanguages] firstObject] ?: @"en",
+            @"Accept-Language": ([[NSLocale preferredLanguages] count] ? [[NSLocale preferredLanguages] objectAtIndex:0] : nil) ?: @"en",
         }];
         NSString *clientToken = [[S6Tokens shared] clientTokenWithError:NULL];
-        if (clientToken) headers[@"client-token"] = clientToken;
-        if (platform.length) headers[@"app-platform"] = platform;
+        if (clientToken) [headers setObject:clientToken forKey:@"client-token"];
+        if (platform.length) [headers setObject:platform forKey:@"app-platform"];
         NSInteger s = 0;
         NSData *data = S6SyncRequest(@"POST", S6PathfinderURL, headers, json, &s, NULL, error);
         if (!data) return nil;
@@ -114,16 +114,16 @@ static NSString * const S6PathfinderURL = @"https://api-partner.spotify.com/path
     NSData *data = [self rawQuery:operation hash:hash variables:variables platform:nil status:&status error:error];
     if (!data) return nil;
     NSDictionary *json = S6Dict([S6Utils JSONObjectFromData:data]);
-    NSDictionary *result = S6Dict(json[@"data"]);
-    NSArray *errors = S6Arr(json[@"errors"]);
+    NSDictionary *result = S6Dict([json objectForKey:@"data"]);
+    NSArray *errors = S6Arr([json objectForKey:@"errors"]);
     if (status >= 400 || (!result && errors.count) || !json) {
-        NSString *message = S6Str(S6Dict(errors.firstObject)[@"message"]);
+        NSString *message = S6Str([S6Dict([errors count] ? [errors objectAtIndex:0] : nil) objectForKey:@"message"]);
         S6Log(@"pathfinder %@: HTTP %ld %@", operation, (long)status, message ?: @"");
         if (error) *error = S6MakeError(status >= 400 ? status : S6ErrorAPI, message.length ? message : [NSString stringWithFormat:L(@"Spotify answered with error %ld."), (long)(status >= 400 ? status : S6ErrorAPI)]);
         return nil;
     }
-    if (errors.count) S6Log(@"pathfinder %@: partial answer: %@", operation, S6Str(S6Dict(errors.firstObject)[@"message"]) ?: @"?");
-    return result ?: @{};
+    if (errors.count) S6Log(@"pathfinder %@: partial answer: %@", operation, S6Str([S6Dict([errors count] ? [errors objectAtIndex:0] : nil) objectForKey:@"message"]) ?: @"?");
+    return result ?: [NSDictionary dictionary];
 }
 
 + (void)query:(NSString *)operation variables:(NSDictionary *)variables completion:(void (^)(NSDictionary *, NSError *))completion

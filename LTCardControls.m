@@ -159,8 +159,17 @@
 }
 
 - (void)setTitleTextAttributes:(NSDictionary *)attributes forState:(UIControlState)state {
-    UIFont *font = [attributes objectForKey:NSFontAttributeName];
-    if ([font isKindOfClass:[UIFont class]]) {
+    // Callers built against the older SDK pass the font under the pre-iOS-7
+    // attribute key. Find it by value so either spelling works, and so this
+    // class never has to read a newer weak-imported string constant.
+    UIFont *font = nil;
+    for (id value in [attributes objectEnumerator]) {
+        if ([value isKindOfClass:[UIFont class]]) {
+            font = value;
+            break;
+        }
+    }
+    if (font) {
         _titleFont = font;
         [self setNeedsDisplay];
     }
@@ -192,11 +201,17 @@
     }
 
     UIFont *font = _titleFont ?: [UIFont systemFontOfSize:13.0f];
+    CGFloat itemHeight = CGRectGetHeight(rect);
     for (NSInteger i = 0; i < [self numberOfSegments]; i++) {
         NSString *title = [self.items objectAtIndex:(NSUInteger)i];
         if (![title isKindOfClass:[NSString class]]) continue;
-        CGRect item = CGRectMake(i * width, 0.0f, width, CGRectGetHeight(rect));
+        CGRect item = CGRectMake(i * width, 0.0f, width, itemHeight);
         CGSize size = [title sizeWithFont:font];
+        // Keep the label strictly inside its segment and the control. A long
+        // title in a short control would otherwise be drawn over its neighbours
+        // and past the rounded track, which reads as the text "falling out".
+        size.width = MIN(size.width, MAX(1.0f, width - 8.0f));
+        size.height = MIN(size.height, MAX(1.0f, itemHeight - 2.0f));
         CGRect label = CGRectMake(CGRectGetMinX(item) + (width - size.width) / 2.0f,
                                   CGRectGetMidY(item) - size.height / 2.0f,
                                   size.width, size.height);
@@ -246,6 +261,38 @@
 // to exist or the call goes nowhere.
 - (void)setSelectedSegmentIndex:(NSInteger)index {
     self.selectedIndex = index;
+}
+
+@end
+
+@implementation LTCompactSegmentedControl {
+    UIFont *_compactFont;
+}
+
+- (void)setCompactTitleFont:(UIFont *)font {
+    if (_compactFont == font) return;
+    _compactFont = font;
+    [self applyCompactFont];
+}
+
+- (void)lt_applyFont:(UIFont *)font toLabelTree:(UIView *)view {
+    for (UIView *sub in view.subviews) {
+        if ([sub isKindOfClass:[UILabel class]]) {
+            ((UILabel *)sub).font = font;
+        }
+        [self lt_applyFont:font toLabelTree:sub];
+    }
+}
+
+- (void)applyCompactFont {
+    if (!_compactFont) return;
+    [self lt_applyFont:_compactFont toLabelTree:self];
+    [self setNeedsDisplay];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    [self applyCompactFont];
 }
 
 @end

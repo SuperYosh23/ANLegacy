@@ -185,7 +185,7 @@ static NSDictionary *S6ParseForm(NSString *s)
         if (eq.location == NSNotFound) continue;
         NSString *k = [[[pair substringToIndex:eq.location] stringByReplacingOccurrencesOfString:@"+" withString:@" "] stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
         NSString *v = [[[pair substringFromIndex:eq.location + 1] stringByReplacingOccurrencesOfString:@"+" withString:@" "] stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
-        if (k) d[k] = v ?: @"";
+        if (k) [d setObject:(v ?: @"") forKey:k];
     }
     return d;
 }
@@ -206,10 +206,10 @@ static NSDictionary *S6ParseForm(NSString *s)
     if (end.location == NSNotFound) return;
     NSString *head = [[NSString alloc] initWithData:[buf subdataWithRange:NSMakeRange(0, end.location)] encoding:NSISOLatin1StringEncoding] ?: @"";
     NSArray *lines = [head componentsSeparatedByString:@"\r\n"];
-    NSArray *requestLine = [lines.firstObject componentsSeparatedByString:@" "];
+    NSArray *requestLine = [[lines count] ? [lines objectAtIndex:0] : @"" componentsSeparatedByString:@" "];
     if (requestLine.count < 2) return;
-    NSString *method = [requestLine[0] uppercaseString];
-    NSString *target = requestLine[1];
+    NSString *method = [[requestLine objectAtIndex:0] uppercaseString];
+    NSString *target = [requestLine objectAtIndex:1];
     NSInteger contentLength = 0;
     for (NSString *line in lines) {
         if ([[line lowercaseString] hasPrefix:@"content-length:"]) contentLength = [[line substringFromIndex:15] integerValue];
@@ -225,7 +225,7 @@ static NSDictionary *S6ParseForm(NSString *s)
     NSRange q = [target rangeOfString:@"?"];
     if (q.location != NSNotFound) [params addEntriesFromDictionary:S6ParseForm([target substringFromIndex:q.location + 1])];
     [params addEntriesFromDictionary:S6ParseForm(body)];
-    NSString *action = params[@"action"];
+    NSString *action = [params objectForKey:@"action"];
 
     NSDictionary *reply;
     if ([method isEqualToString:@"GET"] && [action isEqualToString:@"getInfo"]) {
@@ -273,19 +273,19 @@ static NSDictionary *S6ParseForm(NSString *s)
         @"productID": @0,
         @"scope": @"streaming",
         @"availability": @"",
-        @"supported_drm_media_formats": @[],
+        @"supported_drm_media_formats": [NSArray array],
         @"supported_capabilities": @1,
         @"accountReq": @"PREMIUM",
         @"activeUser": [S6Session shared].username ?: @"",
-        @"aliases": @[],
+        @"aliases": [NSArray array],
     };
 }
 
 - (NSDictionary *)addUser:(NSDictionary *)params
 {
-    NSString *username = params[@"userName"];
-    NSData *blob = [S6Utils base64Decode:params[@"blob"] ?: @""];
-    NSData *clientKey = [S6Utils base64Decode:params[@"clientKey"] ?: @""];
+    NSString *username = [params objectForKey:@"userName"];
+    NSData *blob = [S6Utils base64Decode:[params objectForKey:@"blob"] ?: @""];
+    NSData *clientKey = [S6Utils base64Decode:[params objectForKey:@"clientKey"] ?: @""];
     if (!username.length || blob.length < 36 || !clientKey.length) {
         [self setEvent:@"an incomplete login arrived"];
         return @{ @"status": @102, @"spotifyError": @1, @"statusString": @"ERROR-MISSING-PARAMS" };

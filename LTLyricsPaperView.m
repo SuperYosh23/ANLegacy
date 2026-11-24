@@ -1,4 +1,6 @@
 #import "LTLyricsPaperView.h"
+#import <objc/message.h>
+#import <QuartzCore/QuartzCore.h>
 
 // The paper's colours: warm, slightly yellowed, the way old paper is.
 static UIColor *LTPaperTopColor(void) {
@@ -16,8 +18,21 @@ static const CGFloat LTPaperCornerRadius = 8.0f;
 // The colour's components, as the gradient wants them.
 static void LTPaperComponents(UIColor *color, CGFloat *out) {
     CGFloat r = 0.0f, g = 0.0f, b = 0.0f, a = 1.0f;
-    if (![color getRed:&r green:&g blue:&b alpha:&a]) {
-        r = 0.0f; g = 0.0f; b = 0.0f; a = 1.0f;
+    BOOL got = NO;
+    if ([color respondsToSelector:@selector(getRed:green:blue:alpha:)])
+        got = ((BOOL(*)(id,SEL,CGFloat*,CGFloat*,CGFloat*,CGFloat*))objc_msgSend)(color, @selector(getRed:green:blue:alpha:), &r, &g, &b, &a);
+    if (!got && [color respondsToSelector:@selector(getWhite:alpha:)]) {
+        CGFloat w = 1.0f;
+        if (((BOOL(*)(id,SEL,CGFloat*,CGFloat*))objc_msgSend)(color, @selector(getWhite:alpha:), &w, &a)) { r = g = b = w; got = YES; }
+    }
+    if (!got) {
+        CGColorRef cg = color.CGColor;
+        if (cg) {
+            size_t n = CGColorGetNumberOfComponents(cg);
+            const CGFloat *c = CGColorGetComponents(cg);
+            if (n >= 3) { r = c[0]; g = c[1]; b = c[2]; a = c[n-1]; }
+            else if (n >= 2) { r = g = b = c[0]; a = c[1]; }
+        }
     }
     out[0] = r; out[1] = g; out[2] = b; out[3] = a;
 }

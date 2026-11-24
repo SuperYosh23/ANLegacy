@@ -1,5 +1,6 @@
 #import "LTPlaylistPeekViewController.h"
 #import "LTTheme.h"
+#import <QuartzCore/QuartzCore.h>
 #import "LTModel.h"
 #import "LTYouTubeClient.h"
 
@@ -155,7 +156,7 @@ static const CGFloat kLTPeekSideMargin = 16.0f;
     if (!first.thumbnailURL.length) return;
     NSString *artURL = [[LTYouTubeClient sharedClient] highResThumbnailURL:first.thumbnailURL];
     if (!artURL.length) return;
-    __weak UIImageView *weakCover = self.coverView;
+    __unsafe_unretained UIImageView *weakCover = self.coverView;
     [[LTYouTubeClient sharedClient] loadImageWithURL:artURL completion:^(UIImage *image) {
         if (image) weakCover.image = image;
     }];

@@ -1,4 +1,5 @@
 #import "LTThemedTableView.h"
+#import <objc/message.h>
 #import "LTTheme.h"
 #import "LTLog.h"
 #import <objc/runtime.h>
@@ -306,22 +307,26 @@ static const CGFloat LTIndicatorGap = 8.0f;
     // The title is drawn with attributes rather than withFont:, so the colour
     // can be the theme's.
     if (self.title.length) {
-        NSDictionary *attributes = @{
-            NSFontAttributeName: titleFont,
-            NSForegroundColorAttributeName: titleColor,
-        };
-        [self.title drawInRect:CGRectMake(textX, titleY, textWidth, titleHeight)
-                withAttributes:attributes];
+        CGRect titleRect = CGRectMake(textX, titleY, textWidth, titleHeight);
+        if ([self.title respondsToSelector:@selector(drawInRect:withAttributes:)]) {
+            NSDictionary *attributes = @{ NSFontAttributeName: titleFont, NSForegroundColorAttributeName: titleColor };
+            ((void(*)(id,SEL,CGRect,id))objc_msgSend)(self.title, @selector(drawInRect:withAttributes:), titleRect, attributes);
+        } else {
+            [titleColor set];
+            [self.title drawInRect:titleRect withFont:titleFont lineBreakMode:NSLineBreakByTruncatingTail alignment:NSTextAlignmentLeft];
+        }
     }
 
     if (hasSubtitle) {
         UIFont *subtitleFont = [UIFont systemFontOfSize:13.0f];
-        NSDictionary *attributes = @{
-            NSFontAttributeName: subtitleFont,
-            NSForegroundColorAttributeName: subtitleColor,
-        };
-        [self.subtitle drawInRect:CGRectMake(textX, titleY + titleHeight, textWidth, subtitleHeight)
-                   withAttributes:attributes];
+        CGRect subRect = CGRectMake(textX, titleY + titleHeight, textWidth, subtitleHeight);
+        if ([self.subtitle respondsToSelector:@selector(drawInRect:withAttributes:)]) {
+            NSDictionary *attributes = @{ NSFontAttributeName: subtitleFont, NSForegroundColorAttributeName: subtitleColor };
+            ((void(*)(id,SEL,CGRect,id))objc_msgSend)(self.subtitle, @selector(drawInRect:withAttributes:), subRect, attributes);
+        } else {
+            [subtitleColor set];
+            [self.subtitle drawInRect:subRect withFont:subtitleFont lineBreakMode:NSLineBreakByTruncatingTail alignment:NSTextAlignmentLeft];
+        }
     }
 
     CGContextRestoreGState(ctx);
@@ -510,7 +515,8 @@ static void LTSwizzleAccessoryRecording(void) {
         // -separatorInset arrived in iOS 7 and the 3GS runs 6.1.6, where
         // sending it is an unrecognised selector and a crash on launch.
         if ([cell respondsToSelector:@selector(setSeparatorInset:)]) {
-            cell.separatorInset = UIEdgeInsetsMake(0, CGRectGetWidth(cell.bounds), 0, 0);
+            UIEdgeInsets insets = UIEdgeInsetsMake(0, CGRectGetWidth(cell.bounds), 0, 0);
+            ((void(*)(id,SEL,UIEdgeInsets))objc_msgSend)(cell, @selector(setSeparatorInset:), insets);
         }
 
         // And its disclosure indicator, which is drawn by the cell itself and
@@ -606,9 +612,13 @@ static void LTSwizzleAccessoryRecording(void) {
             cell.backgroundColor = original;
             objc_setAssociatedObject(cell, kLTCellOriginalBackgroundKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 70000
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+#else
+        cell.selectionStyle = UITableViewCellSelectionStyleBlue;
+#endif
         if ([cell respondsToSelector:@selector(setSeparatorInset:)]) {
-            cell.separatorInset = UIEdgeInsetsMake(0, 0, 0, 0);
+            ((void(*)(id,SEL,UIEdgeInsets))objc_msgSend)(cell, @selector(setSeparatorInset:), UIEdgeInsetsZero);
         }
 
         NSNumber *savedType = objc_getAssociatedObject(cell, kLTCellAccessoryTypeKey);

@@ -83,7 +83,7 @@ enum { S6SideMain, S6SideLibrary, S6SidePlaylists, S6SideSectionCount };
 {
     if ((self = [super initWithNibName:nil bundle:nil])) {
         _selected = (S6Section)-1;
-        _playlists = @[];
+        _playlists = [NSArray array];
         _mainRows = @[ @{ @"title": L(@"Home"), @"icon": @(S6IconHome), @"section": @(S6SectionHome) },
                        @{ @"title": L(@"Search"), @"icon": @(S6IconSearch), @"section": @(S6SectionSearch) } ];
         _libraryRows = @[ @{ @"title": L(@"Liked Songs"), @"icon": @(S6IconHeart), @"section": @(S6SectionLikedSongs) },
@@ -195,14 +195,14 @@ enum { S6SideMain, S6SideLibrary, S6SidePlaylists, S6SideSectionCount };
     }
     if (session.state == S6SessionStateLoggedOut) {
         self.loadedFor = nil;
-        self.playlists = @[];
+        self.playlists = [NSArray array];
         [self.table reloadData];
     }
 }
 
 - (void)loadProfile
 {
-    __weak S6SidebarViewController *weakSelf = self;
+    __unsafe_unretained S6SidebarViewController *weakSelf = self;
     [S6Catalog profile:^(NSString *name, NSString *imageURL) {
         if (name.length) weakSelf.nameLabel.text = [S6Utils displayText:name];
         if (imageURL) [weakSelf.avatar setImageURL:imageURL placeholder:[[S6Theme shared] artistPlaceholderWithSize:34]];
@@ -219,7 +219,7 @@ enum { S6SideMain, S6SideLibrary, S6SidePlaylists, S6SideSectionCount };
 // (the first 200 are plenty for a sidebar; the Playlists screen has them all)
 - (void)loadPlaylistsFrom:(NSInteger)offset into:(NSMutableArray *)list generation:(NSUInteger)generation
 {
-    __weak S6SidebarViewController *weakSelf = self;
+    __unsafe_unretained S6SidebarViewController *weakSelf = self;
     [S6Catalog library:@"Playlists" offset:offset limit:50 completion:^(NSArray *items, NSInteger total, NSError *error) {
         S6SidebarViewController *me = weakSelf;
         if (!me || generation != me.playlistsGeneration || error) return;
@@ -299,9 +299,9 @@ enum { S6SideMain, S6SideLibrary, S6SidePlaylists, S6SideSectionCount };
         current = [p.playlistId isEqualToString:self.selectedPlaylist];
     } else {
         NSDictionary *row = (indexPath.section == S6SideMain ? self.mainRows : self.libraryRows)[(NSUInteger)indexPath.row];
-        cell.label.text = row[@"title"];
-        icon = (S6Icon)[row[@"icon"] integerValue];
-        current = !self.selectedPlaylist && [row[@"section"] integerValue] == self.selected;
+        cell.label.text = [row objectForKey:@"title"];
+        icon = (S6Icon)[[row objectForKey:@"icon"] integerValue];
+        current = !self.selectedPlaylist && [[row objectForKey:@"section"] integerValue] == self.selected;
     }
     cell.current = current;
     cell.icon.image = [theme icon:icon size:20 color:current ? [theme accentColor] : [theme secondaryTextColor]];
@@ -316,7 +316,7 @@ enum { S6SideMain, S6SideLibrary, S6SidePlaylists, S6SideSectionCount };
         return;
     }
     NSDictionary *row = (indexPath.section == S6SideMain ? self.mainRows : self.libraryRows)[(NSUInteger)indexPath.row];
-    if (self.onSection) self.onSection((S6Section)[row[@"section"] integerValue]);
+    if (self.onSection) self.onSection((S6Section)[[row objectForKey:@"section"] integerValue]);
 }
 
 @end

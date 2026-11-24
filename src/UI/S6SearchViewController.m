@@ -86,7 +86,7 @@ enum { S6SearchTop, S6SearchSongs, S6SearchArtists, S6SearchAlbums, S6SearchPlay
     }
     [self startLoading];
     NSString *q = self.query;
-    __weak S6SearchViewController *weakSelf = self;
+    __unsafe_unretained S6SearchViewController *weakSelf = self;
     [S6Catalog search:q completion:^(S6SearchResults *results, NSError *error) {
         S6SearchViewController *me = weakSelf;
         if (![q isEqualToString:me.query]) return;
@@ -98,7 +98,7 @@ enum { S6SearchTop, S6SearchSongs, S6SearchArtists, S6SearchAlbums, S6SearchPlay
 
 - (void)loadCategories
 {
-    __weak S6SearchViewController *weakSelf = self;
+    __unsafe_unretained S6SearchViewController *weakSelf = self;
     [S6Catalog browseCategories:^(NSArray *categories, NSError *error) {
         if (!categories.count) return;
         weakSelf.categories = categories;
@@ -137,7 +137,7 @@ enum { S6SearchTop, S6SearchSongs, S6SearchArtists, S6SearchAlbums, S6SearchPlay
 {
     S6SearchResults *r = self.results;
     switch (section) {
-        case S6SearchTop: return r.topResult ? @[ r.topResult ] : @[];
+        case S6SearchTop: return r.topResult ? @[ r.topResult ] : [NSArray array];
         case S6SearchSongs: return r.tracks;
         case S6SearchArtists: return r.artists;
         case S6SearchAlbums: return r.albums;
@@ -285,7 +285,7 @@ enum { S6SearchTop, S6SearchSongs, S6SearchArtists, S6SearchAlbums, S6SearchPlay
 {
     if ((self = [super initWithStyle:UITableViewStylePlain])) {
         _pageURI = [categoryId copy];
-        _sections = @[];
+        _sections = [NSArray array];
         self.title = name;
     }
     return self;
@@ -303,11 +303,11 @@ enum { S6SearchTop, S6SearchSongs, S6SearchArtists, S6SearchAlbums, S6SearchPlay
 - (void)load
 {
     [self startLoading];
-    __weak S6CategoryViewController *weakSelf = self;
+    __unsafe_unretained S6CategoryViewController *weakSelf = self;
     [S6Catalog browsePage:self.pageURI completion:^(NSString *title, NSArray *sections, NSError *error) {
         S6CategoryViewController *me = weakSelf;
         if (title.length) me.title = title;
-        me.sections = sections ?: @[];
+        me.sections = sections ?: [NSArray array];
         [me finishLoadingWithError:sections.count ? nil : error empty:!sections.count emptyMessage:L(@"Nothing here.")];
     }];
 }

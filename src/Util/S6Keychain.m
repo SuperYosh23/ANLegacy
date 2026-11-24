@@ -16,8 +16,8 @@ static NSString * const S6KeychainService = @"com.samcejko.sixify";
 + (NSString *)stringForKey:(NSString *)key
 {
     NSMutableDictionary *q = [self queryForKey:key];
-    q[(__bridge id)kSecReturnData] = (__bridge id)kCFBooleanTrue;
-    q[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
+    [q setObject:(__bridge id)kCFBooleanTrue forKey:(__bridge id)kSecReturnData];
+    [q setObject:(__bridge id)kSecMatchLimitOne forKey:(__bridge id)kSecMatchLimit];
     CFTypeRef result = NULL;
     if (SecItemCopyMatching((__bridge CFDictionaryRef)q, &result) == errSecSuccess && result) {
         NSData *data = (__bridge_transfer NSData *)result;
@@ -26,8 +26,8 @@ static NSString * const S6KeychainService = @"com.samcejko.sixify";
     NSMutableDictionary *qOld = [@{ (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
                                     (__bridge id)kSecAttrService: @"com.samcejko.spot6",
                                     (__bridge id)kSecAttrAccount: key ?: @"" } mutableCopy];
-    qOld[(__bridge id)kSecReturnData] = (__bridge id)kCFBooleanTrue;
-    qOld[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
+    [qOld setObject:(__bridge id)kCFBooleanTrue forKey:(__bridge id)kSecReturnData];
+    [qOld setObject:(__bridge id)kSecMatchLimitOne forKey:(__bridge id)kSecMatchLimit];
     CFTypeRef oldResult = NULL;
     if (SecItemCopyMatching((__bridge CFDictionaryRef)qOld, &oldResult) == errSecSuccess && oldResult) {
         NSData *data = (__bridge_transfer NSData *)oldResult;
@@ -47,13 +47,13 @@ static NSString * const S6KeychainService = @"com.samcejko.sixify";
     SecItemDelete((__bridge CFDictionaryRef)q);
     if (!value.length) {
         NSMutableDictionary *legacy = [self queryForKey:key];
-        legacy[(__bridge id)kSecAttrService] = @"com.samcejko.spot6";
+        [legacy setObject:@"com.samcejko.spot6" forKey:(__bridge id)kSecAttrService];
         SecItemDelete((__bridge CFDictionaryRef)legacy);
         [[NSUserDefaults standardUserDefaults] removeObjectForKey:[@"kc." stringByAppendingString:key]];
         return;
     }
-    q[(__bridge id)kSecValueData] = [value dataUsingEncoding:NSUTF8StringEncoding];
-    q[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlock;
+    [q setObject:[value dataUsingEncoding:NSUTF8StringEncoding] forKey:(__bridge id)kSecValueData];
+    [q setObject:(__bridge id)kSecAttrAccessibleAfterFirstUnlock forKey:(__bridge id)kSecAttrAccessible];
     OSStatus status = SecItemAdd((__bridge CFDictionaryRef)q, NULL);
     if (status == errSecSuccess) {
         [[NSUserDefaults standardUserDefaults] removeObjectForKey:[@"kc." stringByAppendingString:key]];

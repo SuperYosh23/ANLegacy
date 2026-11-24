@@ -1,4 +1,5 @@
 #import <QuartzCore/QuartzCore.h>
+#import "LTTraitCompat.h"
 #import "LTTrackListViewController.h"
 #import "LTPeekCoordinator.h"
 #import "LTYouTubeClient.h"
@@ -13,6 +14,7 @@
 #import "LTLog.h"
 #import <QuartzCore/QuartzCore.h>
 #import "LTThemedTableView.h"
+#import "LTTransitionSettings.h"
 
 #define kLTHeaderHeight 96.0f
 #define kLTArtworkSize 80.0f
@@ -52,7 +54,7 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     if ([self respondsToSelector:@selector(setEdgesForExtendedLayout:)]) {
-        self.edgesForExtendedLayout = UIRectEdgeNone;
+        [(id)self setValue:[NSNumber numberWithInteger:0] forKey:@"edgesForExtendedLayout"];
     }
     self.view.backgroundColor = [LTTheme background];
 
@@ -78,7 +80,7 @@
 
     [self loadContent];
     // Peek any song row's artwork large; nothing opens on a full press.
-    __weak LTTrackListViewController *peekSelf = self;
+    __unsafe_unretained LTTrackListViewController *peekSelf = self;
     self.trackListPeek = [LTPeekCoordinator songArtworkPeekForTableView:self.tableView
                                                       owner:self
                                             songAtIndexPath:^LTTrack *(NSIndexPath *indexPath) {
@@ -86,7 +88,7 @@
     }];
 }
 
-- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+- (void)traitCollectionDidChange:(id)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     self.view.backgroundColor = [LTTheme background];
     self.tableView.backgroundColor = [LTTheme background];
@@ -220,7 +222,7 @@
         }
     }
     if (!missing.count) return;
-    __weak LTTrackListViewController *weakSelf = self;
+    __unsafe_unretained LTTrackListViewController *weakSelf = self;
     [[LTPlaylistStore sharedStore] enqueueDownloads:missing completion:^{
         [weakSelf updateDownloadState];
     }];
@@ -289,13 +291,13 @@
     label.clipsToBounds = YES;
     label.text = text;
     [self.view addSubview:label];
-    [UIView animateWithDuration:1.4 delay:1.0 options:UIViewAnimationOptionCurveEaseIn
+    [LTTransitionSettings animateWithDuration:1.4 delay:1.0 options:UIViewAnimationOptionCurveEaseIn
                      animations:^{ label.alpha = 0.0f; }
                      completion:^(BOOL finished) { [label removeFromSuperview]; }];
 }
 
 - (void)loadContent {
-    __weak LTTrackListViewController *weakSelf = self;
+    __unsafe_unretained LTTrackListViewController *weakSelf = self;
     void (^finish)(NSDictionary *, NSArray *) = ^(NSDictionary *info, NSArray *tracks) {
         LTTrackListViewController *strongSelf = weakSelf;
         if (!strongSelf) return;
@@ -320,16 +322,16 @@
 }
 
 - (void)updateHeader {
-    NSString *title = self.info[@"title"];
+    NSString *title = [self.info objectForKey:@"title"];
     if (!title.length) title = self.title;
     if (title.length) self.titleLabel.text = title;
-    NSString *subtitle = self.info[@"subtitle"];
+    NSString *subtitle = [self.info objectForKey:@"subtitle"];
     if (subtitle.length) {
         self.subtitleLabel.text = subtitle;
     } else {
         self.subtitleLabel.text = [self trackCountText];
     }
-    NSString *thumb = self.info[@"thumbnail"];
+    NSString *thumb = [self.info objectForKey:@"thumbnail"];
     if (thumb.length) thumb = [[LTYouTubeClient sharedClient] highResThumbnailURL:thumb];
     [self setArtworkURL:thumb];
     [self updateDownloadState];
@@ -369,9 +371,10 @@
         [self fallbackArtwork];
         return;
     }
-    __weak LTTrackListViewController *weakSelf = self;
+    // Strong capture: the header controller can be popped while the image is
+    // still in flight; an unsafe-unretained self would then be freed memory.
     [[LTYouTubeClient sharedClient] loadImageWithURL:urlString completion:^(UIImage *image) {
-        LTTrackListViewController *strongSelf = weakSelf;
+        LTTrackListViewController *strongSelf = self;
         if (!strongSelf) return;
         if (image) {
             LTLog(@"ALBUM header art APPLIED w=%d h=%d", (int)image.size.width, (int)image.size.height);
@@ -392,9 +395,8 @@
         if (first.thumbnailURL.length) {
             NSString *artURL = [[LTYouTubeClient sharedClient] highResThumbnailURL:first.thumbnailURL];
             LTLog(@"ALBUM fallback loading %@", artURL);
-            __weak LTTrackListViewController *weakSelf = self;
             [[LTYouTubeClient sharedClient] loadImageWithURL:artURL completion:^(UIImage *image) {
-                LTTrackListViewController *strongSelf = weakSelf;
+                LTTrackListViewController *strongSelf = self;
                 LTLog(@"ALBUM fallback completed img=%@", image);
                 if (strongSelf && image) {
                     strongSelf.artworkImageView.image = image;

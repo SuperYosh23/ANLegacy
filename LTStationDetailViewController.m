@@ -1,4 +1,5 @@
 #import "LTStationDetailViewController.h"
+#import "LTTraitCompat.h"
 #import "LTSeedSearchViewController.h"
 #import "LTPlaylistStore.h"
 #import "LTPlayerController.h"
@@ -40,7 +41,7 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     if ([self respondsToSelector:@selector(setEdgesForExtendedLayout:)]) {
-        self.edgesForExtendedLayout = UIRectEdgeNone;
+        [(id)self setValue:[NSNumber numberWithInteger:0] forKey:@"edgesForExtendedLayout"];
     }
     self.title = self.station.name;
     self.view.backgroundColor = [LTTheme background];
@@ -72,7 +73,7 @@
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
-- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+- (void)traitCollectionDidChange:(id)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     self.view.backgroundColor = [LTTheme background];
     self.tableView.backgroundColor = [LTTheme background];
@@ -209,13 +210,14 @@
     }
     
     // Get first seed thumbnail and overlay on station.png
-    LTStationSeed *seed = self.station.seeds[0];
+    LTStationSeed *seed = [self.station.seeds objectAtIndex:0];
     if (seed.thumbnailURL.length) {
-        __weak typeof(self) weakSelf = self;
+        // Strong capture: the detail screen can be popped while the artwork is
+        // still loading, and the completion must not touch a freed controller.
         NSString *artURL = [[LTYouTubeClient sharedClient] highResThumbnailURL:seed.thumbnailURL];
         [[LTYouTubeClient sharedClient] loadImageWithURL:artURL completion:^(UIImage *seedImage) {
             if (!seedImage) {
-                weakSelf.artworkImageView.image = stationBase ?: [LTGraphics musicIcon];
+                self.artworkImageView.image = stationBase ?: [LTGraphics musicIcon];
                 return;
             }
             
@@ -250,7 +252,7 @@
             UIImage *composite = UIGraphicsGetImageFromCurrentImageContext();
             UIGraphicsEndImageContext();
             
-            weakSelf.artworkImageView.image = composite;
+            self.artworkImageView.image = composite;
         }];
     } else {
         self.artworkImageView.image = stationBase ?: [LTGraphics musicIcon];
@@ -295,7 +297,7 @@
     // Resolve browseId from the artist name if it is missing (e.g. stations
     // created before browseId was persisted, or added from a track result).
     if (self.station.seeds.count == 1) {
-        LTStationSeed *seed = self.station.seeds[0];
+        LTStationSeed *seed = [self.station.seeds objectAtIndex:0];
         if ([seed.type isEqualToString:@"artist"] && seed.artist.length) {
             void (^playCatalog)(NSString *) = ^(NSString *resolvedBrowseId) {
                 if (resolvedBrowseId.length) {
@@ -420,7 +422,7 @@
                         __block NSInteger completedRadios = 0;
                         
                         for (NSInteger i = 0; i < songsToUse; i++) {
-                            LTTrack *song = allSongs[i];
+                            LTTrack *song = [allSongs objectAtIndex:(NSUInteger)i];
                             [[LTYouTubeClient sharedClient] fetchRadioForTrack:song completion:^(NSArray *tracks, NSError *error) {
                                 if (tracks.count) {
                                     @synchronized(allRecommendations) {
@@ -459,7 +461,7 @@
                         __block NSInteger completedRadios = 0;
                         
                         for (NSInteger i = 0; i < songsToUse; i++) {
-                            LTTrack *song = tracks[i];
+                            LTTrack *song = [tracks objectAtIndex:(NSUInteger)i];
                             [[LTYouTubeClient sharedClient] fetchRadioForTrack:song completion:^(NSArray *radioTracks, NSError *error) {
                                 if (radioTracks.count) {
                                     @synchronized(allRecommendations) {

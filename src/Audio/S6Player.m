@@ -1,4 +1,5 @@
 ﻿#import "S6Player.h"
+#import <objc/message.h>
 #import "S6PlaybackEngine.h"
 #import "S6Models.h"
 #import "S6SpClient.h"
@@ -63,7 +64,7 @@ static const NSInteger S6MaxSkipsOnError = 5;
         _queue = [NSMutableArray array];
         _order = [NSMutableArray array];
         _orderPos = -1;
-        _loadQueue = dispatch_queue_create("com.samcejko.sixify.load", DISPATCH_QUEUE_CONCURRENT);
+        _loadQueue = dispatch_queue_create("com.samcejko.sixify.load", NULL /* was DISPATCH_QUEUE_CONCURRENT */);
         _engine = [S6PlaybackEngine shared];
         _engine.delegate = self;
         [NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(updateNowPlaying) userInfo:nil repeats:YES];
@@ -96,7 +97,7 @@ static const NSInteger S6MaxSkipsOnError = 5;
 
 static void S6Shuffle(NSMutableArray *a)
 {
-    for (NSUInteger i = a.count; i > 1; i--) [a exchangeObjectAtIndex:i - 1 withObjectAtIndex:arc4random_uniform((u_int32_t)i)];
+    for (NSUInteger i = a.count; i > 1; i--) [a exchangeObjectAtIndex:i - 1 withObjectAtIndex:(arc4random() % (u_int32_t)(i ? i : 1))];
 }
 
 - (void)buildOrderStartingWith:(NSInteger)first
@@ -129,28 +130,28 @@ static void S6Shuffle(NSMutableArray *a)
     self.contextName = name;
     NSInteger start = (NSInteger)MIN(index, tracks.count - 1);
     // (a song that cannot play is passed over)
-    if (![tracks[(NSUInteger)start] playable]) positionMs = 0;
-    while (start < (NSInteger)tracks.count && ![tracks[(NSUInteger)start] playable]) start++;
+    if (![[tracks objectAtIndex:(NSUInteger)start] playable]) positionMs = 0;
+    while (start < (NSInteger)tracks.count && ![[tracks objectAtIndex:(NSUInteger)start] playable]) start++;
     if (start >= (NSInteger)tracks.count) return;
     [self buildOrderStartingWith:start];
     _currentFromQueue = NO;
     _failures = 0;
     _resumeMs = 0;
-    [self loadAndPlay:tracks[(NSUInteger)start] fromMs:positionMs paused:paused];
+    [self loadAndPlay:[tracks objectAtIndex:(NSUInteger)start] fromMs:positionMs paused:paused];
 }
 
-- (NSArray *)contextTracks { return _contextTracks ?: @[]; }
+- (NSArray *)contextTracks { return _contextTracks ?: [NSArray array]; }
 
 - (NSInteger)contextIndex
 {
-    return (_orderPos >= 0 && _orderPos < (NSInteger)_order.count && !_currentFromQueue) ? [_order[(NSUInteger)_orderPos] integerValue] : -1;
+    return (_orderPos >= 0 && _orderPos < (NSInteger)_order.count && !_currentFromQueue) ? [[_order objectAtIndex:(NSUInteger)_orderPos] integerValue] : -1;
 }
 
 - (NSArray *)previousTracks:(NSUInteger)max
 {
     NSMutableArray *out = [NSMutableArray array];
     for (NSInteger p = MAX(0, _orderPos - (NSInteger)max); p < _orderPos && p < (NSInteger)_order.count; p++) {
-        [out addObject:_contextTracks[[_order[(NSUInteger)p] unsignedIntegerValue]]];
+        [out addObject:[_contextTracks objectAtIndex:[[_order objectAtIndex:(NSUInteger)p] unsignedIntegerValue]]];
     }
     return out;
 }
@@ -158,7 +159,7 @@ static void S6Shuffle(NSMutableArray *a)
 - (void)replaceQueue:(NSArray *)tracks
 {
     [self.queue removeAllObjects];
-    [self.queue addObjectsFromArray:tracks ?: @[]];
+    [self.queue addObjectsFromArray:tracks ?: [NSArray array]];
     [self dropPrepared];
     [self changed];
 }
@@ -167,7 +168,7 @@ static void S6Shuffle(NSMutableArray *a)
 {
     if (!tracks.count) return;
     self.shuffle = YES;
-    [self playTracks:tracks startingAt:arc4random_uniform((u_int32_t)tracks.count) contextURI:uri contextName:name];
+    [self playTracks:tracks startingAt:(arc4random() % (u_int32_t)(tracks.count ? tracks.count : 1)) contextURI:uri contextName:name];
 }
 
 - (void)setShuffle:(BOOL)shuffle
@@ -175,7 +176,7 @@ static void S6Shuffle(NSMutableArray *a)
     if (_shuffle == shuffle) return;
     _shuffle = shuffle;
     // the order changes, the current song stays where it is
-    NSInteger current = (_orderPos >= 0 && _orderPos < (NSInteger)_order.count) ? [_order[(NSUInteger)_orderPos] integerValue] : -1;
+    NSInteger current = (_orderPos >= 0 && _orderPos < (NSInteger)_order.count) ? [[_order objectAtIndex:(NSUInteger)_orderPos] integerValue] : -1;
     [self buildOrderStartingWith:current];
     [self dropPrepared];
     [self changed];
@@ -222,7 +223,7 @@ static void S6Shuffle(NSMutableArray *a)
 {
     NSMutableArray *out = [NSMutableArray array];
     for (NSInteger p = _orderPos + 1; p < (NSInteger)_order.count && out.count < max; p++) {
-        [out addObject:_contextTracks[[_order[(NSUInteger)p] unsignedIntegerValue]]];
+        [out addObject:[_contextTracks objectAtIndex:[[_order objectAtIndex:(NSUInteger)p] unsignedIntegerValue]]];
     }
     return out;
 }
@@ -230,16 +231,16 @@ static void S6Shuffle(NSMutableArray *a)
 // What comes after the current song, without moving there: (track, from queue?, order position)
 - (S6Track *)peekNext:(BOOL *)fromQueue position:(NSInteger *)position
 {
-    if (self.queue.count) { *fromQueue = YES; *position = _orderPos; return self.queue[0]; }
+    if (self.queue.count) { *fromQueue = YES; *position = _orderPos; return [self.queue objectAtIndex:0]; }
     *fromQueue = NO;
     if (self.repeat == S6RepeatOne && self.currentTrack) { *position = _orderPos; return self.currentTrack; }
     for (NSInteger p = _orderPos + 1; p < (NSInteger)_order.count; p++) {
-        S6Track *t = _contextTracks[[_order[(NSUInteger)p] unsignedIntegerValue]];
+        S6Track *t = [_contextTracks objectAtIndex:[[_order objectAtIndex:(NSUInteger)p] unsignedIntegerValue]];
         if (t.playable) { *position = p; return t; }
     }
     if (self.repeat == S6RepeatAll && _order.count) {
         for (NSInteger p = 0; p < (NSInteger)_order.count; p++) {
-            S6Track *t = _contextTracks[[_order[(NSUInteger)p] unsignedIntegerValue]];
+            S6Track *t = [_contextTracks objectAtIndex:[[_order objectAtIndex:(NSUInteger)p] unsignedIntegerValue]];
             if (t.playable) { *position = p; return t; }
         }
     }
@@ -351,7 +352,7 @@ static void S6Shuffle(NSMutableArray *a)
 // The queue position follows a song that started by itself (gapless)
 - (void)moveToTrack:(S6Track *)track
 {
-    if (self.queue.count && self.queue[0] == track) {
+    if (self.queue.count && [self.queue objectAtIndex:0] == track) {
         [self.queue removeObjectAtIndex:0];
         _currentFromQueue = YES;
         return;
@@ -359,10 +360,10 @@ static void S6Shuffle(NSMutableArray *a)
     _currentFromQueue = NO;
     if (self.repeat == S6RepeatOne) return;
     for (NSInteger p = _orderPos + 1; p < (NSInteger)_order.count; p++) {
-        if (_contextTracks[[_order[(NSUInteger)p] unsignedIntegerValue]] == track) { _orderPos = p; return; }
+        if ([_contextTracks objectAtIndex:[[_order objectAtIndex:(NSUInteger)p] unsignedIntegerValue]] == track) { _orderPos = p; return; }
     }
     for (NSInteger p = 0; p < (NSInteger)_order.count; p++) {
-        if (_contextTracks[[_order[(NSUInteger)p] unsignedIntegerValue]] == track) { _orderPos = p; return; }
+        if ([_contextTracks objectAtIndex:[[_order objectAtIndex:(NSUInteger)p] unsignedIntegerValue]] == track) { _orderPos = p; return; }
     }
 }
 
@@ -373,14 +374,14 @@ static void S6Shuffle(NSMutableArray *a)
         return;
     }
     if (self.queue.count) {
-        S6Track *t = self.queue[0];
+        S6Track *t = [self.queue objectAtIndex:0];
         [self.queue removeObjectAtIndex:0];
         _currentFromQueue = YES;
         [self loadAndPlay:t];
         return;
     }
     for (NSInteger p = _orderPos + 1; p < (NSInteger)_order.count; p++) {
-        S6Track *t = _contextTracks[[_order[(NSUInteger)p] unsignedIntegerValue]];
+        S6Track *t = [_contextTracks objectAtIndex:[[_order objectAtIndex:(NSUInteger)p] unsignedIntegerValue]];
         if (!t.playable) continue;
         _orderPos = p;
         _currentFromQueue = NO;
@@ -461,7 +462,7 @@ static void S6Shuffle(NSMutableArray *a)
         return;
     }
     for (NSInteger p = _orderPos - 1; p >= 0; p--) {
-        S6Track *t = _contextTracks[[_order[(NSUInteger)p] unsignedIntegerValue]];
+        S6Track *t = [_contextTracks objectAtIndex:[[_order objectAtIndex:(NSUInteger)p] unsignedIntegerValue]];
         if (!t.playable) continue;
         _orderPos = p;
         self.playing = YES;
@@ -496,16 +497,17 @@ static void S6Shuffle(NSMutableArray *a)
 
 - (void)updateNowPlaying
 {
+    if (!NSClassFromString(@"MPNowPlayingInfoCenter")) return;
     S6Track *t = self.currentTrack;
     if (!t) {
-        [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = nil;
+        if (NSClassFromString(@"MPNowPlayingInfoCenter")) if (NSClassFromString(@"MPNowPlayingInfoCenter")) { Class _c=NSClassFromString(@"MPNowPlayingInfoCenter"); id _ctr=((id(*)(id,SEL))objc_msgSend)(_c,@selector(defaultCenter)); [_ctr setValue:nil forKey:@"nowPlayingInfo"]; }
         return;
     }
     NSString *art = [t imageURLForSize:300];
     if (art.length && ![art isEqualToString:_artworkURL]) {
         _artworkURL = art;
         _artwork = nil;
-        __weak S6Player *weakSelf = self;
+        __unsafe_unretained S6Player *weakSelf = self;
         _artworkToken = [[S6ImageLoader shared] loadImage:art maxPixels:600 completion:^(UIImage *image) {
             S6Player *me = weakSelf;
             if (!me || ![me->_artworkURL isEqualToString:art]) return;
@@ -514,14 +516,14 @@ static void S6Shuffle(NSMutableArray *a)
         }];
     }
     NSMutableDictionary *info = [NSMutableDictionary dictionary];
-    info[MPMediaItemPropertyTitle] = t.name ?: @"";
-    info[MPMediaItemPropertyArtist] = [t artistNames] ?: @"";
-    if (t.album.name.length) info[MPMediaItemPropertyAlbumTitle] = t.album.name;
-    info[MPMediaItemPropertyPlaybackDuration] = @((double)self.durationMs / 1000.0);
-    info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = @((double)self.positionMs / 1000.0);
-    info[MPNowPlayingInfoPropertyPlaybackRate] = @(self.playing && !self.buffering ? 1.0 : 0.0);
-    if (_artwork) info[MPMediaItemPropertyArtwork] = [[MPMediaItemArtwork alloc] initWithImage:_artwork];
-    [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = info;
+    [info setObject:(t.name ?: @"") forKey:MPMediaItemPropertyTitle];
+    [info setObject:([t artistNames] ?: @"") forKey:MPMediaItemPropertyArtist];
+    if (t.album.name.length) [info setObject:t.album.name forKey:MPMediaItemPropertyAlbumTitle];
+    [info setObject:@((double)self.durationMs / 1000.0) forKey:MPMediaItemPropertyPlaybackDuration];
+    [info setObject:@((double)self.positionMs / 1000.0) forKey:@"MPNowPlayingInfoPropertyElapsedPlaybackTime"];
+    [info setObject:@(self.playing && !self.buffering ? 1.0 : 0.0) forKey:@"MPNowPlayingInfoPropertyPlaybackRate"];
+    if (_artwork && NSClassFromString(@"MPMediaItemArtwork")) [info setObject:((id(*)(id,SEL,id))objc_msgSend)([NSClassFromString(@"MPMediaItemArtwork") alloc], @selector(initWithImage:), _artwork) forKey:MPMediaItemPropertyArtwork];
+    if (NSClassFromString(@"MPNowPlayingInfoCenter")) if (NSClassFromString(@"MPNowPlayingInfoCenter")) { Class _c=NSClassFromString(@"MPNowPlayingInfoCenter"); id _ctr=((id(*)(id,SEL))objc_msgSend)(_c,@selector(defaultCenter)); [_ctr setValue:info forKey:@"nowPlayingInfo"]; }
 }
 
 - (void)saveWhilePlaying { if (self.playing && _engine.currentItem) [self saveState]; }
@@ -554,7 +556,7 @@ static void S6Shuffle(NSMutableArray *a)
 - (void)moveQueueItemFrom:(NSUInteger)from to:(NSUInteger)to
 {
     if (from >= self.queue.count || to >= self.queue.count || from == to) return;
-    id t = self.queue[from];
+    id t = [self.queue objectAtIndex:from];
     [self.queue removeObjectAtIndex:from];
     [self.queue insertObject:t atIndex:to];
     [self dropPrepared];
@@ -565,7 +567,7 @@ static void S6Shuffle(NSMutableArray *a)
 {
     NSInteger a = _orderPos + 1 + (NSInteger)from, b = _orderPos + 1 + (NSInteger)to;
     if (a < 0 || b < 0 || a >= (NSInteger)_order.count || b >= (NSInteger)_order.count || a == b) return;
-    id x = _order[(NSUInteger)a];
+    id x = [_order objectAtIndex:(NSUInteger)a];
     [_order removeObjectAtIndex:(NSUInteger)a];
     [_order insertObject:x atIndex:(NSUInteger)b];
     [self dropPrepared];
@@ -585,7 +587,7 @@ static void S6Shuffle(NSMutableArray *a)
 
 + (NSString *)statePath
 {
-    NSString *base = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES) firstObject];
+    NSString *base = ({ NSArray *_p=NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES); _p.count?[_p objectAtIndex:0]:nil; });
     NSString *dir = [base stringByAppendingPathComponent:@"Sixify"];
     [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
     return [dir stringByAppendingPathComponent:@"queue.json"];
@@ -612,13 +614,13 @@ static NSArray *S6JSONTracks(NSArray *tracks)
 {
     S6Track *current = self.currentTrack;
     if (!current) { [[NSFileManager defaultManager] removeItemAtPath:[S6Player statePath] error:NULL]; return; }
-    NSArray *context = _contextTracks ?: @[];
-    NSArray *order = _order ?: @[];
+    NSArray *context = _contextTracks ?: [NSArray array];
+    NSArray *order = _order ?: [NSArray array];
     NSInteger pos = _orderPos;
     if (context.count > 1500) {
         // (a huge context: the song and what follows in play order are enough)
         NSMutableArray *window = [NSMutableArray array];
-        for (NSInteger p = MAX(0, pos); p < (NSInteger)order.count && window.count < 500; p++) [window addObject:context[[order[(NSUInteger)p] unsignedIntegerValue]]];
+        for (NSInteger p = MAX(0, pos); p < (NSInteger)order.count && window.count < 500; p++) [window addObject:[context objectAtIndex:[[order objectAtIndex:(NSUInteger)p] unsignedIntegerValue]]];
         context = window;
         NSMutableArray *o = [NSMutableArray array];
         for (NSUInteger i = 0; i < window.count; i++) [o addObject:@(i)];
@@ -627,7 +629,7 @@ static NSArray *S6JSONTracks(NSArray *tracks)
     }
     NSInteger position = _engine.currentItem ? self.positionMs : _resumeMs;
     NSDictionary *state = @{ @"context": S6JSONTracks(context), @"order": [order copy], @"pos": @(pos), @"queue": S6JSONTracks(self.queue),
-                             @"current": [current toJSON] ?: @{}, @"fromQueue": @(_currentFromQueue), @"ms": @(position),
+                             @"current": [current toJSON] ?: [NSDictionary dictionary], @"fromQueue": @(_currentFromQueue), @"ms": @(position),
                              @"uri": self.contextURI ?: @"", @"name": self.contextName ?: @"", @"shuffle": @(self.shuffle), @"repeat": @(self.repeat) };
     NSString *path = [S6Player statePath];
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
@@ -639,29 +641,29 @@ static NSArray *S6JSONTracks(NSArray *tracks)
 {
     if (self.currentTrack) return;   // (something plays already, handed over by Spotify Connect say)
     NSDictionary *s = S6Dict([S6Utils JSONObjectFromData:[NSData dataWithContentsOfFile:[S6Player statePath]]]);
-    S6Track *current = [S6Track trackFromJSON:S6Dict(s[@"current"])];
+    S6Track *current = [S6Track trackFromJSON:S6Dict([s objectForKey:@"current"])];
     if (!current) return;
     NSMutableArray *context = [NSMutableArray array];
-    for (id j in S6Arr(s[@"context"]) ?: @[]) { S6Track *t = [S6Track trackFromJSON:S6Dict(j)]; if (t) [context addObject:t]; }
+    for (id j in S6Arr([s objectForKey:@"context"]) ?: [NSArray array]) { S6Track *t = [S6Track trackFromJSON:S6Dict(j)]; if (t) [context addObject:t]; }
     NSMutableArray *order = [NSMutableArray array];
-    for (id n in S6Arr(s[@"order"]) ?: @[]) if ([n integerValue] >= 0 && [n unsignedIntegerValue] < context.count) [order addObject:@([n unsignedIntegerValue])];
+    for (id n in S6Arr([s objectForKey:@"order"]) ?: [NSArray array]) if ([n integerValue] >= 0 && [n unsignedIntegerValue] < context.count) [order addObject:@([n unsignedIntegerValue])];
     if (order.count != context.count) { [order removeAllObjects]; for (NSUInteger i = 0; i < context.count; i++) [order addObject:@(i)]; }
     _contextTracks = context;
     _order = order;
-    _orderPos = MIN((NSInteger)order.count - 1, S6Int(s[@"pos"]));
+    _orderPos = MIN((NSInteger)order.count - 1, S6Int([s objectForKey:@"pos"]));
     // (the current song is the same object as its place in the context, so the list shows it as playing)
-    if (_orderPos >= 0 && !S6Bool(s[@"fromQueue"])) {
-        S6Track *atPos = context[[order[(NSUInteger)_orderPos] unsignedIntegerValue]];
+    if (_orderPos >= 0 && !S6Bool([s objectForKey:@"fromQueue"])) {
+        S6Track *atPos = [context objectAtIndex:[[order objectAtIndex:(NSUInteger)_orderPos] unsignedIntegerValue]];
         if ([atPos.uri isEqualToString:current.uri]) current = atPos;
     }
-    for (id j in S6Arr(s[@"queue"]) ?: @[]) { S6Track *t = [S6Track trackFromJSON:S6Dict(j)]; if (t) [self.queue addObject:t]; }
-    _currentFromQueue = S6Bool(s[@"fromQueue"]);
-    _shuffle = S6Bool(s[@"shuffle"]);
-    _repeat = (S6RepeatMode)S6Int(s[@"repeat"]);
-    self.contextURI = S6Str(s[@"uri"]);
-    self.contextName = S6Str(s[@"name"]);
+    for (id j in S6Arr([s objectForKey:@"queue"]) ?: [NSArray array]) { S6Track *t = [S6Track trackFromJSON:S6Dict(j)]; if (t) [self.queue addObject:t]; }
+    _currentFromQueue = S6Bool([s objectForKey:@"fromQueue"]);
+    _shuffle = S6Bool([s objectForKey:@"shuffle"]);
+    _repeat = (S6RepeatMode)S6Int([s objectForKey:@"repeat"]);
+    self.contextURI = S6Str([s objectForKey:@"uri"]);
+    self.contextName = S6Str([s objectForKey:@"name"]);
     self.currentTrack = current;
-    _resumeMs = S6Int(s[@"ms"]);
+    _resumeMs = S6Int([s objectForKey:@"ms"]);
     self.playing = NO;
     S6Log(@"restored %@ at %.0f s, %lu songs around it", current.name, _resumeMs / 1000.0, (unsigned long)context.count);
     [[NSNotificationCenter defaultCenter] postNotificationName:S6PlayerDidChangeNotification object:self];

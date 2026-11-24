@@ -1,4 +1,5 @@
 #import "LTSpotifyImportViewController.h"
+#import "S6JSON.h"
 #import "LTPlaylistStore.h"
 #import "LTYouTubeClient.h"
 #import "LTModel.h"
@@ -149,13 +150,13 @@ static NSString *const kSpotifyRefreshKey = @"LTSpotifyRefreshToken";
                                   status:&st];
         dispatch_async(dispatch_get_main_queue(), ^{
             if (run != self.runId || self.cancelled) return;
-            if (![j[@"device_code"] length] || ![j[@"user_code"] length]) {
+            if (![[j objectForKey:@"device_code"] length] || ![[j objectForKey:@"user_code"] length]) {
                 self.startBtn.hidden = NO;
-                self.statusLabel.text = [NSString stringWithFormat:@"❌ %@", j[@"error_description"] ?: (st ? [NSString stringWithFormat:@"HTTP %d", st] : @"No connection to Spotify")];
+                self.statusLabel.text = [NSString stringWithFormat:@"❌ %@", [j objectForKey:@"error_description"] ?: (st ? [NSString stringWithFormat:@"HTTP %d", st] : @"No connection to Spotify")];
                 return;
             }
             self.deviceInfo = j;
-            self.codeLabel.text = j[@"user_code"];
+            self.codeLabel.text = [j objectForKey:@"user_code"];
             self.statusLabel.text = @"Waiting for confirmation …";
             [UIApplication sharedApplication].idleTimerDisabled = YES;
             [self pollDevice:run];
@@ -165,9 +166,9 @@ static NSString *const kSpotifyRefreshKey = @"LTSpotifyRefreshToken";
 
 - (void)pollDevice:(NSUInteger)run {
     NSDictionary *info = self.deviceInfo;
-    NSString *code = info[@"device_code"];
-    __block double interval = MAX([info[@"interval"] doubleValue], 2.0);
-    double deadline = [NSDate timeIntervalSinceReferenceDate] + MAX([info[@"expires_in"] doubleValue], 60.0);
+    NSString *code = [info objectForKey:@"device_code"];
+    __block double interval = MAX([[info objectForKey:@"interval"] doubleValue], 2.0);
+    double deadline = [NSDate timeIntervalSinceReferenceDate] + MAX([[info objectForKey:@"expires_in"] doubleValue], 60.0);
 
     dispatch_async(dispatch_get_global_queue(0, 0), ^{
         NSString *token = nil, *err = nil;
@@ -179,8 +180,8 @@ static NSString *const kSpotifyRefreshKey = @"LTSpotifyRefreshToken";
             NSDictionary *j = [self formPost:@"/api/token"
                                         body:[NSString stringWithFormat:@"grant_type=urn%%3Aietf%%3Aparams%%3Aoauth%%3Agrant-type%%3Adevice_code&device_code=%@&client_id=%@", code, kDeviceClientID]
                                       status:&st];
-            NSString *at = j[@"access_token"];
-            NSString *e = j[@"error"];
+            NSString *at = [j objectForKey:@"access_token"];
+            NSString *e = [j objectForKey:@"error"];
             if (at.length) {
                 token = at;
                 dispatch_async(dispatch_get_main_queue(), ^{
@@ -202,7 +203,7 @@ static NSString *const kSpotifyRefreshKey = @"LTSpotifyRefreshToken";
             } else if ([e isEqualToString:@"expired_token"]) {
                 err = @"Code expired – please start again";
             } else {
-                err = j[@"error_description"] ?: [NSString stringWithFormat:@"HTTP %d", st];
+                err = [j objectForKey:@"error_description"] ?: [NSString stringWithFormat:@"HTTP %d", st];
             }
         }
         if (err && ![err isEqualToString:@"cancelled"]) {
@@ -228,7 +229,7 @@ static NSString *const kSpotifyRefreshKey = @"LTSpotifyRefreshToken";
     NSData *data = [NSURLConnection sendSynchronousRequest:req returningResponse:&resp error:&err];
     if (status) *status = (int)[resp statusCode];
     if (!data) return nil;
-    return [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    return [S6JSON objectWithData:data error:nil];
 }
 
 #pragma mark - Fetch playlists (Web API)
@@ -350,7 +351,7 @@ static NSString *const kSpotifyRefreshKey = @"LTSpotifyRefreshToken";
             if (![t isKindOfClass:[S6Track class]]) continue;
             if (t.isEpisode) continue;
             NSString *title = t.name;
-            NSString *artist = t.artists.count ? [(S6Artist *)t.artists[0] name] : nil;
+            NSString *artist = t.artists.count ? [(S6Artist *)[t.artists objectAtIndex:0] name] : nil;
             if (title.length) [self.spotifyTrackQueue addObject:@{@"title": title, @"artist": artist ?: @"", @"duration": @(t.durationMs)}];
         }
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -401,7 +402,7 @@ static NSString *const kSpotifyRefreshKey = @"LTSpotifyRefreshToken";
         }
         if (candidates.count) {
             self.choiceTracks = candidates;
-            __weak typeof(self) weakSelf = self;
+            __unsafe_unretained typeof(self) weakSelf = self;
             self.trackChosenBlock = ^(LTTrack *chosen) {
                 if (chosen && chosen.videoId.length) {
                     [[LTPlaylistStore sharedStore] addTrack:chosen toPlaylist:weakSelf.importPlaylist];
@@ -421,7 +422,7 @@ static NSString *const kSpotifyRefreshKey = @"LTSpotifyRefreshToken";
     NSUInteger limit = self.choiceTracks.count > 8 ? 8 : self.choiceTracks.count;
     NSMutableArray *btnTitles = [NSMutableArray array];
     for (NSUInteger i = 0; i < limit; i++) {
-        LTTrack *t = self.choiceTracks[i];
+        LTTrack *t = [self.choiceTracks objectAtIndex:(NSUInteger)i];
         [btnTitles addObject:t.title ?: @"Unknown"];
     }
     [btnTitles addObject:@"Skip"];
@@ -441,7 +442,7 @@ static NSString *const kSpotifyRefreshKey = @"LTSpotifyRefreshToken";
             return;
         }
         if (buttonIndex >= 0 && buttonIndex < (NSInteger)self.choiceTracks.count) {
-            LTTrack *t = self.choiceTracks[buttonIndex];
+            LTTrack *t = [self.choiceTracks objectAtIndex:(NSUInteger)buttonIndex];
             if (self.trackChosenBlock) self.trackChosenBlock(t);
             return;
         }

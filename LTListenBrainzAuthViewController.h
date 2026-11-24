@@ -1,5 +1,5 @@
 #import <UIKit/UIKit.h>
 
-@interface LTLastFmAuthViewController : UIViewController
+@interface LTListenBrainzAuthViewController : UIViewController
 - (instancetype)initWithAuthURL:(NSURL *)url token:(NSString *)token;
 @end

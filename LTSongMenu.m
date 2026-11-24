@@ -3,11 +3,12 @@
 #import "LTPlaylistPicker.h"
 #import "LTPlayerController.h"
 #import "LTModel.h"
+#import "LTTransitionSettings.h"
 
 #define kLTSongMenuSheetTag 9001
 
 @interface LTSongMenu ()
-@property (nonatomic, weak) UIViewController *presentingController;
+@property (nonatomic, unsafe_unretained) UIViewController *presentingController;
 @property (nonatomic, strong) LTTrack *pendingTrack;
 @end
 
@@ -27,7 +28,7 @@
 }
 
 - (void)showPlaylistPickerForTrack:(LTTrack *)track {
-    __weak LTSongMenu *weakSelf = self;
+    __unsafe_unretained LTSongMenu *weakSelf = self;
     [LTPlaylistPicker presentFromViewController:self.presentingController
                                      panelTitle:track.title
                                       onPicked:^(LTLocalPlaylist *playlist) {
@@ -97,7 +98,7 @@
     label.clipsToBounds = YES;
     label.text = text;
     [vc.view addSubview:label];
-    [UIView animateWithDuration:1.4 delay:1.0 options:UIViewAnimationOptionCurveEaseIn
+    [LTTransitionSettings animateWithDuration:1.4 delay:1.0 options:UIViewAnimationOptionCurveEaseIn
                      animations:^{ label.alpha = 0.0f; }
                      completion:^(BOOL finished) { [label removeFromSuperview]; }];
 }

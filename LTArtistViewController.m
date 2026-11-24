@@ -1,4 +1,5 @@
 #import "LTArtistViewController.h"
+#import "LTTraitCompat.h"
 #import "LTCardControls.h"
 #import "LTYouTubeClient.h"
 #import "LTModel.h"
@@ -46,7 +47,7 @@ static NSString *LTFormatCountForDisplay(long long n) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     if ([self respondsToSelector:@selector(setEdgesForExtendedLayout:)]) {
-        self.edgesForExtendedLayout = UIRectEdgeNone;
+        [(id)self setValue:[NSNumber numberWithInteger:0] forKey:@"edgesForExtendedLayout"];
     }
     self.view.backgroundColor = [LTTheme groupedBackground];
 
@@ -58,7 +59,7 @@ static NSString *LTFormatCountForDisplay(long long n) {
     [self.view addSubview:self.tableView];
 
     self.headerView = [[LTHeaderView alloc] initWithWidth:self.view.bounds.size.width];
-    __weak LTArtistViewController *weakSelf = self;
+    __unsafe_unretained LTArtistViewController *weakSelf = self;
     self.headerView.onAction = ^(BOOL shuffled) {
         [weakSelf playAllShuffled:shuffled];
     };
@@ -126,7 +127,7 @@ static NSString *LTFormatCountForDisplay(long long n) {
     [(LTTabBarController *)self.tabBarController showNowPlaying];
 }
 
-- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+- (void)traitCollectionDidChange:(id)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     self.view.backgroundColor = [LTTheme groupedBackground];
     self.tableView.backgroundColor = [LTTheme groupedBackground];
@@ -134,7 +135,7 @@ static NSString *LTFormatCountForDisplay(long long n) {
 }
 
 - (void)loadContent {
-    __weak LTArtistViewController *weakSelf = self;
+    __unsafe_unretained LTArtistViewController *weakSelf = self;
     __block BOOL avatarApplied = NO;
     [[LTYouTubeClient sharedClient] browseArtist:self.browseId
                                      completion:^(NSDictionary *info, NSArray *topSongs, NSArray *allSongs, NSArray *albums, NSError *error) {
@@ -158,9 +159,9 @@ static NSString *LTFormatCountForDisplay(long long n) {
         strongSelf.albums = albums;
         [strongSelf updateHeaderActions];
         [strongSelf.tableView reloadData];
-        if (info[@"title"]) strongSelf.headerView.titleLabel.text = info[@"title"];
-        if (info[@"subtitle"]) strongSelf.headerView.subtitleLabel.text = info[@"subtitle"];
-        if (!avatarApplied) [strongSelf.headerView setArtworkURL:info[@"thumbnail"]];
+        if ([info objectForKey:@"title"]) strongSelf.headerView.titleLabel.text = [info objectForKey:@"title"];
+        if ([info objectForKey:@"subtitle"]) strongSelf.headerView.subtitleLabel.text = [info objectForKey:@"subtitle"];
+        if (!avatarApplied) [strongSelf.headerView setArtworkURL:[info objectForKey:@"thumbnail"]];
     }
     avatarURL:^(NSString *avatarURL) {
         LTArtistViewController *strongSelf = weakSelf;
@@ -202,7 +203,7 @@ static NSString *LTFormatCountForDisplay(long long n) {
     label.backgroundColor = [UIColor clearColor];
     [header addSubview:label];
 
-    UIButton *showAll = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIButton *showAll = [UIButton buttonWithType:UIButtonTypeRoundedRect];
     showAll.frame = CGRectMake(tableView.bounds.size.width - 96, 0, 80, 32);
     [showAll setTitle:@"Show All" forState:UIControlStateNormal];
     showAll.titleLabel.font = [UIFont boldSystemFontOfSize:13];

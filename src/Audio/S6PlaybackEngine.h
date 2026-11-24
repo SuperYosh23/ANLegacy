@@ -27,7 +27,7 @@
 @interface S6PlaybackEngine : NSObject
 
 + (instancetype)shared;
-@property (nonatomic, weak) id<S6PlaybackEngineDelegate> delegate;
+@property (nonatomic, unsafe_unretained) id<S6PlaybackEngineDelegate> delegate;
 
 - (void)playItem:(S6PlaybackItem *)item fromMs:(NSInteger)startMs paused:(BOOL)paused;   // replaces whatever played
 - (void)queueNextItem:(S6PlaybackItem *)item;            // follows without a gap

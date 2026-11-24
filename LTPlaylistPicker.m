@@ -22,6 +22,7 @@ static LTPlaylistPicker *activePicker = nil;
                        block:(void (^)(void))block;
 @end
 
+#import <QuartzCore/QuartzCore.h>
 @implementation LTPlaylistPicker
 
 + (void)presentFromViewController:(UIViewController *)viewController
@@ -30,19 +31,29 @@ static LTPlaylistPicker *activePicker = nil;
                      onCreateNew:(void (^)(NSString *name))createNew {
     if (activePicker) return;
     LTPlaylistPicker *picker = [[LTPlaylistPicker alloc] init];
+    // Keep the picker alive for the whole panel lifetime. On iOS 5+ the parent
+    // controller also retains it, but on iOS 4 there is no containment, so the
+    // static is the only owner and without it the row buttons target a freed
+    // object.
+    activePicker = picker;
     picker.onPicked = picked;
     picker.onCreateNew = createNew;
 
     UIViewController *host = viewController;
     while (host.parentViewController) host = host.parentViewController;
-    [host addChildViewController:picker];
+    // UIViewController containment is iOS 5+. On iOS 4 the picker only needs to
+    // be a view subview: adding the view still loads it and sends its lifecycle
+    // callbacks, so skip the containment calls the old runtime does not have.
+    BOOL canContain = [host respondsToSelector:@selector(addChildViewController:)]
+        && [picker respondsToSelector:@selector(didMoveToParentViewController:)];
+    if (canContain) [host addChildViewController:picker];
     [host.view addSubview:picker.view];
-    [picker didMoveToParentViewController:host];
+    if (canContain) [picker didMoveToParentViewController:host];
 
     picker.view.frame = host.view.bounds;
     [picker buildPanelWithTitle:panelTitle];
     picker.view.alpha = 0.0f;
-    [UIView animateWithDuration:[LTTransitionSettings durationFor:0.18] animations:^{ picker.view.alpha = 1.0f; }];
+    [LTTransitionSettings animateWithDuration:0.18f animations:^{ picker.view.alpha = 1.0f; }];
 }
 
 - (void)buildPanelWithTitle:(NSString *)title {
@@ -103,7 +114,7 @@ static LTPlaylistPicker *activePicker = nil;
     [self.panelView addSubview:self.rowsView];
 
     CGFloat y = 0;
-    __weak LTPlaylistPicker *weakSelf = self;
+    __unsafe_unretained LTPlaylistPicker *weakSelf = self;
     y = [self addRowWithTitle:@"New Playlist"
                     subtitle:@"Create a new one"
                        accent:YES
@@ -248,7 +259,7 @@ static LTPlaylistPicker *activePicker = nil;
 }
 
 - (void)rowTouchUp:(UIButton *)sender {
-    [UIView animateWithDuration:[LTTransitionSettings durationFor:0.12] animations:^{ sender.backgroundColor = [UIColor clearColor]; }];
+    [LTTransitionSettings animateWithDuration:0.12f animations:^{ sender.backgroundColor = [UIColor clearColor]; }];
 }
 
 - (void)rowTapped:(UIButton *)sender {
@@ -257,11 +268,13 @@ static LTPlaylistPicker *activePicker = nil;
 }
 
 - (void)dismiss {
-    [UIView animateWithDuration:[LTTransitionSettings durationFor:0.15] animations:^{ self.view.alpha = 0.0f; }
+    [LTTransitionSettings animateWithDuration:0.15f animations:^{ self.view.alpha = 0.0f; }
                      completion:^(BOOL finished) {
-        [self willMoveToParentViewController:nil];
+        BOOL contained = [self respondsToSelector:@selector(willMoveToParentViewController:)]
+            && [self respondsToSelector:@selector(removeFromParentViewController)];
+        if (contained) [self willMoveToParentViewController:nil];
         [self.view removeFromSuperview];
-        [self removeFromParentViewController];
+        if (contained) [self removeFromParentViewController];
         activePicker = nil;
     }];
 }

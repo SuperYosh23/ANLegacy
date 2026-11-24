@@ -16,6 +16,33 @@ static UIImage *LTNavFlatImage(CGSize size, UIColor *color) {
 
 @implementation LTCardNavBar
 
++ (void)applyModernStyleToNavigationBar:(UINavigationBar *)bar {
+    if (!bar || ![LTTheme isModern]) return;
+
+    // Material 3's top app bar is a flat surface with a hairline instead of a
+    // shadow, and its title in the on-surface colour. The native bar blurs what
+    // is behind it, drops a shadow, and draws its title in the system's own
+    // typography, none of which can be recoloured.
+    bar.translucent = NO;
+    [LTTheme setBarTintColor:[LTTheme background] onBar:bar];
+    [LTTheme setTintColor:[LTTheme accent] onView:bar];
+
+    if ([bar respondsToSelector:@selector(setBackgroundImage:forBarMetrics:)]) {
+        [bar setBackgroundImage:LTNavFlatImage(CGSizeMake(320.0f, 44.0f), [LTTheme background])
+                   forBarMetrics:UIBarMetricsDefault];
+    }
+    if ([bar respondsToSelector:@selector(setShadowImage:)]) {
+        [bar setShadowImage:LTNavFlatImage(CGSizeMake(1.0f, 1.0f), [LTTheme separator])];
+    }
+
+    if ([bar respondsToSelector:@selector(setTitleTextAttributes:)]) {
+        [bar setTitleTextAttributes:@{
+            NSForegroundColorAttributeName: [LTTheme text],
+            NSFontAttributeName: [UIFont systemFontOfSize:17.0f],
+        }];
+    }
+}
+
 - (id)initWithFrame:(CGRect)frame {
     self = (self = [super initWithFrame:frame]) ? self : nil;
     if (self) [self lt_applyModernStyle];
@@ -23,24 +50,7 @@ static UIImage *LTNavFlatImage(CGSize size, UIColor *color) {
 }
 
 - (void)lt_applyModernStyle {
-    if (![LTTheme isModern]) return;
-
-    // Material 3's top app bar is a flat surface with a hairline instead of a
-    // shadow, and its title in the on-surface colour. The native bar blurs what
-    // is behind it, drops a shadow, and draws its title in the system's own
-    // typography, none of which can be recoloured.
-    self.translucent = NO;
-    [LTTheme setBarTintColor:[LTTheme background] onBar:self];
-    [LTTheme setTintColor:[LTTheme accent] onView:self];
-
-    [self setBackgroundImage:LTNavFlatImage(CGSizeMake(320.0f, 44.0f), [LTTheme background])
-                forBarMetrics:UIBarMetricsDefault];
-    [self setShadowImage:LTNavFlatImage(CGSizeMake(1.0f, 1.0f), [LTTheme separator])];
-
-    [self setTitleTextAttributes:@{
-        NSForegroundColorAttributeName: [LTTheme text],
-        NSFontAttributeName: [UIFont systemFontOfSize:17.0f],
-    }];
+    [LTCardNavBar applyModernStyleToNavigationBar:self];
 }
 
 - (void)layoutSubviews {

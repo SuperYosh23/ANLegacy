@@ -1,5 +1,7 @@
 #import "LTPlaylistStore.h"
+#import "S6JSON.h"
 #import "LTYouTubeClient.h"
+#import "S6HTTPRequest.h"
 #import "LTLog.h"
 // For LTDataDirectory(), the root of all app storage.
 #import "LTFilePaths.h"
@@ -8,6 +10,15 @@
 // Per-cell marker of which playlist a row is showing, so a late artwork reply
 // for one row cannot be written onto another. See +providePlaylistArtwork:.
 static const void *kLTPlaylistArtTokenKey = &kLTPlaylistArtTokenKey;
+
+// iOS 6+ only has NSUUID; CoreFoundation's CFUUID works all the way back to
+// iOS 2.0, so use it unconditionally for identifiers (stations, sync device).
+static NSString *LTGenerateUUIDString(void) {
+    CFUUIDRef uuid = CFUUIDCreate(NULL);
+    NSString *string = (__bridge_transfer NSString *)CFUUIDCreateString(NULL, uuid);
+    CFRelease(uuid);
+    return string;
+}
 
 #define kLTListenedSongIDsKey @"LTListenedSongIDs2"
 
@@ -40,6 +51,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
 // Persistent pending queue (LTDownloadItem). Survives relaunch.
 @property (nonatomic, strong) NSMutableArray *downloadQueue;
 @property (nonatomic, strong) NSURLConnection *downloadConnection;
+@property (nonatomic, strong) S6HTTPRequest *downloadS6Request;
 @property (nonatomic, strong) NSMutableData *downloadData;
 @property (nonatomic, copy) NSString *downloadingVideoId;
 @property (nonatomic, strong) LTTrack *downloadingTrack;
@@ -367,7 +379,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     if (!path) return nil;
     NSData *data = [NSData dataWithContentsOfFile:path];
     if (!data.length) return nil;
-    id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    id json = [S6JSON objectWithData:data error:NULL];
     return [json isKindOfClass:[NSDictionary class]] ? json : nil;
 }
 
@@ -379,8 +391,8 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     // An empty dictionary is a meaningful result: "this song has no lyrics".
     // Recording it stops us re-fetching on every play for songs that will never
     // have any.
-    NSDictionary *body = [payload isKindOfClass:[NSDictionary class]] ? payload : @{};
-    NSData *data = [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL];
+    NSDictionary *body = [payload isKindOfClass:[NSDictionary class]] ? payload : [NSDictionary dictionary];
+    NSData *data = [S6JSON dataWithObject:body error:NULL];
     if (!data) return;
 
     NSError *error = nil;
@@ -566,7 +578,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     NSString *trimmed = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (!trimmed.length) trimmed = @"New Station";
     LTStation *station = [[LTStation alloc] init];
-    station.identifier = [[NSUUID UUID] UUIDString];
+    station.identifier = LTGenerateUUIDString();
     station.name = trimmed;
     station.seeds = [seeds mutableCopy] ?: [NSMutableArray array];
     [_stations addObject:station];
@@ -735,9 +747,11 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     objc_setAssociatedObject(cell, kLTPlaylistArtTokenKey, token, OBJC_ASSOCIATION_COPY_NONATOMIC);
     cell.imageView.image = nil;
 
-    __weak UITableViewCell *weakCell = cell;
+    // Retain the cell for the duration of the load: an unsafe-unretained cell
+    // can be deallocated after scrolling, and the late reply then writes into
+    // freed memory. The token check still prevents cross-row artwork.
     [[LTYouTubeClient sharedClient] loadImageWithURL:first.thumbnailURL completion:^(UIImage *image) {
-        UITableViewCell *strongCell = weakCell;
+        UITableViewCell *strongCell = cell;
         if (!strongCell || !image) return;
         NSString *current = objc_getAssociatedObject(strongCell, kLTPlaylistArtTokenKey);
         if (![current isEqualToString:token]) return; // recycled onto another row
@@ -985,7 +999,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
 
 - (NSArray *)searchHistory {
     NSArray *terms = [[NSUserDefaults standardUserDefaults] arrayForKey:@"LTSearchHistory"];
-    if (![terms isKindOfClass:[NSArray class]]) return @[];
+    if (![terms isKindOfClass:[NSArray class]]) return [NSArray array];
     return terms;
 }
 
@@ -1156,7 +1170,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
 - (NSArray *)statsEntries {
     NSMutableDictionary *dict = [self statsFileDict];
     NSDictionary *tracks = [dict objectForKey:@"tracks"];
-    if (![tracks isKindOfClass:[NSDictionary class]]) tracks = @{};
+    if (![tracks isKindOfClass:[NSDictionary class]]) tracks = [NSDictionary dictionary];
 
     NSMutableDictionary *combined = [NSMutableDictionary dictionary];
     for (NSString *videoId in tracks) {
@@ -1181,20 +1195,20 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
                 NSMutableDictionary *entry = [combined objectForKey:videoId];
                 if (!entry) {
                     entry = [NSMutableDictionary dictionary];
-                    entry[@"title"] = remote[@"title"] ?: @"";
-                    entry[@"artist"] = remote[@"artist"] ?: @"";
-                    entry[@"album"] = remote[@"album"] ?: @"";
-                    entry[@"thumbnailURL"] = remote[@"thumbnailURL"] ?: @"";
-                    entry[@"plays"] = @(0);
-                    entry[@"seconds"] = @(0.0);
+                    [entry setObject:[remote objectForKey:@"title"] ?: @"" forKey:@"title"];
+                    [entry setObject:[remote objectForKey:@"artist"] ?: @"" forKey:@"artist"];
+                    [entry setObject:[remote objectForKey:@"album"] ?: @"" forKey:@"album"];
+                    [entry setObject:[remote objectForKey:@"thumbnailURL"] ?: @"" forKey:@"thumbnailURL"];
+                    [entry setObject:@(0) forKey:@"plays"];
+                    [entry setObject:@(0.0) forKey:@"seconds"];
                     [combined setObject:entry forKey:videoId];
                 }
-                if (![[entry objectForKey:@"title"] length]) entry[@"title"] = remote[@"title"] ?: @"";
-                if (![[entry objectForKey:@"artist"] length]) entry[@"artist"] = remote[@"artist"] ?: @"";
-                if (![[entry objectForKey:@"album"] length]) entry[@"album"] = remote[@"album"] ?: @"";
-                if (![[entry objectForKey:@"thumbnailURL"] length]) entry[@"thumbnailURL"] = remote[@"thumbnailURL"] ?: @"";
-                entry[@"plays"] = @([[entry objectForKey:@"plays"] integerValue] + [[remote objectForKey:@"plays"] integerValue]);
-                entry[@"seconds"] = @([[entry objectForKey:@"seconds"] doubleValue] + [[remote objectForKey:@"seconds"] doubleValue]);
+                if (![[entry objectForKey:@"title"] length]) [entry setObject:[remote objectForKey:@"title"] ?: @"" forKey:@"title"];
+                if (![[entry objectForKey:@"artist"] length]) [entry setObject:[remote objectForKey:@"artist"] ?: @"" forKey:@"artist"];
+                if (![[entry objectForKey:@"album"] length]) [entry setObject:[remote objectForKey:@"album"] ?: @"" forKey:@"album"];
+                if (![[entry objectForKey:@"thumbnailURL"] length]) [entry setObject:[remote objectForKey:@"thumbnailURL"] ?: @"" forKey:@"thumbnailURL"];
+                [entry setObject:@([[entry objectForKey:@"plays"] integerValue] + [[remote objectForKey:@"plays"] integerValue]) forKey:@"plays"];
+                [entry setObject:@([[entry objectForKey:@"seconds"] doubleValue] + [[remote objectForKey:@"seconds"] doubleValue]) forKey:@"seconds"];
             }
         }
     }
@@ -1504,6 +1518,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     self.downloadCancelled = YES;
     self.downloadCancelling = NO;
     [self.downloadConnection cancel];
+    [self.downloadS6Request cancel];
 }
 
 - (void)cancelPendingDownloads {
@@ -1512,6 +1527,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     if ([self isDownloadBusy]) {
         // The delegate discards the in-flight item; we drop the pending ones now.
         [self.downloadConnection cancel];
+        [self.downloadS6Request cancel];
     }
     for (LTDownloadItem *item in [self.downloadQueue copy]) {
         [self releaseItem:item];
@@ -1557,7 +1573,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
         [self finishDownloads];
         return;
     }
-    LTDownloadItem *item = self.downloadQueue.firstObject;
+    LTDownloadItem *item = [self.downloadQueue count] ? [self.downloadQueue objectAtIndex:0] : nil;
     if (!item) {
         [self finishDownloads];
         return;
@@ -1585,7 +1601,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     self.downloadingVideoId = track.videoId;
     self.downloadingTrack = track;
     [self postProgressStatus:@"fetching"];
-    __weak LTPlaylistStore *weakSelf = self;
+    __unsafe_unretained LTPlaylistStore *weakSelf = self;
     [[LTYouTubeClient sharedClient] streamURLForVideo:track.videoId completion:^(NSString *streamURL, BOOL muxedStream, NSInteger audioBitrateKbps, NSError *error) {
         LTPlaylistStore *strongSelf = weakSelf;
         if (!strongSelf) return;
@@ -1607,13 +1623,63 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
 }
 
 - (void)startDownloadURL:(NSString *)urlString videoId:(NSString *)videoId {
+    self.downloadData = [NSMutableData data];
+    self.downloadHTTPStatus = 0;
+
+    // iOS 6.x system HTTPS often cannot negotiate with googlevideo CDNs; use
+    // mbedTLS there for compatibility.
+    if ([[[UIDevice currentDevice] systemVersion] floatValue] < 7.0f) {
+        NSURL *url = [NSURL URLWithString:urlString];
+        S6HTTPRequest *req = [[S6HTTPRequest alloc] initWithMethod:@"GET" URL:url];
+        req.headers = @{ @"Range": @"bytes=0-",
+                         @"User-Agent": LTBrowserUserAgent ?: @"" };
+        req.connectTimeout = 30;
+        req.readTimeout = 120;
+        req.noCompression = YES;
+        __unsafe_unretained LTPlaylistStore *weakSelf = self;
+        __unsafe_unretained S6HTTPRequest *weakReq = req;
+        req.onHeaders = ^(NSInteger status, NSDictionary *headers) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                LTPlaylistStore *strongSelf = weakSelf;
+                if (!strongSelf || strongSelf.downloadS6Request != weakReq) return;
+                strongSelf.downloadHTTPStatus = status;
+                [strongSelf.downloadData setLength:0];
+                LTLog(@"STORE DL_RESPONSE status=%d (mbedTLS)", (int)status);
+            });
+        };
+        req.onData = ^(NSData *chunk) {
+            if (!chunk.length) return;
+            NSData *chunkCopy = [chunk copy];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                LTPlaylistStore *strongSelf = weakSelf;
+                if (!strongSelf || strongSelf.downloadS6Request != weakReq) return;
+                [strongSelf.downloadData appendData:chunkCopy];
+            });
+        };
+        req.onComplete = ^(NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                LTPlaylistStore *strongSelf = weakSelf;
+                if (!strongSelf) return;
+                if (strongSelf.downloadS6Request != weakReq) return;
+                strongSelf.downloadS6Request = nil;
+                if (error) {
+                    [strongSelf handleDownloadDidFailWithError:error];
+                } else {
+                    [strongSelf handleDownloadDidFinishLoading];
+                }
+            });
+        };
+        self.downloadS6Request = req;
+        LTLog(@"STORE DL start %@ (mbedTLS)", videoId);
+        [req start];
+        return;
+    }
+
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlString]
                                                             cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                         timeoutInterval:120.0];
     [request setValue:@"bytes=0-" forHTTPHeaderField:@"Range"];
     [request setValue:LTBrowserUserAgent forHTTPHeaderField:@"User-Agent"];
-    self.downloadData = [NSMutableData data];
-    self.downloadHTTPStatus = 0;
     self.downloadConnection = [[NSURLConnection alloc] initWithRequest:request delegate:self startImmediately:YES];
     LTLog(@"STORE DL start %@", videoId);
 }
@@ -1621,6 +1687,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
 - (void)finishDownloads {
     self.downloading = NO;
     self.downloadConnection = nil;
+    self.downloadS6Request = nil;
     self.downloadData = nil;
     self.downloadingVideoId = nil;
     self.downloadingTrack = nil;
@@ -1669,7 +1736,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     }
 
     LTYouTubeClient *client = [LTYouTubeClient sharedClient];
-    __weak LTPlaylistStore *weakSelf = self;
+    __unsafe_unretained LTPlaylistStore *weakSelf = self;
     __block NSInteger done = 0;
     __block NSInteger updated = 0;
     __block NSInteger failed = 0;
@@ -1722,7 +1789,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
         if (completion) completion(nil);
         return;
     }
-    __weak LTPlaylistStore *weakSelf = self;
+    __unsafe_unretained LTPlaylistStore *weakSelf = self;
     [[LTYouTubeClient sharedClient] trackMetadataForVideoId:track.videoId
         completion:^(NSString *title, NSString *artist, NSTimeInterval duration, NSString *thumbnailURL, NSError *error) {
         __strong LTPlaylistStore *strongSelf = weakSelf;
@@ -1782,7 +1849,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     [self.downloadData appendData:data];
 }
 
-- (void)connection:(NSURLConnection *)connection didFailWithError:(NSError *)error {
+- (void)handleDownloadDidFailWithError:(NSError *)error {
     LTLog(@"STORE DL_ERROR %@ for %@", error, self.downloadingVideoId);
     NSString *videoId = self.downloadingVideoId;
     [self postTrackChanged:videoId];
@@ -1803,6 +1870,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
         self.downloadCancelling = NO;
         self.downloading = NO;
         self.downloadConnection = nil;
+        self.downloadS6Request = nil;
         self.downloadData = nil;
         if (wasCancelling) {
             self.downloadTotal = 0;
@@ -1820,7 +1888,12 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     [self startNextDownload];
 }
 
-- (void)connectionDidFinishLoading:(NSURLConnection *)connection {
+- (void)connection:(NSURLConnection *)connection didFailWithError:(NSError *)error {
+    (void)connection;
+    [self handleDownloadDidFailWithError:error];
+}
+
+- (void)handleDownloadDidFinishLoading {
     LTLog(@"STORE DL_FINISH bytes=%d status=%d for %@", (int)self.downloadData.length, (int)self.downloadHTTPStatus, self.downloadingVideoId);
     NSString *videoId = self.downloadingVideoId;
     BOOL ok = (videoId.length && self.downloadData.length && self.downloadHTTPStatus < 400);
@@ -1844,6 +1917,11 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     [self startNextDownload];
 }
 
+- (void)connectionDidFinishLoading:(NSURLConnection *)connection {
+    (void)connection;
+    [self handleDownloadDidFinishLoading];
+}
+
 - (NSArray *)syncArrayRepresentation {
     NSMutableArray *exportArray = [NSMutableArray array];
     for (LTLocalPlaylist *playlist in self.playlists) {
@@ -1863,7 +1941,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
             @"name": playlist.name ?: @"",
             @"description": @"",
             @"songs": songs,
-            @"updatedAt": [NSDate date].description,
+            @"updatedAt": [[NSDate date] description],
         }];
     }
     return exportArray;
@@ -1874,8 +1952,8 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     if (![incomingArray isKindOfClass:[NSArray class]]) return 0;
     NSInteger merged = 0;
     for (NSDictionary *playlistDict in incomingArray) {
-        NSString *playlistId = playlistDict[@"id"];
-        NSString *name = playlistDict[@"name"];
+        NSString *playlistId = [playlistDict objectForKey:@"id"];
+        NSString *name = [playlistDict objectForKey:@"name"];
         if (!playlistId.length || !name.length) continue;
         LTLocalPlaylist *existing = nil;
         for (LTLocalPlaylist *p in [_playlists copy]) {
@@ -1891,10 +1969,10 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
         } else {
             existing.name = name;
         }
-        NSArray *songs = playlistDict[@"songs"];
+        NSArray *songs = [playlistDict objectForKey:@"songs"];
         if ([songs isKindOfClass:[NSArray class]]) {
             for (NSDictionary *songDict in songs) {
-                NSString *videoId = songDict[@"videoId"];
+                NSString *videoId = [songDict objectForKey:@"videoId"];
                 if (!videoId.length) continue;
                 LTTrack *track = [LTTrack trackWithDictionary:songDict];
                 LTTrack *haveTrack = nil;
@@ -1924,7 +2002,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
 
 - (BOOL)exportPlaylistsToJSONFile:(NSString *)filePath error:(NSError **)error {
     NSError *writeError = nil;
-    NSData *data = [NSJSONSerialization dataWithJSONObject:[self syncArrayRepresentation] options:NSJSONWritingPrettyPrinted error:&writeError];
+    NSData *data = [S6JSON dataWithObject:[self syncArrayRepresentation] error:&writeError];
     if (!data) {
         if (error) *error = writeError;
         return NO;
@@ -1942,7 +2020,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
         return NO;
     }
     NSError *parseError = nil;
-    NSArray *importArray = [NSJSONSerialization JSONObjectWithData:data options:0 error:&parseError];
+    NSArray *importArray = [S6JSON objectWithData:data error:&parseError];
     if (!importArray) {
         if (error) *error = parseError;
         return NO;
@@ -1981,7 +2059,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
 - (NSDictionary *)statsSyncDict {
     NSDictionary *dict = [self statsFileDict];
     NSDictionary *tracks = [dict objectForKey:@"tracks"];
-    if (![tracks isKindOfClass:[NSDictionary class]]) tracks = @{};
+    if (![tracks isKindOfClass:[NSDictionary class]]) tracks = [NSDictionary dictionary];
     // Only ship this phone's OWN listening stats. Received (synced) stats live
     // in a separate per-device ledger and must not be re-exported.
     NSMutableDictionary *trimmedTracks = [NSMutableDictionary dictionary];
@@ -1989,12 +2067,12 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
         NSDictionary *entry = [tracks objectForKey:videoId];
         if (![entry isKindOfClass:[NSDictionary class]]) continue;
         NSMutableDictionary *trimmed = [NSMutableDictionary dictionary];
-        trimmed[@"title"] = entry[@"title"] ?: @"";
-        trimmed[@"artist"] = entry[@"artist"] ?: @"";
-        trimmed[@"album"] = entry[@"album"] ?: @"";
-        trimmed[@"thumbnailURL"] = entry[@"thumbnailURL"] ?: @"";
-        trimmed[@"plays"] = @([[entry objectForKey:@"plays"] integerValue]);
-        trimmed[@"seconds"] = @([[entry objectForKey:@"seconds"] doubleValue]);
+        [trimmed setObject:[entry objectForKey:@"title"] ?: @"" forKey:@"title"];
+        [trimmed setObject:[entry objectForKey:@"artist"] ?: @"" forKey:@"artist"];
+        [trimmed setObject:[entry objectForKey:@"album"] ?: @"" forKey:@"album"];
+        [trimmed setObject:[entry objectForKey:@"thumbnailURL"] ?: @"" forKey:@"thumbnailURL"];
+        [trimmed setObject:@([[entry objectForKey:@"plays"] integerValue]) forKey:@"plays"];
+        [trimmed setObject:@([[entry objectForKey:@"seconds"] doubleValue]) forKey:@"seconds"];
         [trimmedTracks setObject:trimmed forKey:videoId];
     }
     return @{@"tracks": trimmedTracks};
@@ -2017,8 +2095,17 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
 - (NSString *)syncDeviceId {
     NSString *deviceId = [[NSUserDefaults standardUserDefaults] stringForKey:@"LTSyncDeviceId"];
     if (!deviceId.length) {
-        deviceId = [[[UIDevice currentDevice] identifierForVendor] UUIDString];
-        if (!deviceId.length) deviceId = [[NSUUID UUID] UUIDString];
+        // identifierForVendor is iOS 6+; on iOS 4/5 fall back to a persisted
+        // random UUID so the sync identity stays stable across launches.
+        UIDevice *device = [UIDevice currentDevice];
+        if ([device respondsToSelector:@selector(identifierForVendor)]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+            id vendor = [device performSelector:@selector(identifierForVendor)];
+#pragma clang diagnostic pop
+            if ([vendor respondsToSelector:@selector(UUIDString)]) deviceId = [vendor UUIDString];
+        }
+        if (!deviceId.length) deviceId = LTGenerateUUIDString();
         [[NSUserDefaults standardUserDefaults] setObject:deviceId forKey:@"LTSyncDeviceId"];
     }
     return deviceId;
@@ -2028,13 +2115,13 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     if (![payload isKindOfClass:[NSDictionary class]]) return;
     BOOL changed = NO;
 
-    NSArray *playlists = payload[@"playlists"];
+    NSArray *playlists = [payload objectForKey:@"playlists"];
     if ([playlists isKindOfClass:[NSArray class]]) {
         NSInteger m = [self mergeSyncArray:playlists];
         if (m > 0) changed = YES;
     }
 
-    NSArray *stations = payload[@"stations"];
+    NSArray *stations = [payload objectForKey:@"stations"];
     if ([stations isKindOfClass:[NSArray class]]) {
         for (NSDictionary *dict in stations) {
             if (![dict isKindOfClass:[NSDictionary class]]) continue;
@@ -2052,7 +2139,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
         if (changed) [self saveStations];
     }
 
-    NSArray *library = payload[@"library"];
+    NSArray *library = [payload objectForKey:@"library"];
     if ([library isKindOfClass:[NSArray class]]) {
         for (NSDictionary *dict in library) {
             if (![dict isKindOfClass:[NSDictionary class]]) continue;
@@ -2063,7 +2150,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
         }
     }
 
-    NSArray *recents = payload[@"recents"];
+    NSArray *recents = [payload objectForKey:@"recents"];
     if ([recents isKindOfClass:[NSArray class]]) {
         // Merge recents newest-first, de-duplicating by videoId.
         NSMutableArray *merged = [NSMutableArray array];
@@ -2088,7 +2175,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
         changed = YES;
     }
 
-    NSDictionary *stats = payload[@"stats"];
+    NSDictionary *stats = [payload objectForKey:@"stats"];
     if ([stats isKindOfClass:[NSDictionary class]]) {
         NSDictionary *incomingTracks = [stats objectForKey:@"tracks"];
         if ([incomingTracks isKindOfClass:[NSDictionary class]]) {
@@ -2131,10 +2218,10 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
                     double inSeconds = [[incoming objectForKey:@"seconds"] doubleValue];
                     double localSeconds = [[entry objectForKey:@"seconds"] doubleValue];
                     [entry setObject:@(localSeconds + inSeconds) forKey:@"seconds"];
-                    if (![[entry objectForKey:@"title"] length]) [entry setObject:incoming[@"title"] ?: @"" forKey:@"title"];
-                    if (![[entry objectForKey:@"artist"] length]) [entry setObject:incoming[@"artist"] ?: @"" forKey:@"artist"];
-                    if (![[entry objectForKey:@"album"] length]) [entry setObject:incoming[@"album"] ?: @"" forKey:@"album"];
-                    if (![[entry objectForKey:@"thumbnailURL"] length]) [entry setObject:incoming[@"thumbnailURL"] ?: @"" forKey:@"thumbnailURL"];
+                    if (![[entry objectForKey:@"title"] length]) [entry setObject:[incoming objectForKey:@"title"] ?: @"" forKey:@"title"];
+                    if (![[entry objectForKey:@"artist"] length]) [entry setObject:[incoming objectForKey:@"artist"] ?: @"" forKey:@"artist"];
+                    if (![[entry objectForKey:@"album"] length]) [entry setObject:[incoming objectForKey:@"album"] ?: @"" forKey:@"album"];
+                    if (![[entry objectForKey:@"thumbnailURL"] length]) [entry setObject:[incoming objectForKey:@"thumbnailURL"] ?: @"" forKey:@"thumbnailURL"];
                 }
                 [self writeStatsFileDict:dict];
                 changed = YES;
@@ -2142,7 +2229,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
         }
     }
 
-    NSArray *listenedIds = payload[@"listenedIds"];
+    NSArray *listenedIds = [payload objectForKey:@"listenedIds"];
     if ([listenedIds isKindOfClass:[NSArray class]]) {
         NSMutableArray *ids = [NSMutableArray arrayWithArray:[self listenedSongIDs]];
         BOOL idChanged = NO;

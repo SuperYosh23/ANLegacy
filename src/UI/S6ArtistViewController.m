@@ -36,12 +36,12 @@ enum { S6ArtistPopular, S6ArtistAlbums, S6ArtistSingles, S6ArtistAppears, S6Arti
 {
     if ((self = [super initWithStyle:UITableViewStylePlain])) {
         _artist = artist;
-        _topTracks = @[];
-        _albums = @[];
-        _singles = @[];
-        _appearsOn = @[];
-        _playlists = @[];
-        _related = @[];
+        _topTracks = [NSArray array];
+        _albums = [NSArray array];
+        _singles = [NSArray array];
+        _appearsOn = [NSArray array];
+        _playlists = [NSArray array];
+        _related = [NSArray array];
     }
     return self;
 }
@@ -115,19 +115,19 @@ enum { S6ArtistPopular, S6ArtistAlbums, S6ArtistSingles, S6ArtistAppears, S6Arti
 - (void)load
 {
     [self startLoading];
-    __weak S6ArtistViewController *weakSelf = self;
+    __unsafe_unretained S6ArtistViewController *weakSelf = self;
     [S6Catalog artist:self.artist.uri completion:^(S6ArtistPage *page, NSError *error) {
         S6ArtistViewController *me = weakSelf;
         if (!me) return;
         if (page) {
             me.artist = page.artist;
             me.following = page.artist.saved;
-            me.topTracks = page.topTracks ?: @[];
-            me.albums = [(page.albums ?: @[]) arrayByAddingObjectsFromArray:page.compilations ?: @[]];
-            me.singles = page.singles ?: @[];
-            me.appearsOn = page.appearsOn ?: @[];
-            me.playlists = page.playlists ?: @[];
-            me.related = page.related ?: @[];
+            me.topTracks = page.topTracks ?: [NSArray array];
+            me.albums = [(page.albums ?: [NSArray array]) arrayByAddingObjectsFromArray:page.compilations ?: [NSArray array]];
+            me.singles = page.singles ?: [NSArray array];
+            me.appearsOn = page.appearsOn ?: [NSArray array];
+            me.playlists = page.playlists ?: [NSArray array];
+            me.related = page.related ?: [NSArray array];
         }
         BOOL empty = !me.topTracks.count && !me.albums.count && !me.singles.count;
         [me finishLoadingWithError:empty ? error : nil empty:empty emptyMessage:L(@"Nothing here.")];
@@ -145,7 +145,7 @@ enum { S6ArtistPopular, S6ArtistAlbums, S6ArtistSingles, S6ArtistAppears, S6Arti
     BOOL follow = !self.following;
     self.following = follow;
     [self showHeader];
-    __weak S6ArtistViewController *weakSelf = self;
+    __unsafe_unretained S6ArtistViewController *weakSelf = self;
     [S6Catalog setSaved:follow uris:@[ self.artist.uri ?: @"" ] completion:^(NSError *error) {
         if (!error) return;
         [S6Router toast:error.localizedDescription];

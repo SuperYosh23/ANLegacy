@@ -5,6 +5,7 @@
 #import <sys/utsname.h>
 #import "LTPlayerViewController.h"
 #import "LTTheme.h"
+#import "LTCardControls.h"
 #import "LTPlayerController.h"
 #import "LTQueueViewController.h"
 #import "LTYouTubeClient.h"
@@ -25,6 +26,64 @@
 #import "LTPlaylistPicker.h"
 #import "LTPlaylistStore.h"
 #import "LTThemedTableView.h"
+#import <math.h>
+
+// The bottom info drawer (Lyrics / General) is disabled on iOS 5 and earlier:
+// it cannot be pulled up there at all. Keep the gate in one place so every
+// gesture, tap and programmatic open obeys it.
+static BOOL LTInfoDrawerAllowed(void) {
+    return [[[UIDevice currentDevice] systemVersion] integerValue] > 5;
+}
+
+// iOS 4 occasionally cancels a short, stationary touch on a UIButton before
+// TouchUpInside is delivered. The symptom is a visible press halo with no action:
+// the button gets TouchDown, then UIKit sends touchesCancelled. Normal touches
+// are unaffected, so a quick tap silently does nothing. This subclass keeps the
+// geometry/time of the initial touch and, if the system cancels a genuine tap,
+// delivers TouchUpInside itself so the button's action still runs.
+@interface LTTapResilientButton : UIButton {
+@private
+    CFAbsoluteTime _ltDownTime;
+    CGPoint _ltDownPoint;
+    BOOL _ltTracking;
+}
+@end
+
+@implementation LTTapResilientButton
+
+- (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
+    UITouch *touch = [touches anyObject];
+    if (touch) {
+        _ltDownTime = CFAbsoluteTimeGetCurrent();
+        _ltDownPoint = [touch locationInView:self];
+        _ltTracking = YES;
+    }
+    [super touchesBegan:touches withEvent:event];
+}
+
+- (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
+    UITouch *touch = [touches anyObject];
+    BOOL wasTap = NO;
+    if (touch && _ltTracking) {
+        CFAbsoluteTime elapsed = CFAbsoluteTimeGetCurrent() - _ltDownTime;
+        CGPoint p = [touch locationInView:self];
+        CGFloat dx = p.x - _ltDownPoint.x;
+        CGFloat dy = p.y - _ltDownPoint.y;
+        CGFloat moved = sqrtf(dx * dx + dy * dy);
+        // A real tap is short and stays essentially in place. A cancelled drag,
+        // swipe, or system interruption is longer or moves further and is left
+        // alone so it cannot trigger an action by accident.
+        if (elapsed >= 0.0 && elapsed <= 0.5 &&
+            moved <= 12.0f && CGRectContainsPoint(self.bounds, p)) {
+            wasTap = YES;
+        }
+    }
+    _ltTracking = NO;
+    [super touchesCancelled:touches withEvent:event];
+    if (wasTap) [self sendActionsForControlEvents:UIControlEventTouchUpInside];
+}
+
+@end
 
 static BOOL sHasShownSwipeHint = NO;
 
@@ -70,6 +129,10 @@ static BOOL sHasShownSwipeHint = NO;
 // not. Tracked separately from generalInfo so a page showing only local metadata is
 // not mistaken for a page still waiting to load.
 @property (nonatomic, assign) BOOL generalFetched;
+// Guards against the several refresh entry points (track change, tab open,
+// state change) starting a second identical fetch chain while the first is
+// still in flight.
+@property (nonatomic, assign) BOOL generalFetching;
 @property (nonatomic, strong) UIImageView *generalAvatar;
 @property (nonatomic, copy) NSString *generalVideoId;
 @property (nonatomic, strong) NSDictionary *generalInfo;
@@ -96,6 +159,9 @@ static BOOL sHasShownSwipeHint = NO;
 @property (nonatomic, assign) CGFloat drawerDragStartX;
 @property (nonatomic, strong) UIImageView *backgroundImageView;
 @property (nonatomic, strong) UIView *scrimView;
+// A top-to-bottom fade over the blurred artwork, so the white labels and the
+// scrubber stay readable over any cover without flattening the whole image.
+@property (nonatomic, strong) CAGradientLayer *gradientScrim;
 // One white pill behind the whole five-button transport row, used only in the
 // layouts that are neither iPad nor a notched phone. The others keep a disc
 // behind each key.
@@ -163,7 +229,7 @@ static BOOL sHasShownSwipeHint = NO;
 - (void)viewDidLoad {
     [super viewDidLoad];
     if ([self respondsToSelector:@selector(setEdgesForExtendedLayout:)]) {
-        self.edgesForExtendedLayout = UIRectEdgeNone;
+        [(id)self setValue:[NSNumber numberWithInteger:0] forKey:@"edgesForExtendedLayout"];
     }
     self.title = @"Now Playing";
     self.view.backgroundColor = [LTTheme background];
@@ -225,7 +291,7 @@ static BOOL sHasShownSwipeHint = NO;
 
     // Peek the artwork: a large, high-resolution copy of the current cover.
     // The track is read at peek time so it always matches what is playing.
-    __weak LTPlayerViewController *peekSelf = self;
+    __unsafe_unretained LTPlayerViewController *peekSelf = self;
     self.artworkPeek = [[LTPeekCoordinator alloc] initWithOwner:self
                                                     sourceView:self.artworkView
                                                  peekProvider:^UIViewController *(CGPoint location) {
@@ -294,17 +360,17 @@ static BOOL sHasShownSwipeHint = NO;
     [self.progressSlider addTarget:self action:@selector(sliderTouchedUp:) forControlEvents:UIControlEventTouchUpOutside];
     [self.mainPane addSubview:self.progressSlider];
 
-    self.prevButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.prevButton = [LTTapResilientButton buttonWithType:UIButtonTypeCustom];
     [self.prevButton setImage:[UIImage imageNamed:@"IcoPrev"] forState:UIControlStateNormal];
     [self.prevButton addTarget:self action:@selector(prevTapped:) forControlEvents:UIControlEventTouchUpInside];
     [self.mainPane addSubview:self.prevButton];
 
-    self.playButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.playButton = [LTTapResilientButton buttonWithType:UIButtonTypeCustom];
     [self.playButton setImage:[UIImage imageNamed:@"IcoPlay"] forState:UIControlStateNormal];
     [self.playButton addTarget:self action:@selector(playTapped:) forControlEvents:UIControlEventTouchUpInside];
     [self.mainPane addSubview:self.playButton];
 
-    self.nextButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.nextButton = [LTTapResilientButton buttonWithType:UIButtonTypeCustom];
     [self.nextButton setImage:[UIImage imageNamed:@"IcoNext"] forState:UIControlStateNormal];
     [self.nextButton addTarget:self action:@selector(nextTapped:) forControlEvents:UIControlEventTouchUpInside];
     [self.mainPane addSubview:self.nextButton];
@@ -343,7 +409,10 @@ static BOOL sHasShownSwipeHint = NO;
         ? [[LTTheme accent] colorWithAlphaComponent:0.30f]
         : [UIColor colorWithRed:0.42f green:0.62f blue:0.95f alpha:0.30f];
     self.pressGlow.userInteractionEnabled = NO;
-    self.pressGlow.hidden = YES;
+    // Kept permanently in the hierarchy at alpha 0. Hiding/unhiding or moving it
+    // during a touch cancels that touch on iOS 4, so only its alpha and frame
+    // are ever changed from the button handlers.
+    self.pressGlow.alpha = 0.0f;
     [self.mainPane insertSubview:self.pressGlow belowSubview:self.prevButton];
 
     // Black to match the transport glyphs: they sit on the same white pill, so a
@@ -392,13 +461,65 @@ static BOOL sHasShownSwipeHint = NO;
     self.pagesHint.hidden = YES;
     [self.mainPane addSubview:self.pagesHint];
 
+    [self applyNowPlayingPolish];
     [self layoutControls];
     [self buildQueuePane];
     [self buildStatsPane];
     [self layoutPages];
+    // -viewDidLayoutSubviews is iOS 5+. On iOS 4 it never runs, so the drawer's
+    // table, segmented control and scroll views keep their CGRectZero frames
+    // and the drawers appear empty. Lay them out here as well.
+    [self layoutPageSubviews];
     [self setupSwipeGestures];
     [self applyTransportImages];
     self.lastGlyphMode = NSNotFound;
+}
+
+// Small visual refinements that make the screen feel less flat: an accent-tinted
+// scrubber, legible text over any artwork, a hairline around the cover and a
+// soft gradient instead of the old flat scrim.
+- (void)applyNowPlayingPolish {
+    // Scrubber: accent progress, a translucent white remainder and a white
+    // thumb. UISlider tint properties arrived in iOS 5, so they are guarded.
+    if ([self.progressSlider respondsToSelector:@selector(setMinimumTrackTintColor:)])
+        [self.progressSlider setMinimumTrackTintColor:[LTTheme accent]];
+    if ([self.progressSlider respondsToSelector:@selector(setMaximumTrackTintColor:)])
+        [self.progressSlider setMaximumTrackTintColor:[[UIColor whiteColor] colorWithAlphaComponent:0.35f]];
+    if ([self.progressSlider respondsToSelector:@selector(setThumbTintColor:)])
+        [self.progressSlider setThumbTintColor:[UIColor whiteColor]];
+
+    // A faint shadow keeps the white labels readable when the cover behind
+    // them is light. UILabel has had these since iOS 3.2, guarded anyway.
+    UIColor *shadow = [UIColor colorWithWhite:0.0f alpha:0.55f];
+    for (UILabel *label in [NSArray arrayWithObjects:self.titleLabel, self.artistLabel,
+                            self.sourceLabel, self.elapsedLabel, self.remainingLabel, nil]) {
+        if ([label respondsToSelector:@selector(setShadowColor:)]) [label setShadowColor:shadow];
+        if ([label respondsToSelector:@selector(setShadowOffset:)]) [label setShadowOffset:CGSizeMake(0.0f, 1.0f)];
+    }
+    // A subtle hairline gives the cover a defined edge over the backdrop.
+    if (self.artworkView && [self.artworkView respondsToSelector:@selector(layer)]) {
+        CALayer *layer = self.artworkView.layer;
+        if ([layer respondsToSelector:@selector(setBorderWidth:)]) [layer setBorderWidth:1.0f];
+        if ([layer respondsToSelector:@selector(setBorderColor:)])
+            [layer setBorderColor:[[UIColor whiteColor] colorWithAlphaComponent:0.18f].CGColor];
+    }
+
+    // Replace the flat 30% black scrim with a gradient that deepens towards the
+    // controls. CAGradientLayer is checked at runtime for the oldest devices.
+    Class gradientClass = NSClassFromString(@"CAGradientLayer");
+    if (gradientClass && self.scrimView && !self.gradientScrim) {
+        CAGradientLayer *gradient = [gradientClass layer];
+        gradient.frame = self.scrimView.bounds;
+        gradient.colors = [NSArray arrayWithObjects:
+                           (id)[[UIColor colorWithWhite:0.0f alpha:0.08f] CGColor],
+                           (id)[[UIColor colorWithWhite:0.0f alpha:0.55f] CGColor], nil];
+        gradient.locations = [NSArray arrayWithObjects:
+                              [NSNumber numberWithFloat:0.0f],
+                              [NSNumber numberWithFloat:1.0f], nil];
+        [self.scrimView.layer insertSublayer:gradient atIndex:0];
+        self.gradientScrim = gradient;
+        self.scrimView.backgroundColor = [UIColor clearColor];
+    }
 }
 
 - (void)setupSwipeGestures {
@@ -406,26 +527,51 @@ static BOOL sHasShownSwipeHint = NO;
     pan.maximumNumberOfTouches = 1;
     pan.minimumNumberOfTouches = 1;
     pan.delegate = self;
+    // A tap with a little finger jitter must not be stolen by the swipe: when a
+    // pan recognizer begins it cancels the touches of the controls underneath
+    // it, which made every transport key take two taps intermittently.
+    pan.cancelsTouchesInView = NO;
+    // delaysTouchesBegan is YES by default. On slow hardware UIKit holds the
+    // button's TouchDown until the pan fails, so a quick tap can deliver
+    // TouchUpInside without a matching down and the action never fires. Deliver
+    // touches immediately; the delegate below rejects taps from starting pans.
+    pan.delaysTouchesBegan = NO;
+    pan.delaysTouchesEnded = NO;
     self.swipePan = pan;
     [self.mainPane addGestureRecognizer:pan];
 
+    // This pan opens BOTH drawers: keep it on every iOS version so the queue
+    // drawer still works. The handler refuses only the bottom/info direction on
+    // iOS 5 and earlier.
     self.mainVerticalPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(mainVerticalPan:)];
     self.mainVerticalPan.delegate = self;
     self.mainVerticalPan.cancelsTouchesInView = NO;
+    self.mainVerticalPan.delaysTouchesBegan = NO;
+    self.mainVerticalPan.delaysTouchesEnded = NO;
     [self.mainPane addGestureRecognizer:self.mainVerticalPan];
+
+    if (LTInfoDrawerAllowed()) {
+        self.statsDrag = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drawerDragged:)];
+        self.statsDrag.delegate = self;
+        // A pan defaults to cancelsTouchesInView = YES, which meant that as soon as the
+        // drawer drag recognised it tore the touch out of the drawer's scroll views and
+        // cancelled the page pan underneath. Without this the page swipe could be
+        // recognised and then immediately killed by the drawer.
+        self.statsDrag.cancelsTouchesInView = NO;
+        self.statsDrag.delaysTouchesBegan = NO;
+        self.statsDrag.delaysTouchesEnded = NO;
+        [self.statsPane addGestureRecognizer:self.statsDrag];
+    }
 
     self.queueDrag = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drawerDragged:)];
     self.queueDrag.delegate = self;
-    [self.queuePane addGestureRecognizer:self.queueDrag];
-
-    self.statsDrag = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drawerDragged:)];
-    self.statsDrag.delegate = self;
-    // A pan defaults to cancelsTouchesInView = YES, which meant that as soon as the
-    // drawer drag recognised it tore the touch out of the drawer's scroll views and
-    // cancelled the page pan underneath. Without this the page swipe could be
-    // recognised and then immediately killed by the drawer.
-    self.statsDrag.cancelsTouchesInView = NO;
-    [self.statsPane addGestureRecognizer:self.statsDrag];
+    self.queueDrag.delaysTouchesBegan = NO;
+    self.queueDrag.delaysTouchesEnded = NO;
+    // On old iOS the delegate's touch filtering is unreliable, so a pan on the
+    // whole pane made the area around the handle enormous. Attach it directly to
+    // the compact handle instead; opening still works through mainVerticalPan.
+    UIView *queueDragView = LTInfoDrawerAllowed() ? self.queuePane : self.queueHandle;
+    [queueDragView addGestureRecognizer:self.queueDrag];
 }
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
@@ -442,7 +588,9 @@ static BOOL sHasShownSwipeHint = NO;
         // artwork swipe (track-changing) switches off in favour of the buttons.
         if (dock) return NO;
         CGPoint v = [self.swipePan velocityInView:self.mainPane];
-        return fabs(v.x) > fabs(v.y);
+        // Require a deliberate horizontal flick; otherwise a tap with slight
+        // jitter has vx > vy and the pan would begin and cancel the button tap.
+        return fabs(v.x) > 120.0f && fabs(v.x) > fabs(v.y) * 1.5f;
     }
     if (gestureRecognizer == self.mainVerticalPan) {
         CGPoint v = [self.mainVerticalPan velocityInView:self.mainPane];
@@ -484,6 +632,16 @@ static BOOL sHasShownSwipeHint = NO;
 // queue table / lyrics scroll keep their normal scrolling. Touches on the handle
 // strips and empty drawer margins move the drawer instead.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+    // Transport buttons and the scrubber must win their taps outright. The
+    // swipe/drag pan lives on their superview, so without this a slightly
+    // slanted tap could start a pan and swallow the control's touch.
+    if (gestureRecognizer == self.swipePan || gestureRecognizer == self.mainVerticalPan) {
+        UIView *v = [touch view];
+        while (v && v != self.mainPane) {
+            if ([v isKindOfClass:[UIControl class]]) return NO;
+            v = [v superview];
+        }
+    }
     // A page swipe must not begin on the drawer handle, in either layout. In dock
     // mode the handle is the vertical strip on the drawer's inner edge; in the
     // stacked layout it is the bar across the top. Either way that area belongs to
@@ -537,6 +695,22 @@ static BOOL sHasShownSwipeHint = NO;
 
 - (CGFloat)drawerHeight {
     CGFloat h = self.view.bounds.size.height;
+    // On iOS 5 and earlier the bottom info drawer is gone, so this height only
+    // drives the top queue drawer. A fixed fraction left dead table space around
+    // the grip: a band above it when the queue was short, and a band below it
+    // when the fraction shrank. Fit the panel to the actual queue instead, so
+    // the grip lands just under the last row with no empty strip on either side.
+    if (!LTInfoDrawerAllowed()) {
+        NSInteger count = (NSInteger)[[LTPlayerController sharedController].queue count];
+        CGFloat headerH = 36.0f;
+        CGFloat rowH = 50.0f;
+        CGFloat gripAllowance = 8.0f;
+        CGFloat contentH = headerH + (CGFloat)count * rowH + gripAllowance;
+        CGFloat maxH = floorf(h * 0.70f);
+        if (contentH > maxH) contentH = maxH;
+        if (contentH < 120.0f) contentH = 120.0f;
+        return contentH;
+    }
     CGFloat drawerH = floorf(h * 0.70f);
     if (drawerH < 120.0f) drawerH = h;
     return drawerH;
@@ -578,7 +752,7 @@ static BOOL sHasShownSwipeHint = NO;
     // Plain curve-based animation: -animateWithDuration:delay:options: is the
     // only variant that exists on iOS 6, and the spring API would need guarding.
     if (animated) {
-        [UIView animateWithDuration:0.25f
+        [LTTransitionSettings animateWithDuration:0.25f
                               delay:0.0
                             options:UIViewAnimationOptionCurveEaseOut
                          animations:^{ drawer.frame = target; }
@@ -602,6 +776,9 @@ static BOOL sHasShownSwipeHint = NO;
 }
 
 - (void)setStatsDrawerOpen:(BOOL)open animated:(BOOL)animated {
+    // Final backstop: even a caller that bypasses the gestures cannot open the
+    // info drawer on iOS 5 or earlier.
+    if (!LTInfoDrawerAllowed()) open = NO;
     LTLog(@"DRAWER setOpen=%d dock=%d current=%d", open, [self isDockMode] ? 1 : 0, _statsDrawerOpen);
     if (open && self.queueDrawerOpen) {
         [self setQueueDrawerOpen:NO animated:animated];
@@ -620,6 +797,7 @@ static BOOL sHasShownSwipeHint = NO;
 // A drag can come from a drawer's own handle pan or from a vertical pan on the
 // main view; both drive the same interactive slide.
 - (void)beginDrawerDragAtIndex:(NSInteger)index {
+    if (index == 1 && !LTInfoDrawerAllowed()) return;
     self.activeDragIndex = index;
     self.draggingDrawer = YES;
     UIView *drawer = (index == 0) ? self.queuePane : self.statsPane;
@@ -721,7 +899,7 @@ static BOOL sHasShownSwipeHint = NO;
             if (self.queueDrawerOpen) {
                 [self beginDrawerDragAtIndex:0];
                 self.dragIndexResolved = YES;
-            } else if (self.statsDrawerOpen) {
+            } else if (self.statsDrawerOpen && LTInfoDrawerAllowed()) {
                 [self beginDrawerDragAtIndex:1];
                 self.dragIndexResolved = YES;
             }
@@ -732,7 +910,11 @@ static BOOL sHasShownSwipeHint = NO;
             CGFloat t = dock ? tr.x : tr.y;
             if (!self.dragIndexResolved) {
                 if (fabs(t) < 8.0f) break;
-                [self beginDrawerDragAtIndex:(t > 0.0f) ? 0 : 1];
+                NSInteger target = (t > 0.0f) ? 0 : 1;
+                // On old iOS the bottom/info direction belongs to no drawer;
+                // ignore it instead of starting a drag that cannot open.
+                if (target == 1 && !LTInfoDrawerAllowed()) break;
+                [self beginDrawerDragAtIndex:target];
                 self.dragIndexResolved = YES;
             }
             [self updateDrawerDragWithTranslation:t];
@@ -806,7 +988,7 @@ static BOOL sHasShownSwipeHint = NO;
                 self.swipeTransitionInProgress = YES;
                 CGFloat dirOff = (self.panSwipeDir > 0) ? 1.0f : -1.0f;
                 CGFloat offX = self.panBaseX * dirOff + self.artworkView.bounds.size.width * dirOff;
-                [UIView animateWithDuration:0.18f animations:^{
+                [LTTransitionSettings animateWithDuration:0.18f animations:^{
                     self.artworkView.center = CGPointMake(self.panBaseX + offX, self.artworkView.center.y);
                     self.artworkView.alpha = 0.0f;
                     self.artworkView.transform = CGAffineTransformMakeScale(0.9f, 0.9f);
@@ -855,7 +1037,7 @@ static BOOL sHasShownSwipeHint = NO;
                 }];
             } else {
                 self.swipeTransitionInProgress = NO;
-                [UIView animateWithDuration:0.22f animations:^{
+                [LTTransitionSettings animateWithDuration:0.22f animations:^{
                     self.artworkView.center = CGPointMake(self.panBaseX, self.artworkView.center.y);
                     self.artworkView.transform = CGAffineTransformIdentity;
                     self.artworkView.alpha = 1.0f;
@@ -869,7 +1051,7 @@ static BOOL sHasShownSwipeHint = NO;
         case UIGestureRecognizerStateFailed: {
             self.panning = NO;
             self.swipeTransitionInProgress = NO;
-            [UIView animateWithDuration:0.22f animations:^{
+            [LTTransitionSettings animateWithDuration:0.22f animations:^{
                 self.artworkView.center = CGPointMake(self.panBaseX, self.artworkView.center.y);
                 self.artworkView.transform = CGAffineTransformIdentity;
                 self.artworkView.alpha = 1.0f;
@@ -890,7 +1072,7 @@ static BOOL sHasShownSwipeHint = NO;
         return;
     }
     NSString *url = [[LTYouTubeClient sharedClient] highResThumbnailURL:adj.thumbnailURL];
-    __weak LTPlayerViewController *weakSelf = self;
+    __unsafe_unretained LTPlayerViewController *weakSelf = self;
     [[LTYouTubeClient sharedClient] loadImageWithURL:url completion:^(UIImage *image) {
         if (!image) return;
         LTPlayerViewController *strongSelf = weakSelf;
@@ -957,7 +1139,7 @@ static UIImage *LTTintedImage(UIImage *image, UIColor *color) {
 }
 
 - (UIButton *)makeIconButton:(NSString *)imageName selectedImage:(NSString *)selectedImageName action:(SEL)action {
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    UIButton *button = [LTTapResilientButton buttonWithType:UIButtonTypeCustom];
     UIImage *normal = [UIImage imageNamed:imageName];
     UIImage *selected = [UIImage imageNamed:selectedImageName];
     // These are placeholders until -applyTransportImages draws the real glyphs
@@ -972,9 +1154,16 @@ static UIImage *LTTintedImage(UIImage *image, UIColor *color) {
 - (void)applyCircleToButton:(UIButton *)button diameter:(CGFloat)diameter {
     if (diameter <= 0.0f) return;
     button.layer.cornerRadius = diameter / 2.0f;
-    button.layer.borderWidth = 0.0f;
-    button.layer.borderColor = NULL;
     button.layer.backgroundColor = [UIColor whiteColor].CGColor;
+    // In the modern themes the main play key gets a thin accent ring, making
+    // it the clear focal point of the row. The other discs stay plain.
+    if (button == self.playButton && [LTTheme isModern]) {
+        button.layer.borderWidth = 2.0f;
+        button.layer.borderColor = [LTTheme accent].CGColor;
+    } else {
+        button.layer.borderWidth = 0.0f;
+        button.layer.borderColor = NULL;
+    }
     button.clipsToBounds = YES;
 }
 
@@ -999,6 +1188,20 @@ static UIImage *LTTintedImage(UIImage *image, UIColor *color) {
     self.transportBar.layer.cornerRadius = row.size.height / 2.0f;
     // The modern themes use a surface, the native one the white it always was.
     self.transportBar.backgroundColor = [LTTheme isModern] ? [LTTheme cellBackground] : [UIColor whiteColor];
+    // A soft shadow lifts the pill off the artwork, and a faint accent hairline
+    // ties it to the rest of the themed chrome.
+    self.transportBar.layer.shadowColor = [UIColor blackColor].CGColor;
+    self.transportBar.layer.shadowOpacity = 0.20f;
+    self.transportBar.layer.shadowOffset = CGSizeMake(0.0f, 3.0f);
+    self.transportBar.layer.shadowRadius = 8.0f;
+    self.transportBar.layer.masksToBounds = NO;
+    if ([LTTheme isModern]) {
+        self.transportBar.layer.borderWidth = 1.0f;
+        self.transportBar.layer.borderColor = [[LTTheme accent] colorWithAlphaComponent:0.35f].CGColor;
+    } else {
+        self.transportBar.layer.borderWidth = 0.0f;
+        self.transportBar.layer.borderColor = NULL;
+    }
     self.transportBar.hidden = NO;
 }
 
@@ -1084,16 +1287,16 @@ static const CGFloat transportRowButtonSize = 36.0f;
 - (void)addPressFeedbackToButton:(UIButton *)button {
     [button addTarget:self action:@selector(transportKeyDown:)
      forControlEvents:UIControlEventTouchDown];
-    [button addTarget:self action:@selector(transportKeyUp:)
+    [button addTarget:self action:@selector(transportTouchUpInside:)
      forControlEvents:UIControlEventTouchUpInside];
-    [button addTarget:self action:@selector(transportKeyUp:)
+    [button addTarget:self action:@selector(transportTouchUpOutside:)
      forControlEvents:UIControlEventTouchUpOutside];
-    [button addTarget:self action:@selector(transportKeyUp:)
+    [button addTarget:self action:@selector(transportTouchCancelled:)
      forControlEvents:UIControlEventTouchCancel];
 }
 
 - (UIButton *)makeUtilityButtonWithImage:(UIImage *)image action:(SEL)action {
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    UIButton *button = [LTTapResilientButton buttonWithType:UIButtonTypeCustom];
     [button setImage:image forState:UIControlStateNormal];
     button.contentMode = UIViewContentModeCenter;
     button.backgroundColor = [UIColor clearColor];
@@ -1103,7 +1306,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
 }
 
 - (void)menuTapped {
-    if (self.pressGlow) { self.pressGlow.alpha = 0.0f; self.pressGlow.hidden = YES; }
+    if (self.pressGlow) self.pressGlow.alpha = 0.0f;
     [self dismissCustomMenu];
     LTPlayerController *pc = [LTPlayerController sharedController];
     LTTrack *cur = [pc currentTrack];
@@ -1178,7 +1381,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
 
     self.customMenuContainer.alpha = 0.0f;
     self.customMenuContainer.transform = CGAffineTransformMakeScale(0.95f, 0.95f);
-    [UIView animateWithDuration:[LTTransitionSettings durationFor:0.18] animations:^{
+    [LTTransitionSettings animateWithDuration:0.18f animations:^{
         self.customMenuContainer.alpha = 1.0f;
         self.customMenuContainer.transform = CGAffineTransformIdentity;
         self.customMenuBackdrop.alpha = 1.0f;
@@ -1191,7 +1394,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
 
 - (void)dismissCustomMenu {
     if (!self.customMenuContainer) return;
-    [UIView animateWithDuration:[LTTransitionSettings durationFor:0.15] animations:^{
+    [LTTransitionSettings animateWithDuration:0.15f animations:^{
         self.customMenuContainer.alpha = 0.0f;
         self.customMenuContainer.transform = CGAffineTransformMakeScale(0.95f, 0.95f);
         self.customMenuBackdrop.alpha = 0.0f;
@@ -1303,7 +1506,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
     label.clipsToBounds = YES;
     label.text = text;
     [self.view addSubview:label];
-    [UIView animateWithDuration:1.4f delay:1.0f options:UIViewAnimationOptionCurveEaseIn
+    [LTTransitionSettings animateWithDuration:1.4f delay:1.0f options:UIViewAnimationOptionCurveEaseIn
                      animations:^{ label.alpha = 0.0f; }
                      completion:^(BOOL finished) { [label removeFromSuperview]; }];
 }
@@ -1311,7 +1514,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
 - (void)addToPlaylistTapped {
     LTTrack *track = [[LTPlayerController sharedController] currentTrack];
     if (!track) return;
-    __weak LTPlayerViewController *weakSelf = self;
+    __unsafe_unretained LTPlayerViewController *weakSelf = self;
     [LTPlaylistPicker presentFromViewController:self
                                    panelTitle:track.title
                                     onPicked:^(LTLocalPlaylist *playlist) {
@@ -1341,25 +1544,36 @@ static const CGFloat transportRowButtonSize = 36.0f;
     CGRect glow = CGRectInset(f, -6.0f, -6.0f);
     self.pressGlow.frame = glow;
     self.pressGlow.layer.cornerRadius = glow.size.height / 2.0f;
-    // Re-insert so the halo sits directly under whichever key is held, above
-    // the pill.
-    [self.mainPane insertSubview:self.pressGlow belowSubview:button];
-    self.pressGlow.alpha = 0.0f;
-    self.pressGlow.hidden = NO;
-    [UIView animateWithDuration:0.08f animations:^{ self.pressGlow.alpha = 1.0f; }];
+    // The halo is permanent in the hierarchy (alpha 0 when idle) and only its
+    // frame/opacity change here. On iOS 4 both un-hiding a sibling and starting
+    // a UIView animation during TouchDown can cancel the touch, so neither is
+    // done in the touch path. The resilient button subclass recovers touches
+    // that UIKit still cancels on a very fast tap.
+    self.pressGlow.alpha = 1.0f;
+}
+
+- (void)transportTouchUpInside:(UIButton *)button {
+    [self transportKeyUp:button];
+}
+
+- (void)transportTouchUpOutside:(UIButton *)button {
+    [self transportKeyUp:button];
+}
+
+- (void)transportTouchCancelled:(UIButton *)button {
+    [self transportKeyUp:button];
 }
 
 - (void)transportKeyUp:(UIButton *)button {
-    if (!self.pressGlow || self.pressGlow.hidden) return;
-    [UIView animateWithDuration:0.16f
-                     animations:^{ self.pressGlow.alpha = 0.0f; }
-                     completion:^(BOOL finished) { self.pressGlow.hidden = YES; }];
+    if (!self.pressGlow) return;
+    self.pressGlow.alpha = 0.0f;
 }
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     if (self.backgroundImageView) self.backgroundImageView.frame = self.view.bounds;
     if (self.scrimView) self.scrimView.frame = self.view.bounds;
+    if (self.gradientScrim) self.gradientScrim.frame = self.scrimView.bounds;
     [self layoutControls];
     [self layoutPages];
     [self layoutPageSubviews];
@@ -1824,7 +2038,7 @@ static const CGFloat transportRowButtonSize = 36.0f;
     UIView *grip = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 40, 5)];
     grip.tag = 99;
     grip.backgroundColor = [LTTheme isModern]
-        ? [LTTheme secondaryText]
+        ? [[LTTheme accent] colorWithAlphaComponent:0.80f]
         : [UIColor colorWithWhite:1.0f alpha:0.55f];
     grip.layer.cornerRadius = 2.5f;
     [strip addSubview:grip];
@@ -1834,14 +2048,27 @@ static const CGFloat transportRowButtonSize = 36.0f;
 - (void)centerGripInHandle:(UIView *)handle {
     UIView *grip = [handle viewWithTag:99];
     if (!grip) return;
+    // On old iOS the handle is deliberately a large transparent hit area, so
+    // centre a much smaller visible bar and park it at the bottom edge instead
+    // of floating in the middle of the empty strip.
+    if (!LTInfoDrawerAllowed() && handle == self.queueHandle) {
+        CGFloat gw = 28.0f, gh = 4.0f;
+        // Park the bar flush against the very bottom edge of the pane. Any inset
+        // here shows up as a blank band between the grip and the drawer's edge.
+        grip.frame = CGRectMake((handle.bounds.size.width - gw) / 2.0f,
+                                handle.bounds.size.height - gh, gw, gh);
+        grip.layer.cornerRadius = gh / 2.0f;
+        return;
+    }
     grip.frame = CGRectMake((handle.bounds.size.width - 40) / 2.0f,
                             (handle.bounds.size.height - 5) / 2.0f, 40, 5);
+    grip.layer.cornerRadius = 2.5f;
 }
 
 - (void)buildQueuePane {
     self.queueHeader = [[UILabel alloc] initWithFrame:CGRectZero];
     self.queueHeader.font = [UIFont boldSystemFontOfSize:14];
-    self.queueHeader.textColor = [self drawerTextColor];
+    self.queueHeader.textColor = [LTTheme isModern] ? [LTTheme accent] : [self drawerTextColor];
     self.queueHeader.backgroundColor = [UIColor clearColor];
     [self.queuePane addSubview:self.queueHeader];
 
@@ -1991,31 +2218,42 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
 
 - (void)buildStatsPane {
     // Lyrics, General and the original video.
-    self.infoPageControl = [[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"Lyrics", @"General", nil]];
+    self.infoPageControl = [[LTCompactSegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"Lyrics", @"General", nil]];
     self.infoPageControl.selectedSegmentIndex = 0;
-    if ([LTTheme usesSkeuomorphicSurfaces]) {
-        // The system's own segmented control was the glossy one: a blue
-        // gradient under the unselected segment and a silver one under the
-        // selected, with the text the other way round. Leaving it to draw
-        // itself is what makes it look right, so its background is not
-        // cleared and the title colours are the classic pairing.
-        [self.infoPageControl setTitleTextAttributes:[NSDictionary dictionaryWithObjectsAndKeys:
-            [UIFont boldSystemFontOfSize:13], NSFontAttributeName,
-            [UIColor whiteColor], NSForegroundColorAttributeName, nil]
-                                           forState:UIControlStateNormal];
-        [self.infoPageControl setTitleTextAttributes:[NSDictionary dictionaryWithObjectsAndKeys:
-            [UIColor colorWithRed:0.11f green:0.24f blue:0.45f alpha:1.0f], NSForegroundColorAttributeName, nil]
-                                           forState:UIControlStateSelected];
+    // Keep this one compact on iOS 4 as well; it lives in a 26pt strip, where
+    // the old Plain style's large text would spill out of the segment.
+    [LTTheme setCompactStyleForSegmentedControl:self.infoPageControl];
+    if ([self.infoPageControl respondsToSelector:@selector(setTitleTextAttributes:forState:)]) {
+        if ([LTTheme usesSkeuomorphicSurfaces]) {
+            // The system's own segmented control was the glossy one: a blue
+            // gradient under the unselected segment and a silver one under the
+            // selected, with the text the other way round. Leaving it to draw
+            // itself is what makes it look right, so its background is not
+            // cleared and the title colours are the classic pairing.
+            NSMutableDictionary *normal = [NSMutableDictionary dictionary];
+            [normal setObject:[UIFont boldSystemFontOfSize:13] forKey:NSFontAttributeName];
+            [normal setObject:[UIColor whiteColor] forKey:NSForegroundColorAttributeName];
+            [self.infoPageControl setTitleTextAttributes:normal forState:UIControlStateNormal];
+            NSMutableDictionary *selected = [NSMutableDictionary dictionary];
+            [selected setObject:[UIColor colorWithRed:0.11f green:0.24f blue:0.45f alpha:1.0f] forKey:NSForegroundColorAttributeName];
+            [self.infoPageControl setTitleTextAttributes:selected forState:UIControlStateSelected];
+        } else {
+            self.infoPageControl.backgroundColor = [UIColor clearColor];
+            NSMutableDictionary *normal = [NSMutableDictionary dictionary];
+            [normal setObject:[UIFont boldSystemFontOfSize:13] forKey:NSFontAttributeName];
+            [normal setObject:([LTTheme isModern] ? [LTTheme secondaryText] : [UIColor colorWithWhite:0.55f alpha:1.0f]) forKey:NSForegroundColorAttributeName];
+            [self.infoPageControl setTitleTextAttributes:normal forState:UIControlStateNormal];
+            NSMutableDictionary *selected = [NSMutableDictionary dictionary];
+            [selected setObject:[UIColor colorWithWhite:0.95f alpha:1.0f] forKey:NSForegroundColorAttributeName];
+            [self.infoPageControl setTitleTextAttributes:selected forState:UIControlStateSelected];
+        }
     } else {
-        self.infoPageControl.backgroundColor = [UIColor clearColor];
-        [self.infoPageControl setTitleTextAttributes:[NSDictionary dictionaryWithObjectsAndKeys:
-            [UIFont boldSystemFontOfSize:13], NSFontAttributeName,
-            [LTTheme isModern] ? [LTTheme secondaryText] : [UIColor colorWithWhite:0.55f alpha:1.0f],
-            NSForegroundColorAttributeName, nil]
-                                           forState:UIControlStateNormal];
-        [self.infoPageControl setTitleTextAttributes:[NSDictionary dictionaryWithObjectsAndKeys:
-            [UIColor colorWithWhite:0.95f alpha:1.0f], NSForegroundColorAttributeName, nil]
-                                           forState:UIControlStateSelected];
+        if (![LTTheme usesSkeuomorphicSurfaces]) {
+            self.infoPageControl.backgroundColor = [UIColor clearColor];
+        }
+        // iOS 4 has no title-attribute API; set the label fonts directly so the
+        // captions stay inside the short segment.
+        [LTTheme setTitleFont:[UIFont boldSystemFontOfSize:11] forSegmentedControl:self.infoPageControl];
     }
     if ([LTTheme isModern]) {
         [LTTheme setTintColor:[LTTheme accent] onView:self.infoPageControl];
@@ -2031,14 +2269,6 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     self.lyricsScroll.directionalLockEnabled = YES;
     self.lyricsScroll.showsHorizontalScrollIndicator = NO;
     [self.statsPane addSubview:self.lyricsScroll];
-
-    // On iOS 6 and earlier the lyrics sit on a sheet of paper, so that the
-    // drawer matches the rest of the app on those systems. It is added to the
-    // scroll view so it slides with the lyrics when the page is dragged.
-    if ([LTTheme usesSkeuomorphicSurfaces]) {
-        self.lyricsPaper = [[LTLyricsPaperView alloc] initWithFrame:CGRectZero];
-        [self.lyricsScroll addSubview:self.lyricsPaper];
-    }
 
     self.generalScroll = [[UIScrollView alloc] initWithFrame:CGRectZero];
     self.generalScroll.backgroundColor = [UIColor clearColor];
@@ -2075,14 +2305,21 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
         UIPanGestureRecognizer *pagePan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(infoPagePanned:)];
         pagePan.delegate = self;
         pagePan.cancelsTouchesInView = NO;
+        pagePan.delaysTouchesBegan = NO;
+        pagePan.delaysTouchesEnded = NO;
         [self.infoPagePans addObject:pagePan];
         [scroll addGestureRecognizer:pagePan];
     }
     self.infoPagePan = nil;
 
     self.statsHandle = [self makeHandleView];
-    [self.statsHandle addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(statsHandleTapped:)]];
-    [self.statsPane addSubview:self.statsHandle];
+    if (LTInfoDrawerAllowed()) {
+        [self.statsHandle addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(statsHandleTapped:)]];
+        [self.statsPane addSubview:self.statsHandle];
+    } else {
+        // No drawer to close on old iOS, so do not show a handle for it either.
+        self.statsHandle.hidden = YES;
+    }
 }
 
 // Keeps a page no wider than the drawer it is in.
@@ -2124,7 +2361,9 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
 
         // Vertical handle strips on the edges facing the main content: queue's
         // on its right edge, lyrics' on its left.
-        self.queueHandle.frame = CGRectMake(dw - strip, 0, strip, h);
+        self.queueHandle.frame = LTInfoDrawerAllowed()
+            ? CGRectMake(dw - strip, 0, strip, h)
+            : CGRectMake(dw - 44.0f, (h - 140.0f) / 2.0f, 44.0f, 140.0f);
         self.queueHeader.frame = CGRectMake(16, 10 + topPad, dw - strip - 16, 22);
         self.queueTable.frame = CGRectMake(0, 36 + topPad, dw - strip, h - 36 - topPad);
 
@@ -2146,13 +2385,18 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
 
     CGFloat drawerH = [self drawerHeight];
     CGFloat handleH = 40.0f;
+    // On old iOS the queue table runs right down to the pane edge so it meets
+    // the bottom-flush grip with no blank band between them.
+    CGFloat tablePad = LTInfoDrawerAllowed() ? handleH : 0.0f;
     CGFloat topPad = [self drawerTopPadding];
     [self clampPageWidths];
     [self relayoutLyrics];
 
-    self.queueHandle.frame = CGRectMake(0, drawerH - handleH, w, handleH);
+    self.queueHandle.frame = LTInfoDrawerAllowed()
+        ? CGRectMake(0, drawerH - handleH, w, handleH)
+        : CGRectMake(0, drawerH - 50.0f, w, 50.0f);
     self.queueHeader.frame = CGRectMake(16, 10 + topPad, w - 32, 22);
-    self.queueTable.frame = CGRectMake(0, 36 + topPad, w, drawerH - 36 - topPad - handleH);
+    self.queueTable.frame = CGRectMake(0, 36 + topPad, w, drawerH - 36 - topPad - tablePad);
 
     self.statsHandle.frame = CGRectMake(0, 0, w, handleH);
     self.infoPageControl.frame = CGRectMake(16, handleH + 2, w - 32, 26);
@@ -2210,6 +2454,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     self.navigationItem.rightBarButtonItem = nil;
     [self refreshSourceLabel];
     [self applyArtworkBackgroundPref];
+    [self applyNowPlayingPolish];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(trackDidChange:)
                                                  name:LTPlayerTrackDidChangeNotification
@@ -2223,6 +2468,9 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
                                                  name:LTPlayerQueueDidChangeNotification
                                                object:nil];
     [self refreshTrack];
+    // iOS 4 does not send -viewDidLayoutSubviews, so make sure the drawer's
+    // subviews have real frames every time the player is shown.
+    [self layoutPageSubviews];
     [self startTimer];
 }
 
@@ -2237,7 +2485,20 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     [super viewDidAppear:animated];
 }
 
+// iOS 4 rotation: the modern layout callback never fires there, so re-lay out
+// the drawers after the interface orientation changes.
+- (void)didRotateFromInterfaceOrientation:(UIInterfaceOrientation)fromInterfaceOrientation {
+    [self layoutPageSubviews];
+}
+
 - (BOOL)prefersStatusBarHidden {
+    return YES;
+}
+
+// iOS 4/5 rotation goes through this method; the iOS 6+ ones below are ignored
+// on the 3GS. Returning YES for every orientation keeps the dock layout and the
+// drawer re-layout above reachable there.
+- (BOOL)shouldAutorotateToInterfaceOrientation:(UIInterfaceOrientation)interfaceOrientation {
     return YES;
 }
 
@@ -2247,8 +2508,8 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     return YES;
 }
 
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
-    return UIInterfaceOrientationMaskAll;
+- (NSUInteger)supportedInterfaceOrientations {
+    return (NSUInteger)UIInterfaceOrientationMaskAll;
 }
 
 #pragma mark - Refresh
@@ -2258,8 +2519,9 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     self.generalPending = nil;
     self.generalFetched = NO;
     self.generalInfo = nil;
-    [self refreshLyricsForCurrentTrack];
-    [self refreshGeneralInfoForCurrentTrack];
+    // The fetch calls below, after the labels and artwork are set up, are the
+    // only ones needed. Calling them here as well used to start two identical
+    // request chains for every track change.
     LTTrack *track = [[LTPlayerController sharedController] currentTrack];
     if (!track) {
         self.titleLabel.text = @"Nothing playing";
@@ -2289,7 +2551,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
             }
         }];
     } else {
-        __weak LTPlayerViewController *weakSelf = self;
+        __unsafe_unretained LTPlayerViewController *weakSelf = self;
         [[LTPlaylistStore sharedStore] resolveThumbnailForTrack:track completion:^(NSString *thumbnailURL) {
             LTPlayerViewController *strongSelf = weakSelf;
             if (!strongSelf || !thumbnailURL.length) return;
@@ -2304,8 +2566,10 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     }
     [self refreshControls];
     [self reloadQueue];
-    [self refreshLyricsForCurrentTrack];
-    [self refreshGeneralInfoForCurrentTrack];
+    if (LTInfoDrawerAllowed()) {
+        [self refreshLyricsForCurrentTrack];
+        [self refreshGeneralInfoForCurrentTrack];
+    }
     [self maybeShowSwipeHint];
 }
 
@@ -2329,7 +2593,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     [self layoutControls];
     self.pagesHint.hidden = NO;
     self.pagesHint.alpha = 0.0f;
-    [UIView animateWithDuration:0.35 animations:^{
+    [LTTransitionSettings animateWithDuration:0.35 animations:^{
         self.pagesHint.alpha = 1.0f;
     }];
     [self.swipeHintTimer invalidate];
@@ -2349,7 +2613,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     UIView *secondary = [self isWidescreen] ? nil : self.artistLabel;
     primary.alpha = 0.0f;
     secondary.alpha = 0.0f;
-    [UIView animateWithDuration:0.35 animations:^{
+    [LTTransitionSettings animateWithDuration:0.35 animations:^{
         self.pagesHint.alpha = 0.0f;
         primary.alpha = 1.0f;
         secondary.alpha = 1.0f;
@@ -2371,6 +2635,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
         self.backgroundImageView = nil;
         [self.scrimView removeFromSuperview];
         self.scrimView = nil;
+        self.gradientScrim = nil;
         self.view.backgroundColor = [UIColor blackColor];
         return;
     }
@@ -2467,7 +2732,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
         self.artworkView.image = outgoing;
     }
 
-    CGFloat duration = [LTTransitionSettings durationFor:0.18f];
+    CGFloat duration = 0.18f;
     CGFloat restX = self.panBaseX;
     CGFloat width = self.artworkView.bounds.size.width;
     CGFloat offX = restX + direction * width;
@@ -2476,7 +2741,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     self.incomingArtworkView.center = CGPointMake(restX + direction * width, self.artworkView.center.y);
     self.incomingArtworkView.alpha = 0.0f;
 
-    [UIView animateWithDuration:duration animations:^{
+    [LTTransitionSettings animateWithDuration:duration animations:^{
         self.artworkView.center = CGPointMake(offX, self.artworkView.center.y);
         self.artworkView.alpha = 0.0f;
         self.artworkView.transform = CGAffineTransformMakeScale(0.9f, 0.9f);
@@ -2498,7 +2763,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
                          palette:[self.paletteCache objectForKey:videoId]];
         return;
     }
-    __weak LTPlayerViewController *weakSelf = self;
+    __unsafe_unretained LTPlayerViewController *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
         UIImage *result = [LTGraphics blurredImageFromImage:image];
         // The thumbnail is tiny, so sampling it for the glow tints is cheap.
@@ -2541,7 +2806,11 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     [self.playlistButton setImage:nil forState:UIControlStateNormal];
     self.playlistButton.titleLabel.font = [UIFont boldSystemFontOfSize:22.0f];
     [self.playlistButton setTitleColor:glyphColor forState:UIControlStateNormal];
-    [self.playlistButton removeTarget:nil action:NULL forControlEvents:UIControlEventTouchUpInside];
+    // Remove only our own action, not every target: a blanket removeTarget:nil
+    // also wipes the press-feedback target added in -addPressFeedbackToButton,
+    // and on iOS 4 mutating a button's targets while it is being touched can
+    // cancel the touch outright.
+    [self.playlistButton removeTarget:self action:@selector(menuTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.playlistButton addTarget:self action:@selector(menuTapped) forControlEvents:UIControlEventTouchUpInside];
 
     [self applyTransportImages];
@@ -2551,7 +2820,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
 // so they are rendered from the Font Awesome glyphs at the size they need rather
 // than the fixed 30x30 bitmap assets. Older layouts keep the original bitmaps.
 - (void)stationMenuTapped:(id)sender {
-    if (self.pressGlow) { self.pressGlow.alpha = 0.0f; self.pressGlow.hidden = YES; }
+    if (self.pressGlow) self.pressGlow.alpha = 0.0f;
     UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"Station Options"
                                                        delegate:self
                                               cancelButtonTitle:@"Cancel"
@@ -2813,13 +3082,19 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
 
 - (void)stateDidChange:(NSNotification *)notification {
     [self refreshControls];
-    [self refreshLyricsForCurrentTrack];
+    if (LTInfoDrawerAllowed()) [self refreshLyricsForCurrentTrack];
 }
 
 - (void)queueDidChange:(NSNotification *)notification {
     [self refreshControls];
     [self reloadQueue];
-    [self refreshLyricsForCurrentTrack];
+    // On iOS 5 and earlier the queue drawer is sized to its rows, so a change in
+    // track count has to re-lay out the pane as well as reload the table.
+    if (!LTInfoDrawerAllowed() && self.view.bounds.size.height >= 1.0f) {
+        [self layoutPages];
+        [self layoutPageSubviews];
+    }
+    if (LTInfoDrawerAllowed()) [self refreshLyricsForCurrentTrack];
 }
 
 #pragma mark - Finger-tracked page sliding
@@ -2887,7 +3162,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     incoming.frame = CGRectOffset(self.infoPageBaseFrame, from, 0);
     incoming.hidden = NO;
     self.infoPageSettling = YES;
-    [UIView animateWithDuration:0.24
+    [LTTransitionSettings animateWithDuration:0.24
                           delay:0.0
                         options:UIViewAnimationOptionCurveEaseOut
                      animations:^{
@@ -2958,7 +3233,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     }
     NSInteger target = commit ? to : from;
     self.infoPageSettling = YES;
-    [UIView animateWithDuration:0.20
+    [LTTransitionSettings animateWithDuration:0.20
                           delay:0.0
                         options:UIViewAnimationOptionCurveEaseOut
                      animations:^{
@@ -2997,27 +3272,30 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
         // when a fetch succeeds; if it fails, this stays on screen instead of an
         // error message.
         NSMutableDictionary *local = [NSMutableDictionary dictionary];
-        if (track.title.length) local[@"title"] = track.title;
-        if (track.artist.length) local[@"uploader"] = track.artist;
-        local[@"localOnly"] = @"1";
+        if (track.title.length) [local setObject:track.title forKey:@"title"];
+        if (track.artist.length) [local setObject:track.artist forKey:@"uploader"];
+        [local setObject:@"1" forKey:@"localOnly"];
         [self renderGeneralInfo:local];
     }
     if (!track.videoId.length) {
         self.generalVideoId = nil;
         return;
     }
-    if ([self.generalVideoId isEqualToString:track.videoId] && self.generalFetched) {
+    if ([self.generalVideoId isEqualToString:track.videoId] &&
+        (self.generalFetched || self.generalFetching)) {
         return;
     }
     // Reset the cached id so a failed fetch is retried on the next track rather
     // than being remembered as "already loaded".
     self.generalVideoId = track.videoId;
+    self.generalFetching = YES;
     [self showGeneralMessage:@"Loading\u2026"];
-    __weak LTPlayerViewController *weakSelf = self;
+    __unsafe_unretained LTPlayerViewController *weakSelf = self;
     [[LTYouTubeClient sharedClient] fetchVideoGeneralInfoForVideoId:track.videoId
                                                           completion:^(NSDictionary *info, NSError *error) {
         LTPlayerViewController *strongSelf = weakSelf;
         if (!strongSelf) return;
+        strongSelf.generalFetching = NO;
         if (![[[LTPlayerController sharedController] currentTrack].videoId isEqualToString:track.videoId]) {
             return;
         }
@@ -3092,7 +3370,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
         self.generalAvatar.clipsToBounds = YES;
         self.generalAvatar.layer.cornerRadius = 32.0f;
         [self.generalScroll addSubview:self.generalAvatar];
-        __weak LTPlayerViewController *weakSelf = self;
+        __unsafe_unretained LTPlayerViewController *weakSelf = self;
         [[LTYouTubeClient sharedClient] loadImageWithURL:avatarURL completion:^(UIImage *image) {
             if (image) weakSelf.generalAvatar.image = image;
         }];
@@ -3206,7 +3484,7 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     }
 
     [self showLyricsMessage:@"Loading lyrics\u2026"];
-    __weak LTPlayerViewController *weakSelf = self;
+    __unsafe_unretained LTPlayerViewController *weakSelf = self;
     [[LTYouTubeClient sharedClient] fetchTimedLyricsForVideoId:track.videoId completion:^(NSDictionary *result, NSError *error) {
         LTPlayerViewController *strongSelf = weakSelf;
         if (!strongSelf) return;

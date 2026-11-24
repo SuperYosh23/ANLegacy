@@ -1,4 +1,5 @@
 #import "LTOneHandedModeViewController.h"
+#import "LTTraitCompat.h"
 #import "LTOneHandedMode.h"
 #import "LTAppDelegate.h"
 #import "LTTheme.h"
@@ -13,7 +14,7 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     if ([self respondsToSelector:@selector(setEdgesForExtendedLayout:)]) {
-        self.edgesForExtendedLayout = UIRectEdgeNone;
+        [(id)self setValue:[NSNumber numberWithInteger:0] forKey:@"edgesForExtendedLayout"];
     }
     self.title = @"One-Handed Mode";
     self.view.backgroundColor = [LTTheme groupedBackground];
@@ -31,7 +32,7 @@
     [self.tableView reloadData];
 }
 
-- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+- (void)traitCollectionDidChange:(id)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     self.view.backgroundColor = [LTTheme groupedBackground];
     self.tableView.backgroundColor = [LTTheme groupedBackground];

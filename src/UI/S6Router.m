@@ -20,7 +20,7 @@
 
 @implementation S6ActionSheet
 
-static __weak S6ActionSheet *S6ShownSheet;
+static __unsafe_unretained S6ActionSheet *S6ShownSheet;
 
 + (BOOL)pressButtonTitled:(NSString *)title
 {
@@ -241,8 +241,8 @@ static NSUInteger S6HandoffGeneration;
     else if ([item isKindOfClass:[S6Track class]]) {
         S6Track *t = item;
         [[S6Player shared] playTracks:@[ t ] startingAt:0 contextURI:t.uri contextName:t.isEpisode ? t.album.name : t.name];
-    } else if ([item isKindOfClass:[NSDictionary class]] && [item[@"uri"] length]) {
-        [self push:[[S6CategoryViewController alloc] initWithCategoryId:item[@"uri"] name:item[@"title"]]];
+    } else if ([item isKindOfClass:[NSDictionary class]] && [[item objectForKey:@"uri"] length]) {
+        [self push:[[S6CategoryViewController alloc] initWithCategoryId:[item objectForKey:@"uri"] name:[item objectForKey:@"title"]]];
     }
 }
 

@@ -264,11 +264,11 @@ UIView *S6SectionHeader(NSString *title, CGFloat width)
         card.hidden = i >= items.count;
         if (card.hidden) continue;
         NSDictionary *d = items[i];
-        card.round = [d[@"round"] boolValue];
-        card.item = d[@"item"];
-        card.titleLabel.text = [S6Utils displayText:d[@"title"]];
-        card.subtitleLabel.text = [S6Utils displayText:d[@"subtitle"]];
-        [card.art setImageURL:d[@"image"] placeholder:card.round ? [theme artistPlaceholderWithSize:width] : [theme artPlaceholderWithSize:width]];
+        card.round = [[d objectForKey:@"round"] boolValue];
+        card.item = [d objectForKey:@"item"];
+        card.titleLabel.text = [S6Utils displayText:[d objectForKey:@"title"]];
+        card.subtitleLabel.text = [S6Utils displayText:[d objectForKey:@"subtitle"]];
+        [card.art setImageURL:[d objectForKey:@"image"] placeholder:card.round ? [theme artistPlaceholderWithSize:width] : [theme artPlaceholderWithSize:width]];
         card.frame = CGRectMake(x, 10, width, width + 44);
         [card setNeedsLayout];
         x += width + gap;
@@ -311,7 +311,7 @@ NSDictionary *S6CardFor(id item)
     }
     if ([item isKindOfClass:[NSDictionary class]]) {
         NSDictionary *c = item;
-        return @{ @"title": c[@"title"] ?: @"", @"subtitle": @"", @"image": c[@"image"] ?: @"", @"item": c };
+        return @{ @"title": [c objectForKey:@"title"] ?: @"", @"subtitle": @"", @"image": [c objectForKey:@"image"] ?: @"", @"item": c };
     }
     return nil;
 }
@@ -416,9 +416,9 @@ NSDictionary *S6CardFor(id item)
         if (t.hidden) continue;
         NSDictionary *d = tiles[i];
         t.item = d;
-        t.titleLabel.text = d[@"title"];
-        t.backgroundColor = [S6Utils colorFromHex:d[@"color"]] ?: [UIColor darkGrayColor];
-        [t.art setImageURL:d[@"image"] placeholder:nil];
+        t.titleLabel.text = [d objectForKey:@"title"];
+        t.backgroundColor = [S6Utils colorFromHex:[d objectForKey:@"color"]] ?: [UIColor darkGrayColor];
+        [t.art setImageURL:[d objectForKey:@"image"] placeholder:nil];
     }
     self.tag = columns;
     [self setNeedsLayout];

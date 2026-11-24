@@ -561,9 +561,9 @@ static NSString *LTLucideNameForFAGlyph(unichar glyph) {
 // its glows to match the artwork. Deliberately coarse: the source is already
 // the ~100px blurred thumbnail, so a small grid is plenty.
 + (NSArray *)dominantColorsFromImage:(UIImage *)image count:(NSUInteger)count {
-    if (!image || count == 0) return @[];
+    if (!image || count == 0) return [NSArray array];
     CGImageRef cgSrc = image.CGImage;
-    if (!cgSrc) return @[];
+    if (!cgSrc) return [NSArray array];
 
     const size_t grid = 32;
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
@@ -571,7 +571,7 @@ static NSString *LTLucideNameForFAGlyph(unichar glyph) {
     CGContextRef ctx = CGBitmapContextCreate(buf, grid, grid, 8, grid * 4, cs,
                                              kCGImageAlphaPremultipliedLast | kCGBitmapByteOrderDefault);
     CGColorSpaceRelease(cs);
-    if (!ctx) { free(buf); return @[]; }
+    if (!ctx) { free(buf); return [NSArray array]; }
     CGContextSetInterpolationQuality(ctx, kCGInterpolationMedium);
     CGContextDrawImage(ctx, CGRectMake(0, 0, grid, grid), cgSrc);
     CGContextRelease(ctx);
@@ -584,7 +584,7 @@ static NSString *LTLucideNameForFAGlyph(unichar glyph) {
     double *sumB = (double *)calloc(kBuckets, sizeof(double));
     if (!counts || !sumR || !sumG || !sumB) {
         free(buf); free(counts); free(sumR); free(sumG); free(sumB);
-        return @[];
+        return [NSArray array];
     }
 
     for (size_t i = 0; i < grid * grid; i++) {

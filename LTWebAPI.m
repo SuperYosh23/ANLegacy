@@ -1,4 +1,5 @@
 #import "LTWebAPI.h"
+#import "S6JSON.h"
 #import "LTArtworkBackground.h"
 #import "LTYouTubeClient.h"
 #import "LTModel.h"
@@ -30,14 +31,14 @@ static const NSInteger kLTWebAudioPort = 3614;
     if (thumb.length) [thumbnails addObject:@{@"url": thumb}];
 
     NSMutableDictionary *out = [NSMutableDictionary dictionary];
-    out[@"videoId"] = track.videoId ?: @"";
-    out[@"title"] = track.title ?: @"";
-    out[@"artists"] = artists;
-    out[@"channelTitle"] = track.artist ?: @"";
-    out[@"channelId"] = @"";
-    out[@"thumbnails"] = thumbnails;
-    out[@"duration_seconds"] = @(track.duration);
-    out[@"album"] = @{@"name": track.album ?: @"", @"id": @""};
+    [out setObject:track.videoId ?: @"" forKey:@"videoId"];
+    [out setObject:track.title ?: @"" forKey:@"title"];
+    [out setObject:artists forKey:@"artists"];
+    [out setObject:track.artist ?: @"" forKey:@"channelTitle"];
+    [out setObject:@"" forKey:@"channelId"];
+    [out setObject:thumbnails forKey:@"thumbnails"];
+    [out setObject:@(track.duration) forKey:@"duration_seconds"];
+    [out setObject:@{@"name": track.album ?: @"", @"id": @""} forKey:@"album"];
     return out;
 }
 
@@ -48,17 +49,17 @@ static const NSInteger kLTWebAudioPort = 3614;
     if (item.thumbnailURL.length) [thumbnails addObject:@{@"url": item.thumbnailURL}];
 
     NSMutableDictionary *out = [NSMutableDictionary dictionary];
-    out[@"type"] = @"album";
-    out[@"browseId"] = item.browseId ?: @"";
-    out[@"playlistId"] = item.browseId ?: @"";
-    out[@"title"] = item.title ?: @"";
-    out[@"artist"] = item.subtitle ?: @"";
-    out[@"channelTitle"] = item.subtitle ?: @"";
-    out[@"channelId"] = @"";
-    out[@"thumbnails"] = thumbnails;
-    out[@"itemCount"] = @(0);
-    out[@"trackCount"] = @(0);
-    out[@"year"] = @"";
+    [out setObject:@"album" forKey:@"type"];
+    [out setObject:item.browseId ?: @"" forKey:@"browseId"];
+    [out setObject:item.browseId ?: @"" forKey:@"playlistId"];
+    [out setObject:item.title ?: @"" forKey:@"title"];
+    [out setObject:item.subtitle ?: @"" forKey:@"artist"];
+    [out setObject:item.subtitle ?: @"" forKey:@"channelTitle"];
+    [out setObject:@"" forKey:@"channelId"];
+    [out setObject:thumbnails forKey:@"thumbnails"];
+    [out setObject:@(0) forKey:@"itemCount"];
+    [out setObject:@(0) forKey:@"trackCount"];
+    [out setObject:@"" forKey:@"year"];
     return out;
 }
 
@@ -74,7 +75,8 @@ static const NSInteger kLTWebAudioPort = 3614;
     NSArray *items = nil;
 
     NSString *tail = [path hasPrefix:@"/api/"] ? [path substringFromIndex:5] : path;
-    NSString *head = [[tail componentsSeparatedByString:@"/"] firstObject];
+    NSArray *parts = [tail componentsSeparatedByString:@"/"];
+    NSString *head = [parts count] ? [parts objectAtIndex:0] : nil;
     NSString *rest = @"";
     NSArray *segments = [tail componentsSeparatedByString:@"/"];
     if (segments.count > 1) {
@@ -89,7 +91,7 @@ static const NSInteger kLTWebAudioPort = 3614;
         NSInteger limit = [[params objectForKey:@"limit"] integerValue];
         if (limit <= 0) limit = 20;
         items = [self search:q kind:kind limit:limit];
-        payload = @{@"results": items ?: @[]};
+        payload = @{@"results": items ?: [NSArray array]};
     } else if ([head isEqualToString:@"artist"]) {
         // Artist search, as opposed to /api/artist/<id> which is one artist's
         // page. The two share a prefix, so the browse form is distinguished by
@@ -100,7 +102,7 @@ static const NSInteger kLTWebAudioPort = 3614;
             NSString *q = [params objectForKey:@"q"] ?: @"";
             NSInteger limit = [[params objectForKey:@"limit"] integerValue];
             if (limit <= 0) limit = 10;
-            payload = @{@"results": [self search:q kind:@"artists" limit:limit] ?: @[]};
+            payload = @{@"results": [self search:q kind:@"artists" limit:limit] ?: [NSArray array]};
         }
     } else if ([head isEqualToString:@"album"]) {
         if (rest.length) {
@@ -109,7 +111,7 @@ static const NSInteger kLTWebAudioPort = 3614;
             NSString *q = [params objectForKey:@"q"] ?: @"";
             NSInteger limit = [[params objectForKey:@"limit"] integerValue];
             if (limit <= 0) limit = 10;
-            payload = @{@"results": [self search:q kind:@"albums" limit:limit] ?: @[]};
+            payload = @{@"results": [self search:q kind:@"albums" limit:limit] ?: [NSArray array]};
         }
     } else if ([head isEqualToString:@"artist"]) {
         payload = [self artistForBrowseId:rest];
@@ -140,15 +142,15 @@ static const NSInteger kLTWebAudioPort = 3614;
     } else if ([head isEqualToString:@"recommendations"]) {
         // Not implemented on the phone. An empty list lets the UI render
         // without the section rather than erroring out.
-        payload = @{@"tracks": @[]};
+        payload = @{@"tracks": [NSArray array]};
     } else if ([head isEqualToString:@"download"]) {
         payload = @{@"status": @"unsupported", @"message": @"Downloading is only available in the native app."};
     } else if ([head isEqualToString:@"log"]) {
         // The web page posts uncaught JavaScript errors here. A blank page on
         // the phone is otherwise invisible: no crash, no console, nothing.
-        NSDictionary *report = @{};
+        NSDictionary *report = [NSDictionary dictionary];
         if (body.length) {
-            id parsed = [NSJSONSerialization JSONObjectWithData:body options:0 error:NULL];
+            id parsed = [S6JSON objectWithData:body error:NULL];
             if ([parsed isKindOfClass:[NSDictionary class]]) report = parsed;
         }
         // Newlines are flattened: the log is line-based, and a stack that spans
@@ -187,18 +189,18 @@ static const NSInteger kLTWebAudioPort = 3614;
         payload = @{@"error": @"failed"};
         if (status) *status = 500;
     }
-    NSData *json = [NSJSONSerialization dataWithJSONObject:payload options:0 error:NULL];
+    NSData *json = [S6JSON dataWithObject:payload error:NULL];
     return json ?: [NSData data];
 }
 
 #pragma mark - Routes
 
 - (NSArray *)search:(NSString *)query kind:(NSString *)kind limit:(NSInteger)limit {
-    if (!query.length) return @[];
+    if (!query.length) return [NSArray array];
 
     // The web app asks for "songs" and "albums"; the iOS client uses the same
     // type names.
-    __block NSArray *results = @[];
+    __block NSArray *results = [NSArray array];
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     [[LTYouTubeClient sharedClient] searchWithQuery:query type:kind completion:^(NSArray *items, NSError *error) {
         NSMutableArray *mapped = [NSMutableArray array];
@@ -228,16 +230,16 @@ static const NSInteger kLTWebAudioPort = 3614;
             NSMutableArray *trackDicts = [NSMutableArray array];
             for (LTTrack *track in tracks) {
                 NSMutableDictionary *d = [[LTWebAPI dictionaryForTrack:track] mutableCopy];
-                d[@"album"] = @{@"name": info[@"title"] ?: track.album ?: @"", @"id": browseId};
+                [d setObject:@{@"name": [info objectForKey:@"title"] ?: track.album ?: @"", @"id": browseId} forKey:@"album"];
                 [trackDicts addObject:d];
             }
             NSMutableArray *thumbnails = [NSMutableArray array];
-            NSString *thumb = info[@"thumbnail"];
+            NSString *thumb = [info objectForKey:@"thumbnail"];
             if (thumb.length) [thumbnails addObject:@{@"url": thumb}];
             out = @{
-                @"title": info[@"title"] ?: @"",
-                @"artists": @[@{@"name": info[@"subtitle"] ?: @"", @"id": @""}],
-                @"year": info[@"year"] ?: @"",
+                @"title": [info objectForKey:@"title"] ?: @"",
+                @"artists": @[@{@"name": [info objectForKey:@"subtitle"] ?: @"", @"id": @""}],
+                @"year": [info objectForKey:@"year"] ?: @"",
                 @"thumbnails": thumbnails,
                 @"tracks": trackDicts,
             };
@@ -266,11 +268,11 @@ static const NSInteger kLTWebAudioPort = 3614;
                 [albumDicts addObject:[LTWebAPI dictionaryForBrowseItem:album]];
             }
             NSMutableArray *thumbnails = [NSMutableArray array];
-            NSString *thumb = info[@"thumbnail"];
+            NSString *thumb = [info objectForKey:@"thumbnail"];
             if (thumb.length) [thumbnails addObject:@{@"url": thumb}];
             out = @{
-                @"title": info[@"title"] ?: @"",
-                @"artists": @[@{@"name": info[@"title"] ?: @"", @"id": browseId}],
+                @"title": [info objectForKey:@"title"] ?: @"",
+                @"artists": @[@{@"name": [info objectForKey:@"title"] ?: @"", @"id": browseId}],
                 @"thumbnails": thumbnails,
                 @"tracks": trackDicts,
                 @"albums": albumDicts,
@@ -295,11 +297,11 @@ static const NSInteger kLTWebAudioPort = 3614;
                 [trackDicts addObject:[LTWebAPI dictionaryForTrack:track]];
             }
             NSMutableArray *thumbnails = [NSMutableArray array];
-            NSString *thumb = info[@"thumbnail"];
+            NSString *thumb = [info objectForKey:@"thumbnail"];
             if (thumb.length) [thumbnails addObject:@{@"url": thumb}];
             out = @{
-                @"title": info[@"title"] ?: @"",
-                @"owner": @{@"name": info[@"subtitle"] ?: @""},
+                @"title": [info objectForKey:@"title"] ?: @"",
+                @"owner": @{@"name": [info objectForKey:@"subtitle"] ?: @""},
                 @"thumbnails": thumbnails,
                 @"trackCount": @(tracks.count),
                 @"tracks": trackDicts,
@@ -323,14 +325,14 @@ static const NSInteger kLTWebAudioPort = 3614;
             out = @{
                 @"videoDetails": @{
                     @"videoId": videoId,
-                    @"title": info[@"title"] ?: @"",
-                    @"author": info[@"uploader"] ?: @"",
-                    @"channelId": info[@"channelId"] ?: @"",
-                    @"lengthSeconds": @((int)([info[@"durationSeconds"] doubleValue])),
+                    @"title": [info objectForKey:@"title"] ?: @"",
+                    @"author": [info objectForKey:@"uploader"] ?: @"",
+                    @"channelId": [info objectForKey:@"channelId"] ?: @"",
+                    @"lengthSeconds": @((int)([[info objectForKey:@"durationSeconds"] doubleValue])),
                     @"shortDescription": @"",
                     @"thumbnail": @{@"thumbnails": thumbnails},
                 },
-                @"microformat": @{},
+                @"microformat": [NSDictionary dictionary],
             };
         }
         dispatch_semaphore_signal(done);
@@ -438,33 +440,33 @@ static const NSInteger kLTWebAudioPort = 3614;
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     NSMutableDictionary *out = [NSMutableDictionary dictionary];
 
-    out[@"keepAwake"] = @([defaults boolForKey:@"LTKeepAwake"]);
-    out[@"showKbpsCounter"] = @([defaults boolForKey:@"LTShowKbpsCounter"]);
-    out[@"albumArtBackground"] = @([LTArtworkBackground enabled]);
-    out[@"animationsEnabled"] = @([LTTransitionSettings animationsEnabled]);
-    out[@"transitionSpeed"] = @([LTTransitionSettings speedMultiplier]);
-    out[@"iPodModeEnabled"] = @([defaults boolForKey:@"LTiPodModeEnabled"]);
-    out[@"oneHandedMode"] = @([LTOneHandedMode mode]);
-    out[@"oneHandedSupported"] = @([LTOneHandedMode isSupported]);
-    out[@"recentsTileSize"] = @([defaults floatForKey:@"LTHomeTileSize"]);
-    out[@"hapticStrength"] = @([LTHaptics strength]);
-    out[@"hapticStrengthLabel"] = [LTHaptics currentStrengthLabel];
-    out[@"lyricsOffset"] = @(LTLyricsOffset());
-    out[@"appIcon"] = [LTAppIcon currentIconName] ?: @"";
-    out[@"appIconLabel"] = [LTAppIcon currentIconLabel] ?: @"";
-    out[@"appIconPickerSupported"] = @([LTAppIcon isPickerSupported]);
-    out[@"theme"] = @([LTTheme currentTheme]);
-    out[@"themeName"] = [LTTheme nameForTheme:[LTTheme currentTheme]];
+    [out setObject:@([defaults boolForKey:@"LTKeepAwake"]) forKey:@"keepAwake"];
+    [out setObject:@([defaults boolForKey:@"LTShowKbpsCounter"]) forKey:@"showKbpsCounter"];
+    [out setObject:@([LTArtworkBackground enabled]) forKey:@"albumArtBackground"];
+    [out setObject:@([LTTransitionSettings animationsEnabled]) forKey:@"animationsEnabled"];
+    [out setObject:@([LTTransitionSettings speedMultiplier]) forKey:@"transitionSpeed"];
+    [out setObject:@([defaults boolForKey:@"LTiPodModeEnabled"]) forKey:@"iPodModeEnabled"];
+    [out setObject:@([LTOneHandedMode mode]) forKey:@"oneHandedMode"];
+    [out setObject:@([LTOneHandedMode isSupported]) forKey:@"oneHandedSupported"];
+    [out setObject:@([defaults floatForKey:@"LTHomeTileSize"]) forKey:@"recentsTileSize"];
+    [out setObject:@([LTHaptics strength]) forKey:@"hapticStrength"];
+    [out setObject:[LTHaptics currentStrengthLabel] forKey:@"hapticStrengthLabel"];
+    [out setObject:@(LTLyricsOffset()) forKey:@"lyricsOffset"];
+    [out setObject:[LTAppIcon currentIconName] ?: @"" forKey:@"appIcon"];
+    [out setObject:[LTAppIcon currentIconLabel] ?: @"" forKey:@"appIconLabel"];
+    [out setObject:@([LTAppIcon isPickerSupported]) forKey:@"appIconPickerSupported"];
+    [out setObject:@([LTTheme currentTheme]) forKey:@"theme"];
+    [out setObject:[LTTheme nameForTheme:[LTTheme currentTheme]] forKey:@"themeName"];
 
-    out[@"sleepTimerActive"] = @([[LTSleepTimer shared] isActive]);
-    out[@"sleepTimerMinutes"] = @([[LTSleepTimer shared] remainingMinutes]);
+    [out setObject:@([[LTSleepTimer shared] isActive]) forKey:@"sleepTimerActive"];
+    [out setObject:@([[LTSleepTimer shared] remainingMinutes]) forKey:@"sleepTimerMinutes"];
 
-    out[@"offlineDownloads"] = @([[LTPlaylistStore sharedStore] offlineFileCount]);
-    out[@"pendingDownloads"] = @([[LTPlaylistStore sharedStore] pendingDownloadCount]);
-    out[@"playlists"] = @([[LTPlaylistStore sharedStore] playlists].count);
+    [out setObject:@([[LTPlaylistStore sharedStore] offlineFileCount]) forKey:@"offlineDownloads"];
+    [out setObject:@([[LTPlaylistStore sharedStore] pendingDownloadCount]) forKey:@"pendingDownloads"];
+    [out setObject:@([[LTPlaylistStore sharedStore] playlists].count) forKey:@"playlists"];
 
     NSString *version = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleVersion"];
-    out[@"version"] = version ?: @"";
+    [out setObject:version ?: @"" forKey:@"version"];
     return out;
 }
 
@@ -472,9 +474,9 @@ static const NSInteger kLTWebAudioPort = 3614;
 // ones that need a native screen (the icon picker, the sleep timer sheet) are
 // left to the native app.
 - (NSDictionary *)applySettingFromBody:(NSData *)body {
-    NSDictionary *request = @{};
+    NSDictionary *request = [NSDictionary dictionary];
     if (body.length) {
-        id parsed = [NSJSONSerialization JSONObjectWithData:body options:0 error:NULL];
+        id parsed = [S6JSON objectWithData:body error:NULL];
         if ([parsed isKindOfClass:[NSDictionary class]]) request = parsed;
     }
     NSString *key = [request objectForKey:@"key"];

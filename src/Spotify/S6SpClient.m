@@ -12,7 +12,7 @@
 {
     static dispatch_queue_t q;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ q = dispatch_queue_create("com.samcejko.sixify.spclient", DISPATCH_QUEUE_CONCURRENT); });
+    dispatch_once(&once, ^{ q = dispatch_queue_create("com.samcejko.sixify.spclient", NULL /* was DISPATCH_QUEUE_CONCURRENT */); });
     return q;
 }
 
@@ -38,9 +38,9 @@
         if (!token) return nil;
         NSMutableDictionary *headers = [NSMutableDictionary dictionaryWithDictionary:@{ @"Authorization": [@"Bearer " stringByAppendingString:token] }];
         NSString *clientToken = [[S6Tokens shared] clientTokenWithError:NULL];
-        if (clientToken) headers[@"client-token"] = clientToken;
-        if (accept) headers[@"Accept"] = accept;
-        if (contentType) headers[@"Content-Type"] = contentType;
+        if (clientToken) [headers setObject:clientToken forKey:@"client-token"];
+        if (accept) [headers setObject:accept forKey:@"Accept"];
+        if (contentType) [headers setObject:contentType forKey:@"Content-Type"];
         if (extraHeaders) [headers addEntriesFromDictionary:extraHeaders];
         NSInteger s = 0;
         NSData *data = S6SyncRequest(method, url, headers, body, &s, NULL, error);
@@ -135,8 +135,8 @@
         NSData *data = [self request:@"GET" path:path body:nil contentType:nil accept:@"application/json" status:NULL error:&error];
         NSDictionary *json = data ? S6Dict([S6Utils JSONObjectFromData:data]) : nil;
         NSMutableArray *uris = [NSMutableArray array];
-        for (id t in S6Arr(json[@"tracks"])) {
-            NSString *u = S6Str(S6Dict(t)[@"uri"]);
+        for (id t in S6Arr([json objectForKey:@"tracks"])) {
+            NSString *u = S6Str([S6Dict(t) objectForKey:@"uri"]);
             if ([u hasPrefix:@"spotify:track:"]) [uris addObject:u];
         }
         if (!uris.count && !error) error = S6MakeError(S6ErrorAPI, L(@"No radio for this."));

@@ -1,4 +1,5 @@
 ﻿#import "S6ImageLoader.h"
+#import <objc/message.h>
 #import "S6HTTP.h"
 #import "S6Utils.h"
 #import "S6Common.h"
@@ -63,9 +64,9 @@ static UIImage *S6AnimatedImage(CGImageSourceRef source, size_t count, NSUIntege
             double delay = 0.1;
             CFDictionaryRef props = CGImageSourceCopyPropertiesAtIndex(source, i, NULL);
             if (props) {
-                NSDictionary *gif = S6Dict(((__bridge NSDictionary *)props)[(__bridge NSString *)kCGImagePropertyGIFDictionary]);
-                NSNumber *n = gif[(__bridge NSString *)kCGImagePropertyGIFUnclampedDelayTime];
-                if (![n isKindOfClass:[NSNumber class]] || n.doubleValue <= 0) n = gif[(__bridge NSString *)kCGImagePropertyGIFDelayTime];
+                NSDictionary *gif = S6Dict([(__bridge NSDictionary *)props objectForKey:(__bridge NSString *)kCGImagePropertyGIFDictionary]);
+                NSNumber *n = [gif objectForKey:(__bridge NSString *)kCGImagePropertyGIFUnclampedDelayTime];
+                if (![n isKindOfClass:[NSNumber class]] || n.doubleValue <= 0) n = [gif objectForKey:(__bridge NSString *)kCGImagePropertyGIFDelayTime];
                 if ([n isKindOfClass:[NSNumber class]] && n.doubleValue > 0) delay = n.doubleValue;
                 CFRelease(props);
             }
@@ -85,13 +86,14 @@ static UIImage *S6AnimatedImage(CGImageSourceRef source, size_t count, NSUIntege
         // UIImage shows every entry for the same time: a frame that stays longer is entered several times
         NSMutableArray *spread = [NSMutableArray arrayWithCapacity:(NSUInteger)(total / gcd)];
         for (NSUInteger i = 0; i < frames.count; i++) {
-            NSInteger repeat = [delays[i] integerValue] / gcd;
-            for (NSInteger k = 0; k < repeat; k++) [spread addObject:frames[i]];
+            NSInteger repeat = [[delays objectAtIndex:i] integerValue] / gcd;
+            for (NSInteger k = 0; k < repeat; k++) [spread addObject:[frames objectAtIndex:i]];
         }
         if (spread.count) sequence = spread;
     }
     if (costOut) *costOut = bytes;
-    return [UIImage animatedImageWithImages:sequence duration:total / 100.0];
+    if ([UIImage respondsToSelector:@selector(animatedImageWithImages:duration:)]) return ((UIImage *(*)(id,SEL,id,NSTimeInterval))objc_msgSend)([UIImage class], @selector(animatedImageWithImages:duration:), sequence, total / 100.0);
+    return [sequence count] ? [sequence objectAtIndex:0] : nil;
 }
 
 static UIImage *S6DecodeImage(NSData *data, CGFloat maxPixels, BOOL animate, NSUInteger animationBudget, NSUInteger *costOut)
@@ -155,7 +157,7 @@ static UIImage *S6DecodeImage(NSData *data, CGFloat maxPixels, BOOL animate, NSU
 @property (nonatomic, strong) NSMutableArray *queue;          // jobs not started yet, the newest last
 @property (nonatomic, strong) NSMutableDictionary *failed;    // url -> NSDate
 @property (nonatomic) NSInteger running;
-@property (nonatomic, strong) dispatch_queue_t workQueue;
+@property (nonatomic, assign) dispatch_queue_t workQueue;
 @property (nonatomic, copy) NSString *directory;
 @end
 
@@ -179,7 +181,7 @@ static UIImage *S6DecodeImage(NSData *data, CGFloat maxPixels, BOOL animate, NSU
         _queue = [NSMutableArray array];
         _failed = [NSMutableDictionary dictionary];
         _animationAllowed = YES;
-        _workQueue = dispatch_queue_create("com.samcejko.sixify.images", DISPATCH_QUEUE_CONCURRENT);
+        self.workQueue = dispatch_queue_create("com.samcejko.sixify.images", NULL /* was DISPATCH_QUEUE_CONCURRENT */);
         _directory = [[S6Utils cachesPath] stringByAppendingPathComponent:@"images"];
         [[NSFileManager defaultManager] createDirectoryAtPath:_directory withIntermediateDirectories:YES attributes:nil error:NULL];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(clearMemory)
@@ -207,7 +209,7 @@ static UIImage *S6DecodeImage(NSData *data, CGFloat maxPixels, BOOL animate, NSU
 
 - (BOOL)hasFailed:(NSString *)url
 {
-    NSDate *when = url.length ? self.failed[url] : nil;
+    NSDate *when = url.length ? [self.failed objectForKey:url] : nil;
     if (!when) return NO;
     if (-[when timeIntervalSinceNow] > S6FailureRetryInterval) {
         [self.failed removeObjectForKey:url];
@@ -218,13 +220,13 @@ static UIImage *S6DecodeImage(NSData *data, CGFloat maxPixels, BOOL animate, NSU
 
 - (S6ImageJob *)jobForURL:(NSString *)url maxPixels:(CGFloat)maxPixels
 {
-    S6ImageJob *job = self.jobs[url];
+    S6ImageJob *job = [self.jobs objectForKey:url];
     if (!job) {
         job = [[S6ImageJob alloc] init];
         job.url = url;
         job.maxPixels = maxPixels;
         job.tokens = [NSMutableArray array];
-        self.jobs[url] = job;
+        [self.jobs setObject:job forKey:url];
         [self.queue addObject:job];
     } else if (!job.started) {
         // asked for again: to the front of the line
@@ -271,7 +273,7 @@ static UIImage *S6DecodeImage(NSData *data, CGFloat maxPixels, BOOL animate, NSU
     if (![token isKindOfClass:[S6ImageToken class]]) return;
     S6ImageToken *t = token;
     t.completion = nil;
-    S6ImageJob *job = t.url ? self.jobs[t.url] : nil;
+    S6ImageJob *job = t.url ? [self.jobs objectForKey:t.url] : nil;
     if (!job) return;
     [job.tokens removeObjectIdenticalTo:t];
     if (!job.started && !job.notify && job.tokens.count == 0) {
@@ -340,12 +342,12 @@ static UIImage *S6DecodeImage(NSData *data, CGFloat maxPixels, BOOL animate, NSU
 - (void)finishJob:(S6ImageJob *)job image:(UIImage *)image cost:(NSUInteger)cost
 {
     self.running--;
-    if (self.jobs[job.url] == job) [self.jobs removeObjectForKey:job.url];
+    if ([self.jobs objectForKey:job.url] == job) [self.jobs removeObjectForKey:job.url];
     if (image) {
         [self.memory setObject:image forKey:job.url cost:MAX(cost, (NSUInteger)1024)];
         [self.failed removeObjectForKey:job.url];
     } else {
-        self.failed[job.url] = [NSDate date];
+        [self.failed setObject:[NSDate date] forKey:job.url];
     }
     for (S6ImageToken *token in [job.tokens copy]) {
         void (^completion)(UIImage *) = token.completion;
@@ -414,11 +416,11 @@ static UIImage *S6DecodeImage(NSData *data, CGFloat maxPixels, BOOL animate, NSU
                 [files addObject:@[modified, @([attributes fileSize]), path]];
             }
             if (total > S6DiskMaxBytes) {
-                [files sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) { return [a[0] compare:b[0]]; }];
+                [files sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) { return [[a objectAtIndex:0] compare:[b objectAtIndex:0]]; }];
                 for (NSArray *f in files) {
                     if (total <= S6DiskMaxBytes * 3 / 4) break;
-                    [fm removeItemAtPath:f[2] error:NULL];
-                    total -= MIN(total, [f[1] unsignedLongLongValue]);
+                    [fm removeItemAtPath:[f objectAtIndex:2] error:NULL];
+                    total -= MIN(total, [[f objectAtIndex:1] unsignedLongLongValue]);
                     removed++;
                 }
             }
@@ -473,7 +475,7 @@ static UIImage *S6DecodeImage(NSData *data, CGFloat maxPixels, BOOL animate, NSU
         return;
     }
     self.image = placeholder;
-    __weak S6ImageView *weakSelf = self;
+    __unsafe_unretained S6ImageView *weakSelf = self;
     NSString *expected = [url copy];
     __block BOOL answered = NO;
     id token = [loader loadImage:url maxPixels:self.maxPixels completion:^(UIImage *image) {

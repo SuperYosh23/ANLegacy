@@ -1,4 +1,5 @@
 #import "LTHeaderView.h"
+#import <QuartzCore/QuartzCore.h>
 #import "LTYouTubeClient.h"
 #import "LTTheme.h"
 
@@ -49,7 +50,7 @@
 }
 
 - (UIButton *)actionButtonWithTitle:(NSString *)title {
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeRoundedRect];
     button.titleLabel.font = [UIFont boldSystemFontOfSize:15];
     [button setTitle:title forState:UIControlStateNormal];
     [button setTitleColor:[LTTheme text] forState:UIControlStateNormal];
@@ -97,7 +98,7 @@
 - (void)setArtworkURL:(NSString *)urlString {
     _artworkView.image = nil;
     if (!urlString.length) return;
-    __weak LTHeaderView *weakSelf = self;
+    __unsafe_unretained LTHeaderView *weakSelf = self;
     [[LTYouTubeClient sharedClient] loadImageWithURL:urlString completion:^(UIImage *image) {
         LTHeaderView *strongSelf = weakSelf;
         if (strongSelf && image) {

@@ -1,5 +1,6 @@
 #import "LTStationPeekViewController.h"
 #import "LTTheme.h"
+#import <QuartzCore/QuartzCore.h>
 #import "LTGraphics.h"
 #import "LTModel.h"
 #import "LTYouTubeClient.h"
@@ -64,9 +65,9 @@ static const CGFloat kLTPeekSideMargin = 16.0f;
         UIImage *cover = [UIImage imageWithContentsOfFile:self.station.coverPath];
         if (cover) self.coverView.image = cover;
     } else if (self.station.seeds.count) {
-        LTStationSeed *seed = self.station.seeds[0];
+        LTStationSeed *seed = [self.station.seeds objectAtIndex:0];
         if (seed.thumbnailURL.length) {
-            __weak typeof(self) weakSelf = self;
+            __unsafe_unretained typeof(self) weakSelf = self;
             NSString *stationPath = [[NSBundle mainBundle] pathForResource:@"station" ofType:@"png"];
             UIImage *stationBase = [UIImage imageWithContentsOfFile:stationPath];
             NSString *artURL = [[LTYouTubeClient sharedClient] highResThumbnailURL:seed.thumbnailURL];

@@ -1,4 +1,6 @@
 #import "LTLocalPlaylistDetailViewController.h"
+#import "LTTraitCompat.h"
+#import <objc/message.h>
 #import "LTPeekCoordinator.h"
 #import "LTPlaylistStore.h"
 #import "LTPlayerController.h"
@@ -67,7 +69,7 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     if ([self respondsToSelector:@selector(setEdgesForExtendedLayout:)]) {
-        self.edgesForExtendedLayout = UIRectEdgeNone;
+        [(id)self setValue:[NSNumber numberWithInteger:0] forKey:@"edgesForExtendedLayout"];
     }
     self.title = self.playlist.name;
     self.view.backgroundColor = [LTTheme background];
@@ -78,7 +80,7 @@
     self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.tableView.backgroundColor = [LTTheme background];
     if ([self.tableView respondsToSelector:@selector(setSeparatorInset:)]) {
-        self.tableView.separatorInset = UIEdgeInsetsMake(0, 60, 0, 0);
+        if ([self.tableView respondsToSelector:@selector(setSeparatorInset:)]) ((void(*)(id,SEL,UIEdgeInsets))objc_msgSend)(self.tableView, @selector(setSeparatorInset:), UIEdgeInsetsMake(0, 60, 0, 0));
     }
     [self.view addSubview:self.tableView];
 
@@ -95,7 +97,7 @@
         [self loadArtwork];
     }
     // Peek any song row's artwork large; nothing opens on a full press.
-    __weak LTLocalPlaylistDetailViewController *peekSelf = self;
+    __unsafe_unretained LTLocalPlaylistDetailViewController *peekSelf = self;
     self.playlistDetailPeek = [LTPeekCoordinator songArtworkPeekForTableView:self.tableView
                                                       owner:self
                                             songAtIndexPath:^LTTrack *(NSIndexPath *indexPath) {
@@ -125,7 +127,7 @@
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
-- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+- (void)traitCollectionDidChange:(id)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     self.view.backgroundColor = [LTTheme background];
     self.tableView.backgroundColor = [LTTheme background];
@@ -312,12 +314,14 @@
     }
     // Fall back to first track thumbnail
     if (self.playlist.tracks.count > 0) {
-        LTTrack *first = self.playlist.tracks[0];
+        LTTrack *first = [self.playlist.tracks objectAtIndex:0];
         if (first.thumbnailURL.length) {
-            __weak typeof(self) weakSelf = self;
+            // Hold the controller until the image arrives. It is popped off the
+            // navigation stack quickly in normal use, and an unsafe-unretained
+            // self here writes into freed memory when the late reply lands.
             NSString *artURL = [[LTYouTubeClient sharedClient] highResThumbnailURL:first.thumbnailURL];
             [[LTYouTubeClient sharedClient] loadImageWithURL:artURL completion:^(UIImage *image) {
-                weakSelf.artworkImageView.image = image;
+                self.artworkImageView.image = image;
             }];
         }
     }
@@ -330,18 +334,18 @@
     if (index == 0) {
         NSArray *seeds = [store topPlayedTracks:5];
         if (!seeds.count) seeds = [store recentTracks];
-        return seeds ?: @[];
+        return seeds ?: [NSArray array];
     }
     if (index == 2) {
         NSArray *seeds = [store recentlyPlayedTracks:8];
         if (!seeds.count) seeds = [store topPlayedTracks:5];
-        return seeds ?: @[];
+        return seeds ?: [NSArray array];
     }
-    return @[];
+    return [NSArray array];
 }
 
 - (NSArray *)artistNamesForIndex:(NSInteger)index {
-    if (index != 1) return @[];
+    if (index != 1) return [NSArray array];
     LTPlaylistStore *store = [LTPlaylistStore sharedStore];
     NSArray *artists = [store topArtists];
     NSMutableArray *names = [NSMutableArray array];
@@ -352,7 +356,7 @@
             if (n.length && ![n isEqualToString:@"Unknown Artist"]) [names addObject:n];
         }
     }
-    return names ?: @[];
+    return names ?: [NSArray array];
 }
 
 - (void)shuffleArray:(NSMutableArray *)arr {
@@ -420,7 +424,7 @@
     }
     NSArray *seeds = [self seedTracksForIndex:self.smartIndex];
     if (!seeds.count) {
-        [self finishLoadingWithTracks:@[] fallback:NO];
+        [self finishLoadingWithTracks:[NSArray array] fallback:NO];
         return;
     }
     NSSet *excluded = nil;
@@ -474,7 +478,7 @@
         }];
     }
     if (total == 0) {
-        [self finishLoadingWithTracks:@[] fallback:NO];
+        [self finishLoadingWithTracks:[NSArray array] fallback:NO];
     }
 }
 
@@ -482,7 +486,7 @@
     self.smartLoading = NO;
     [self.smartSpinner stopAnimating];
     [self.playlist.tracks removeAllObjects];
-    [self.playlist.tracks addObjectsFromArray:tracks ?: @[]];
+    [self.playlist.tracks addObjectsFromArray:tracks ?: [NSArray array]];
     [self refreshHeader];
     [self.tableView reloadData];
     LTLog(@"SMART %@ fetched %lu tracks (fallback=%d)", self.playlist.name, (unsigned long)self.playlist.tracks.count, fallback ? 1 : 0);
@@ -681,12 +685,12 @@
 
 - (void)downloadProgress:(NSNotification *)notification {
     NSDictionary *info = [notification userInfo];
-    NSString *status = info[@"status"];
+    NSString *status = [info objectForKey:@"status"];
     if ([status isEqualToString:@"error"]) {
         self.downloadFailures += 1;
     }
-    NSInteger index = [info[@"index"] integerValue];
-    NSInteger total = [info[@"total"] integerValue];
+    NSInteger index = [[info objectForKey:@"index"] integerValue];
+    NSInteger total = [[info objectForKey:@"total"] integerValue];
     if (total > 0 && index < total) {
         self.trackCountLabel.text = [NSString stringWithFormat:@"Downloading %d of %d...", (int)index + 1, (int)total];
     } else {

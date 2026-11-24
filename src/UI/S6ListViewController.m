@@ -39,10 +39,11 @@
     [self.retryButton addTarget:self action:@selector(reload) forControlEvents:UIControlEventTouchUpInside];
     self.retryButton.hidden = YES;
     [self.view addSubview:self.retryButton];
-    if (self.refreshable) {
-        self.refreshControl = [[UIRefreshControl alloc] init];
-        self.refreshControl.tintColor = [theme secondaryTextColor];
-        [self.refreshControl addTarget:self action:@selector(reload) forControlEvents:UIControlEventValueChanged];
+    if (self.refreshable && NSClassFromString(@"UIRefreshControl") && [self respondsToSelector:@selector(setRefreshControl:)]) {
+        id rc = [[NSClassFromString(@"UIRefreshControl") alloc] init];
+        if ([rc respondsToSelector:@selector(setTintColor:)]) [rc performSelector:@selector(setTintColor:) withObject:[theme secondaryTextColor]];
+        [rc addTarget:self action:@selector(reload) forControlEvents:UIControlEventValueChanged];
+        [self performSelector:@selector(setRefreshControl:) withObject:rc];
     }
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(playerChanged) name:S6PlayerDidChangeNotification object:nil];
 }

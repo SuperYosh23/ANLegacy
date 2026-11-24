@@ -53,8 +53,8 @@ LegacyMusic_FILES = main.m \
 	LTPlayerController.m \
 	LTQueueViewController.m \
 	LTPlaylistStore.m \
-	LTLastFmScrobbler.m \
-	LTLastFmAuthViewController.m \
+	LTListenBrainzScrobbler.m \
+	LTListenBrainzAuthViewController.m \
 	LTDownloadQueueViewController.m \
 	LTPlaylistPicker.m \
 	LTSongMenu.m \
@@ -104,7 +104,7 @@ LegacyMusic_FILES += $(wildcard src/*.m) \
                     $(wildcard src/Net/*.m) $(wildcard src/Net/*.c) \
                     $(wildcard src/Util/*.m) $(wildcard src/Util/*.c) \
                     $(wildcard src/Audio/*.m) $(wildcard src/Audio/*.c) \
-                    vendor/mbedtls_glue.c vendor/s6_stb_vorbis.c \
+                    vendor/mbedtls_glue.c vendor/s6_stb_vorbis.c vendor/qrcodegen/qrcodegen.c \
                     $(wildcard vendor/mbedtls/library/*.c)
 
 # WebKit is weak-linked on purpose. The framework itself has existed since

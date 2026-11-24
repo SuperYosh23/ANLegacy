@@ -7,6 +7,8 @@ extern NSString *const LTPlayerStateDidChangeNotification;
 extern NSString *const LTPlayerDidFinishQueueNotification;
 extern NSString *const LTPlayerQueueDidChangeNotification;
 
+@class UIEvent;
+
 typedef NS_ENUM(NSInteger, LTRepeatMode) {
     LTRepeatModeOff = 0,
     LTRepeatModeAll,
@@ -48,6 +50,9 @@ typedef NS_ENUM(NSInteger, LTRepeatMode) {
 - (void)toggleShuffle;
 - (void)extendRadio;
 - (void)cycleRepeatMode;
+
+// Shared by every responder that can receive lock-screen/headphone events.
+- (void)handleRemoteControlEvent:(UIEvent *)event;
 
 - (BOOL)isStationBlacklistedVideoId:(NSString *)videoId;
 - (void)blacklistVideoIdForCurrentStation:(NSString *)videoId;

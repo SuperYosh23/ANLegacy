@@ -1,4 +1,6 @@
 #import "LTYouTubeClient.h"
+#import "S6JSON.h"
+#import "S6HTTPRequest.h"
 #import "LTPlaylistStore.h"
 #import "LTLog.h"
 #import <CommonCrypto/CommonDigest.h>
@@ -135,6 +137,13 @@ static NSString *LTRunText(id node) {
 @property (nonatomic, strong) NSMutableDictionary *channelAvatarCache;
 @property (nonatomic, strong) NSMutableDictionary *pendingChannelAvatars;
 @property (nonatomic, strong) NSMutableDictionary *pendingNameAvatars;
+// General-page metadata is immutable per video. Caching it means reopening the
+// page, or replaying a track, never pays for another round of InnerTube calls.
+@property (nonatomic, strong) NSCache *generalInfoCache;
+// A client that answers LOGIN_REQUIRED / "not a bot" stays blocked for a short
+// while. Retrying it on every track was adding a slow, always-failing attempt to
+// the front of the General-page client chain.
+@property (nonatomic, strong) NSMutableDictionary *blockedPlayerClients;
 @end
 
 // Bounded so one tap cannot turn into an unbounded crawl of a prolific
@@ -166,11 +175,103 @@ static const NSInteger kLTArtistSongPages = 4;
         _channelAvatarCache = [NSMutableDictionary dictionary];
         _pendingChannelAvatars = [NSMutableDictionary dictionary];
         _pendingNameAvatars = [NSMutableDictionary dictionary];
+        // Small, bounded caches: these entries are a few hundred bytes each and
+        // the 3GS only has 256MB.
+        _generalInfoCache = [[NSCache alloc] init];
+        _generalInfoCache.countLimit = 24;
+        _blockedPlayerClients = [NSMutableDictionary dictionary];
     }
     return self;
 }
 
+// Bot-blocked client contexts do not recover within a single listening session.
+// Skip them briefly instead of paying for another doomed handshake per track.
+- (BOOL)isPlayerClientBlocked:(NSString *)name {
+    NSDate *until = [self.blockedPlayerClients objectForKey:name];
+    return until != nil && [until timeIntervalSinceNow] > 0;
+}
+
+- (void)markPlayerClientBlocked:(NSString *)name {
+    if (!name.length) return;
+    [self.blockedPlayerClients setObject:[NSDate dateWithTimeIntervalSinceNow:120.0] forKey:name];
+}
+
 #pragma mark - Networking
+
+static BOOL LTShouldUseMbedTLS(void) {
+    // iOS 6.x system TLS (SecureTransport) often cannot negotiate with modern
+    // YouTube/Google endpoints (ciphers/SNI), causing timeouts. Use mbedTLS with
+    // the bundled CA store there for compatibility.
+    return ([[[UIDevice currentDevice] systemVersion] floatValue] < 7.0f);
+}
+
+static void LTDeliverAsyncRequestResult(NSOperationQueue *queue, void (^completionHandler)(NSURLResponse *, NSData *, NSError *),
+                                        NSURLResponse *response, NSData *data, NSError *error) {
+    if (!completionHandler) return;
+    void (^block)(void) = ^{
+        completionHandler(response, data, error);
+    };
+    if (queue) {
+        [queue addOperationWithBlock:block];
+    } else {
+        dispatch_async(dispatch_get_main_queue(), block);
+    }
+}
+
+static void LTSendAsyncRequest(NSURLRequest *request, NSOperationQueue *queue, void (^completionHandler)(NSURLResponse *, NSData *, NSError *)) {
+    if (!completionHandler) return;
+
+    // Prefer mbedTLS on old iOS for HTTPS reliability against modern endpoints.
+    if (LTShouldUseMbedTLS() && [[request.URL.scheme lowercaseString] isEqualToString:@"https"]) {
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            @autoreleasepool {
+                S6HTTPRequest *r = [[S6HTTPRequest alloc] initWithMethod:(request.HTTPMethod.length ? request.HTTPMethod : @"GET")
+                                                                      URL:request.URL];
+                NSDictionary *hdrs = [request allHTTPHeaderFields];
+                if (hdrs.count) r.headers = hdrs;
+                if (request.HTTPBody.length) r.body = request.HTTPBody;
+                NSTimeInterval t = [request timeoutInterval];
+                if (t > 0) r.readTimeout = t;
+                // The old 20s connect budget let a dead endpoint hold up a whole
+                // chain of sequential client attempts. Keep it below the read
+                // timeout so one failed client cannot eat the whole tab budget.
+                r.connectTimeout = 5;
+                __block NSError *failure = nil;
+                r.onComplete = ^(NSError *e) { failure = e; };
+                [r runSynchronously];
+                NSData *data = r.responseBody ?: [NSData data];
+                NSURLResponse *response = nil;
+                if (!failure) {
+                    // NSHTTPURLResponse's statusCode initializer is iOS 5+.
+                    if ([NSHTTPURLResponse instancesRespondToSelector:@selector(initWithURL:statusCode:HTTPVersion:headerFields:)]) {
+                        response = [[NSHTTPURLResponse alloc] initWithURL:request.URL
+                                                               statusCode:r.statusCode
+                                                              HTTPVersion:@"HTTP/1.1"
+                                                             headerFields:r.responseHeaders];
+                    } else {
+                        response = [[NSURLResponse alloc] initWithURL:request.URL
+                                                             MIMEType:@"application/json"
+                                                expectedContentLength:(NSInteger)[data length]
+                                                     textEncodingName:@"utf-8"];
+                    }
+                }
+                LTDeliverAsyncRequestResult(queue, completionHandler, response, failure ? nil : data, failure);
+            }
+        });
+        return;
+    }
+
+    if ([NSURLConnection respondsToSelector:@selector(sendAsynchronousRequest:queue:completionHandler:)]) {
+        [NSURLConnection sendAsynchronousRequest:request queue:queue completionHandler:completionHandler];
+        return;
+    }
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        NSURLResponse *response = nil;
+        NSError *error = nil;
+        NSData *data = [NSURLConnection sendSynchronousRequest:request returningResponse:&response error:&error];
+        LTDeliverAsyncRequestResult(queue, completionHandler, response, data, error);
+    });
+}
 
 // Queue that delivers raw API responses off the main thread, so the JSON parse in
 // the completions below is not main-thread work. A private operation queue
@@ -207,22 +308,21 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
     NSURL *url = [NSURL URLWithString:urlString];
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
                                                            cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                                                       timeoutInterval:30.0];
+                                                       timeoutInterval:10.0];
     [request setHTTPMethod:@"POST"];
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     [request setValue:LTBrowserUserAgent forHTTPHeaderField:@"User-Agent"];
     [request setValue:[NSString stringWithFormat:@"https://%@/", host] forHTTPHeaderField:@"Referer"];
 
     NSError *serializeError = nil;
-    NSData *payload = [NSJSONSerialization dataWithJSONObject:body options:0 error:&serializeError];
+    NSData *payload = [S6JSON dataWithObject:body error:&serializeError];
     if (!payload) {
         if (completion) completion(nil, serializeError);
         return;
     }
     [request setHTTPBody:payload];
 
-    [NSURLConnection sendAsynchronousRequest:request queue:LTNetworkCallbackQueue()
-                           completionHandler:^(NSURLResponse *response, NSData *data, NSError *connectionError) {
+    LTSendAsyncRequest(request, LTNetworkCallbackQueue(),^(NSURLResponse *response, NSData *data, NSError *connectionError) {
         if (connectionError) {
             dispatch_async(dispatch_get_main_queue(), ^{ if (completion) completion(nil, connectionError); });
             return;
@@ -234,7 +334,7 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
         dispatch_async(LTJSONQueue(), ^{
             @autoreleasepool {
                 NSError *parseError = nil;
-                id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:&parseError];
+                id obj = [S6JSON objectWithData:data error:&parseError];
                 // Everything that touches app state or UI comes back to main.
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (!obj) {
@@ -246,7 +346,7 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
                 });
             }
         });
-    }];
+    });
 }
 
 - (void)ingestVisitorData:(id)json {
@@ -550,8 +650,8 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
     NSString *videoId = [renderer objectForKey:@"videoId"];
     if (![videoId isKindOfClass:[NSString class]] || !videoId.length) return nil;
     id titleObj = [renderer objectForKey:@"title"];
-    NSString *title = [self textFromRuns:titleObj[@"runs"]];
-    if (!title.length) title = titleObj[@"simpleText"];
+    NSString *title = [self textFromRuns:[titleObj objectForKey:@"runs"]];
+    if (!title.length) title = [titleObj objectForKey:@"simpleText"];
     if (!title.length) return nil;
 
     LTTrack *track = [[LTTrack alloc] init];
@@ -571,8 +671,8 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
     NSString *videoId = [renderer objectForKey:@"videoId"];
     if (![videoId isKindOfClass:[NSString class]] || !videoId.length) return nil;
     id titleObj = [renderer objectForKey:@"title"];
-    NSString *title = [self textFromRuns:titleObj[@"runs"]];
-    if (!title.length) title = titleObj[@"simpleText"];
+    NSString *title = [self textFromRuns:[titleObj objectForKey:@"runs"]];
+    if (!title.length) title = [titleObj objectForKey:@"simpleText"];
     if (!title.length) return nil;
 
     LTTrack *track = [[LTTrack alloc] init];
@@ -718,7 +818,7 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
         NSMutableArray *allSongs = [NSMutableArray array];
         NSMutableDictionary *counts = [NSMutableDictionary dictionary];
         NSMutableSet *seen = [NSMutableSet set];
-        __weak LTYouTubeClient *weakSelf = self;
+        __unsafe_unretained LTYouTubeClient *weakSelf = self;
         [self collectArtistSongsIn:json
                             tracks:allSongs
                             counts:counts
@@ -783,7 +883,7 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
         if (avatarURL.length) {
             [self.channelAvatarCache setObject:avatarURL forKey:browseId];
         }
-        NSArray *waiters = [self.pendingChannelAvatars objectForKey:browseId] ?: @[];
+        NSArray *waiters = [self.pendingChannelAvatars objectForKey:browseId] ?: [NSArray array];
         [self.pendingChannelAvatars removeObjectForKey:browseId];
         dispatch_async(dispatch_get_main_queue(), ^{
             for (void (^waiter)(NSString *) in waiters) {
@@ -815,7 +915,7 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
     [pending addObject:completion];
     if (pending.count > 1) return;
 
-    __weak LTYouTubeClient *weakSelf = self;
+    __unsafe_unretained LTYouTubeClient *weakSelf = self;
     [self searchWithQuery:trimmed type:@"artists" completion:^(NSArray *items, NSError *error) {
         LTYouTubeClient *strongSelf = weakSelf;
         if (!strongSelf) return;
@@ -838,7 +938,7 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
                 final = [strongSelf channelAvatarURL:final size:160];
                 [[LTPlaylistStore sharedStore] setArtistAvatarURL:final forName:trimmed];
             }
-            NSArray *waiters = [strongSelf.pendingNameAvatars objectForKey:key] ?: @[];
+            NSArray *waiters = [strongSelf.pendingNameAvatars objectForKey:key] ?: [NSArray array];
             [strongSelf.pendingNameAvatars removeObjectForKey:key];
             dispatch_async(dispatch_get_main_queue(), ^{
                 for (void (^waiter)(NSString *) in waiters) {
@@ -860,7 +960,7 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
     NSString *trimmed = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (!trimmed.length) { completion(nil); return; }
     NSString *key = [trimmed lowercaseString];
-    __weak LTYouTubeClient *weakSelf = self;
+    __unsafe_unretained LTYouTubeClient *weakSelf = self;
     [self searchWithQuery:trimmed type:@"artists" completion:^(NSArray *items, NSError *error) {
         LTYouTubeClient *strongSelf = weakSelf;
         if (!strongSelf) { completion(nil); return; }
@@ -907,7 +1007,7 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
 
 - (void)fetchTrendingSongsWithCompletion:(void (^)(NSArray *tracks, NSError *error))completion {
     NSDictionary *body = @{@"context": [self webRemixContext], @"browseId": @"FEmusic_charts"};
-    __weak LTYouTubeClient *weakSelf = self;
+    __unsafe_unretained LTYouTubeClient *weakSelf = self;
     [self postToHost:@"music.youtube.com" path:@"browse" body:body completion:^(id json, NSError *error) {
         LTYouTubeClient *strongSelf = weakSelf;
         if (!strongSelf) {
@@ -939,7 +1039,7 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
     __block NSString *trending = nil;
     __block NSString *fallback = nil;
     [self enumerateRenderersIn:json key:@"musicTwoRowItemRenderer" block:^(NSDictionary *renderer) {
-        NSString *title = [self textFromRuns:[renderer objectForKey:@"title"][@"runs"]];
+        NSString *title = [self textFromRuns:[[renderer objectForKey:@"title"] objectForKey:@"runs"]];
         NSString *browseId = LTPath(renderer, @"navigationEndpoint", @"browseEndpoint", @"browseId", nil);
         if (![browseId isKindOfClass:[NSString class]] || !browseId.length) return;
         if (!fallback && [browseId hasPrefix:@"VL"]) fallback = browseId;
@@ -954,7 +1054,7 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
 
     id immersive = LTPath(json, @"header", @"musicImmersiveHeaderRenderer", nil);
     if ([immersive isKindOfClass:[NSDictionary class]]) {
-        title = [self textFromRuns:[immersive objectForKey:@"title"][@"runs"]];
+        title = [self textFromRuns:[[immersive objectForKey:@"title"] objectForKey:@"runs"]];
         thumb = [self thumbnailFromHeader:immersive];
     }
 
@@ -965,8 +1065,8 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
             if (![section isKindOfClass:[NSDictionary class]]) continue;
             NSDictionary *header = [section objectForKey:@"musicResponsiveHeaderRenderer"];
             if (!header) continue;
-            title = [self textFromRuns:[header objectForKey:@"title"][@"runs"]];
-            subtitle = [self textFromRuns:[header objectForKey:@"subtitle"][@"runs"]];
+            title = [self textFromRuns:[[header objectForKey:@"title"] objectForKey:@"runs"]];
+            subtitle = [self textFromRuns:[[header objectForKey:@"subtitle"] objectForKey:@"runs"]];
             thumb = [self thumbnailFromHeader:header];
             break;
         }
@@ -981,7 +1081,7 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
                             @"tabRenderer", @"content", @"musicDetailHeaderRenderer", nil);
         }
         if ([detail isKindOfClass:[NSDictionary class]]) {
-            title = [self textFromRuns:[detail objectForKey:@"title"][@"runs"]];
+            title = [self textFromRuns:[[detail objectForKey:@"title"] objectForKey:@"runs"]];
             subtitle = [self subtitleForDetailHeader:detail];
             thumb = [self thumbnailFromHeader:detail];
         }
@@ -998,14 +1098,14 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
 
 - (NSString *)subtitleForDetailHeader:(NSDictionary *)detail {
     NSMutableArray *parts = [NSMutableArray array];
-    NSArray *s1 = [detail objectForKey:@"subtitle"][@"runs"];
+    NSArray *s1 = [[detail objectForKey:@"subtitle"] objectForKey:@"runs"];
     for (id run in s1) {
         if ([run isKindOfClass:[NSDictionary class]]) {
             NSString *text = [run objectForKey:@"text"];
             if (text.length) [parts addObject:text];
         }
     }
-    id affects = [detail objectForKey:@"subtitle"][@"content"];
+    id affects = [[detail objectForKey:@"subtitle"] objectForKey:@"content"];
     if ([affects isKindOfClass:[NSString class]] && ((NSString *)affects).length) {
         [parts addObject:affects];
     }
@@ -1088,8 +1188,8 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
 
     NSArray *fixed = [item objectForKey:@"fixedColumns"];
     if ([fixed isKindOfClass:[NSArray class]] && fixed.count) {
-        NSDictionary *fc = [fixed objectAtIndex:0][@"musicResponsiveListItemFixedColumnRenderer"];
-        NSArray *druns = [fc objectForKey:@"text"][@"runs"];
+        NSDictionary *fc = [[fixed objectAtIndex:0] objectForKey:@"musicResponsiveListItemFixedColumnRenderer"];
+        NSArray *druns = [[fc objectForKey:@"text"] objectForKey:@"runs"];
         NSString *durText = [self textFromRuns:druns];
         track.duration = [[self class] timeFromString:durText];
     } else {
@@ -1300,7 +1400,7 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
 - (NSArray *)artistTopSongs:(NSDictionary *)json {
     NSMutableArray *tracks = [NSMutableArray array];
     [self enumerateRenderersIn:json key:@"musicShelfRenderer" block:^(NSDictionary *shelf) {
-        NSString *shelfTitle = [self textFromRuns:[shelf objectForKey:@"title"][@"runs"]];
+        NSString *shelfTitle = [self textFromRuns:[[shelf objectForKey:@"title"] objectForKey:@"runs"]];
         if (![shelfTitle isEqualToString:@"Top songs"]) return;
         id contents = [shelf objectForKey:@"contents"];
         if (![contents isKindOfClass:[NSArray class]]) return;
@@ -1334,8 +1434,8 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
             LTBrowseItem *bi = [[LTBrowseItem alloc] init];
             bi.kind = LTBrowseKindAlbum;
             bi.browseId = browseId;
-            bi.title = [self textFromRuns:[it objectForKey:@"title"][@"runs"]];
-            bi.subtitle = [self textFromRuns:[it objectForKey:@"subtitle"][@"runs"]];
+            bi.title = [self textFromRuns:[[it objectForKey:@"title"] objectForKey:@"runs"]];
+            bi.subtitle = [self textFromRuns:[[it objectForKey:@"subtitle"] objectForKey:@"runs"]];
             NSArray *thumbs = LTPath(it, @"thumbnailRenderer", @"musicThumbnailRenderer", @"thumbnail", @"thumbnails", nil);
             bi.thumbnailURL = [self largestThumbnailURLFromArray:thumbs];
             [albums addObject:bi];
@@ -1352,7 +1452,7 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
         if (completion) completion(nil, NO, 0, [self errorWithCode:1 message:@"Missing video id"]);
         return;
     }
-    __weak LTYouTubeClient *weakSelf = self;
+    __unsafe_unretained LTYouTubeClient *weakSelf = self;
     // ANDROID first: it is the only client whose stream URLs googlevideo
     // still accepts (ANDROID_VR URLs now 403 from PO-token enforcement, and
     // IOS only returns URL-less SABR formats). VR stays as a later fallback.
@@ -1588,6 +1688,15 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
                              completion:completion];
         return;
     }
+    // The watch page is a 1.4MB HTML download that is decoded into an NSString on
+    // the device. On the mbedTLS path (iOS < 7) that routinely took 60-90s and, in
+    // practice, never yielded caption tracks the player endpoint had already
+    // reported as absent. Fail fast there rather than stalling the lyrics pane.
+    if (LTShouldUseMbedTLS()) {
+        LTLog(@"LYRICS skip watch page on legacy TLS videoId=%@", videoId);
+        if (completion) completion(nil, [self errorWithCode:4 message:@"No lyrics available"]);
+        return;
+    }
     LTLog(@"LYRICS trying watch page fallback for videoId=%@", videoId);
     [self loadCaptionTracksFromWatchPage:videoId completion:completion];
 }
@@ -1597,10 +1706,9 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
     NSString *urlString = [NSString stringWithFormat:@"https://www.youtube.com/watch?v=%@", videoId];
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlString]
                                                            cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                                                       timeoutInterval:30.0];
+                                                       timeoutInterval:10.0];
     [request setValue:LTBrowserUserAgent forHTTPHeaderField:@"User-Agent"];
-    [NSURLConnection sendAsynchronousRequest:request queue:[NSOperationQueue mainQueue]
-                           completionHandler:^(NSURLResponse *response, NSData *data, NSError *connectionError) {
+    LTSendAsyncRequest(request, [NSOperationQueue mainQueue],^(NSURLResponse *response, NSData *data, NSError *connectionError) {
         if (connectionError || !data.length) {
             LTLog(@"LYRICS watch page fetch error videoId=%@ err=%@", videoId, connectionError ?: @"no-data");
             if (completion) completion(nil, connectionError ?: [self errorWithCode:6 message:@"Watch page fetch failed"]);
@@ -1627,8 +1735,7 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
             return;
         }
         NSError *jsonErr = nil;
-        id obj = [NSJSONSerialization JSONObjectWithData:[playerJSON dataUsingEncoding:NSUTF8StringEncoding]
-                                                options:0 error:&jsonErr];
+        id obj = [S6JSON objectWithData:[playerJSON dataUsingEncoding:NSUTF8StringEncoding] error:&jsonErr];
         if (jsonErr || ![obj isKindOfClass:[NSDictionary class]]) {
             LTLog(@"LYRICS watch page JSON parse failed for videoId=%@", videoId);
             if (completion) completion(nil, jsonErr ?: [self errorWithCode:6 message:@"JSON parse failed"]);
@@ -1662,7 +1769,7 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
             return;
         }
         if (completion) completion(baseUrl, nil);
-    }];
+    });
 }
 
 - (NSInteger)occurrencesOf:(NSString *)needle in:(NSString *)haystack {
@@ -1720,10 +1827,9 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
     }
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:requestURL]
                                                            cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                                                       timeoutInterval:30.0];
+                                                       timeoutInterval:10.0];
     [request setValue:LTBrowserUserAgent forHTTPHeaderField:@"User-Agent"];
-    [NSURLConnection sendAsynchronousRequest:request queue:[NSOperationQueue mainQueue]
-                           completionHandler:^(NSURLResponse *response, NSData *data, NSError *connectionError) {
+    LTSendAsyncRequest(request, [NSOperationQueue mainQueue],^(NSURLResponse *response, NSData *data, NSError *connectionError) {
         if (connectionError) {
             if (completion) completion(nil, connectionError);
             return;
@@ -1749,7 +1855,7 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
             return;
         }
         if (completion) completion([lines componentsJoinedByString:@"\n"], nil);
-    }];
+    });
 }
 
 - (NSArray *)parseCaptionLinesFromXML:(NSString *)raw {
@@ -1774,7 +1880,7 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
 
 - (NSArray *)parseCaptionLinesFromJSON:(NSString *)raw {
     NSData *data = [raw dataUsingEncoding:NSUTF8StringEncoding];
-    id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    id obj = [S6JSON objectWithData:data error:nil];
     if (![obj isKindOfClass:[NSDictionary class]]) return nil;
     NSArray *events = [obj objectForKey:@"events"];
     if (![events isKindOfClass:[NSArray class]]) return nil;
@@ -2026,7 +2132,7 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
         @"racyCheckOk": @YES,
         @"contentCheckOk": @YES,
     };
-    __weak LTYouTubeClient *weakSelf = self;
+    __unsafe_unretained LTYouTubeClient *weakSelf = self;
     [self postToHost:@"www.youtube.com" path:@"player" body:body completion:^(id json, NSError *error) {
         if (error || !json) {
             if (completion) completion(nil, nil, 0, nil, error);
@@ -2072,7 +2178,7 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
         @"racyCheckOk": @YES,
         @"contentCheckOk": @YES,
     };
-    __weak LTYouTubeClient *weakSelf = self;
+    __unsafe_unretained LTYouTubeClient *weakSelf = self;
     [self postToHost:@"www.youtube.com" path:@"player" body:body ingestingVisitorData:ingest completion:^(id json, NSError *error) {
         LTYouTubeClient *strongSelf = weakSelf;
         if (!strongSelf) return;
@@ -2082,10 +2188,16 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
             if (completion) completion(details, nil);
             return;
         }
+        NSString *status = LTPath(json, @"playabilityStatus", @"status", nil);
+        NSString *reason = LTPath(json, @"playabilityStatus", @"reason", nil) ?: @"";
         LTLog(@"GENERAL client %@ unusable videoId=%@ status=%@ reason=%@",
-              name, videoId,
-              LTPath(json, @"playabilityStatus", @"status", nil) ?: @"?",
-              LTPath(json, @"playabilityStatus", @"reason", nil) ?: @"?");
+              name, videoId, status ?: @"?", reason);
+        // Bot walls do not clear between tracks. Cache them briefly so the client
+        // is skipped rather than retried on the next load.
+        if ([status isEqualToString:@"LOGIN_REQUIRED"] ||
+            [reason rangeOfString:@"not a bot" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+            [strongSelf markPlayerClientBlocked:name];
+        }
         [strongSelf playerDetailsForVideoId:videoId contexts:contexts names:names index:index + 1 completion:completion];
     }];
 }
@@ -2114,7 +2226,16 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
         if (completion) completion(nil, [self errorWithCode:1 message:@"Missing video id"]);
         return;
     }
-    __weak LTYouTubeClient *weakSelf = self;
+    // This page is opened repeatedly for the same track. Answer from the bounded
+    // cache first so a reopen costs nothing and never waits on the network.
+    NSDictionary *cachedInfo = [self.generalInfoCache objectForKey:videoId];
+    if (cachedInfo) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (completion) completion(cachedInfo, nil);
+        });
+        return;
+    }
+    __unsafe_unretained LTYouTubeClient *weakSelf = self;
 
     // The player endpoint is the one call that gets bot-blocked, and it is blocked
     // per client: the VR context started returning playabilityStatus
@@ -2126,8 +2247,24 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
     // visitorData is harvested only from the ANDROID family. IOS and WEB issue
     // their own tokens, and folding those into the shared cache is what previously
     // broke unrelated VR requests.
-    NSArray *contexts = @[[self androidVRContext], [self androidContext], [self iosContext], [self webContext]];
-    NSArray *names = @[@"ANDROID_VR", @"ANDROID", @"IOS", @"WEB"];
+    // ANDROID_VR goes last: on the 3GS it is the one that reliably answers
+    // LOGIN_REQUIRED, and trying it first put a doomed handshake at the head of
+    // every load. The others have been returning videoDetails consistently.
+    NSMutableArray *contexts = [NSMutableArray arrayWithCapacity:4];
+    NSMutableArray *names = [NSMutableArray arrayWithCapacity:4];
+    NSArray *candidates = @[@"ANDROID", @"IOS", @"WEB", @"ANDROID_VR"];
+    for (NSString *name in candidates) {
+        if ([self isPlayerClientBlocked:name]) continue;
+        [names addObject:name];
+        if ([name isEqualToString:@"ANDROID_VR"]) [contexts addObject:[self androidVRContext]];
+        else if ([name isEqualToString:@"ANDROID"]) [contexts addObject:[self androidContext]];
+        else if ([name isEqualToString:@"IOS"]) [contexts addObject:[self iosContext]];
+        else [contexts addObject:[self webContext]];
+    }
+    if (!names.count) {
+        if (completion) completion(nil, [self errorWithCode:3 message:@"No video information returned"]);
+        return;
+    }
     [self playerDetailsForVideoId:videoId
                         contexts:contexts
                            names:names
@@ -2139,19 +2276,19 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
         NSMutableDictionary *info = [NSMutableDictionary dictionary];
         if ([details isKindOfClass:[NSDictionary class]]) {
             NSString *title = [details objectForKey:@"title"];
-            if ([title isKindOfClass:[NSString class]] && title.length) info[@"title"] = title;
+            if ([title isKindOfClass:[NSString class]] && title.length) [info setObject:title forKey:@"title"];
 
             NSString *author = [details objectForKey:@"author"];
-            if ([author isKindOfClass:[NSString class]] && author.length) info[@"uploader"] = author;
+            if ([author isKindOfClass:[NSString class]] && author.length) [info setObject:author forKey:@"uploader"];
 
             NSString *channelId = [details objectForKey:@"channelId"];
-            if ([channelId isKindOfClass:[NSString class]] && channelId.length) info[@"channelId"] = channelId;
+            if ([channelId isKindOfClass:[NSString class]] && channelId.length) [info setObject:channelId forKey:@"channelId"];
 
             NSString *views = LTFormatCount([details objectForKey:@"viewCount"]);
-            if (views) info[@"viewCount"] = views;
+            if (views) [info setObject:views forKey:@"viewCount"];
 
             NSString *seconds = [details objectForKey:@"lengthSeconds"];
-            if (seconds.length) info[@"durationSeconds"] = seconds;
+            if (seconds.length) [info setObject:seconds forKey:@"durationSeconds"];
         }
 
         NSDictionary *nextBody = @{
@@ -2165,17 +2302,17 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
             if (nextJSON) {
                 NSDictionary *meta = LTFindFirstValue(nextJSON, @"videoMetadataRenderer", 14);
                 NSString *likes = LTFormatCount(LTPath(meta, @"likeButton", @"likeButtonRenderer", @"likeCount", nil));
-                if (likes) info[@"likeCount"] = likes;
+                if (likes) [info setObject:likes forKey:@"likeCount"];
 
                 NSDictionary *owner = LTFindFirstValue(nextJSON, @"videoOwnerRenderer", 14);
                 if ([owner isKindOfClass:[NSDictionary class]]) {
                     NSString *ownerTitle = LTRunText([owner objectForKey:@"title"]);
-                    if (ownerTitle.length && !info[@"uploader"]) info[@"uploader"] = ownerTitle;
+                    if (ownerTitle.length && ![info objectForKey:@"uploader"]) [info setObject:ownerTitle forKey:@"uploader"];
                     NSString *browseId = LTPath(owner, @"navigationEndpoint", @"browseEndpoint", @"browseId", nil);
-                    if (browseId.length && !info[@"channelId"]) info[@"channelId"] = browseId;
+                    if (browseId.length && ![info objectForKey:@"channelId"]) [info setObject:browseId forKey:@"channelId"];
                     NSArray *thumbs = LTPath(owner, @"thumbnail", @"thumbnails", nil);
                     NSString *avatar = [innerSelf largestThumbnailURLFromArray:thumbs];
-                    if (avatar) info[@"avatarURL"] = avatar;
+                    if (avatar) [info setObject:avatar forKey:@"avatarURL"];
                 }
             }
 
@@ -2185,8 +2322,10 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
             }
             // Always finish on the main thread; postToHost: already does, but the
             // nested call makes that worth being explicit about.
+            NSDictionary *finalInfo = info.count ? [NSDictionary dictionaryWithDictionary:info] : nil;
+            if (finalInfo) [innerSelf.generalInfoCache setObject:finalInfo forKey:videoId];
             dispatch_async(dispatch_get_main_queue(), ^{
-                if (completion) completion(info.count ? info : nil, info.count ? nil : (error ?: [strongSelf errorWithCode:3 message:@"No video information returned"]));
+                if (completion) completion(finalInfo, finalInfo ? nil : (error ?: [strongSelf errorWithCode:3 message:@"No video information returned"]));
             });
         }];
     }];
@@ -2345,19 +2484,14 @@ static const CGFloat kLTArtworkMaxPixel = 640.0f;
 
 // Queue for decode/downsample/trim work.
 //
-// Two decodes in flight rather than one. Serialising fixed the UI freeze, but it
-// also meant artwork appeared strictly one image at a time, which felt much
-// slower to look at. Two keeps some overlap so a screen's worth of thumbnails
-// fills in at a reasonable pace, while still bounding how much work can compete
-// with the main thread. (On iOS 6 the priority hint below is advisory: there is
-// no QoS scheduler that era, so bounding the count is what actually protects the
-// main thread here.)
+// Kept simple and iOS 4.1-compatible: iOS 4.1 lacks
+// DISPATCH_QUEUE_PRIORITY_BACKGROUND and retargeting private queues can be
+// problematic, so avoid background-priority retargeting here.
 static dispatch_queue_t LTArtworkQueue(void) {
     static dispatch_queue_t queue = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        queue = dispatch_queue_create("com.legacymusic.artwork", DISPATCH_QUEUE_CONCURRENT);
-        dispatch_set_target_queue(queue, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_BACKGROUND, 0));
+        queue = dispatch_queue_create("com.legacymusic.artwork", NULL);
     });
     return queue;
 }
@@ -2405,15 +2539,15 @@ static const unsigned long long kLTArtworkRewriteThreshold = 150 * 1024;
 
 // Queue for JSON response parsing.
 //
-// Serial at BACKGROUND priority, for the same reason as LTArtworkQueue: on a
-// single-core device a few hundred KB of JSON parsed on the main thread is a
-// visible freeze, and parsing is never user-initiated.
+// Serial at low/background priority: on a single-core device a few hundred KB of
+// JSON parsed on the main thread is a visible freeze. iOS 4.1 lacks
+// DISPATCH_QUEUE_PRIORITY_BACKGROUND and is sensitive to retargeting private
+// queues, so keep this simple and compatible.
 static dispatch_queue_t LTJSONQueue(void) {
     static dispatch_queue_t queue = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        queue = dispatch_queue_create("com.legacymusic.json", DISPATCH_QUEUE_SERIAL);
-        dispatch_set_target_queue(queue, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_BACKGROUND, 0));
+        queue = dispatch_queue_create("com.legacymusic.json", NULL);
     });
     return queue;
 }
@@ -2446,9 +2580,11 @@ static const void *kLTArtworkCellTokenKey = &kLTArtworkCellTokenKey;
     NSString *artURL = [self highResThumbnailURL:urlString];
     if (!artURL.length) return;
 
-    __weak UITableViewCell *weakCell = cell;
+    // Hold the cell strongly until the reply lands. With an unsafe-unretained
+    // capture a scrolled-away cell can be gone by then, and the callback then
+    // messages freed memory (seen on the 3GS as an unrecognised selector).
     [self loadImageWithURL:artURL completion:^(UIImage *image) {
-        UITableViewCell *strongCell = weakCell;
+        UITableViewCell *strongCell = cell;
         if (!strongCell) return;
         NSString *current = objc_getAssociatedObject(strongCell, kLTArtworkCellTokenKey);
         if (![current isEqualToString:token]) return; // recycled onto another row
@@ -2537,7 +2673,7 @@ static const void *kLTArtworkCellTokenKey = &kLTArtworkCellTokenKey;
              completion:(void (^)(UIImage *image))completion {
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlString]
                                                             cachePolicy:NSURLRequestReturnCacheDataElseLoad
-                                                        timeoutInterval:30.0];
+                                                        timeoutInterval:10.0];
     [request setValue:LTBrowserUserAgent forHTTPHeaderField:@"User-Agent"];
 
     void (^handleResponse)(NSData *, NSError *) = ^(NSData *data, NSError *connectionError) {
@@ -2590,17 +2726,37 @@ static const void *kLTArtworkCellTokenKey = &kLTArtworkCellTokenKey;
     };
 
     // Use NSURLSession on iOS 7+ (NSURLConnection is deprecated and silently fails on iOS 10+)
-    if (NSClassFromString(@"NSURLSession")) {
-        NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:request
-            completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-                handleResponse(data, error);
-            }];
-        [task resume];
+    Class sessionClass = NSClassFromString(@"NSURLSession");
+    if (sessionClass) {
+        id session = [sessionClass performSelector:@selector(sharedSession)];
+        id task = nil;
+        if (session) {
+            SEL sel = @selector(dataTaskWithRequest:completionHandler:);
+            if ([session respondsToSelector:sel]) {
+                // performSelector supports up to 2 object args; use NSInvocation for 2+.
+                NSMethodSignature *sig = [session methodSignatureForSelector:sel];
+                NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+                [inv setSelector:sel];
+                [inv setTarget:session];
+                [inv setArgument:&request atIndex:2];
+                void (^handler)(NSData *, NSURLResponse *, NSError *) = ^(NSData *data, NSURLResponse *response, NSError *error) {
+                    handleResponse(data, error);
+                };
+                [inv setArgument:&handler atIndex:3];
+                [inv invoke];
+                [inv getReturnValue:&task];
+            }
+        }
+        if (task) { [task performSelector:@selector(resume)]; }
+        else {
+            LTSendAsyncRequest(request, [NSOperationQueue mainQueue],^(NSURLResponse *response, NSData *data, NSError *connectionError) {
+                handleResponse(data, connectionError);
+            });
+        }
     } else {
-        [NSURLConnection sendAsynchronousRequest:request queue:[NSOperationQueue mainQueue]
-                               completionHandler:^(NSURLResponse *response, NSData *data, NSError *connectionError) {
+        LTSendAsyncRequest(request, [NSOperationQueue mainQueue],^(NSURLResponse *response, NSData *data, NSError *connectionError) {
             handleResponse(data, connectionError);
-        }];
+        });
     }
 }
 
@@ -2620,7 +2776,7 @@ static const void *kLTArtworkCellTokenKey = &kLTArtworkCellTokenKey;
         return;
     }
     NSString *url = [urls objectAtIndex:index];
-    __weak LTYouTubeClient *weakSelf = self;
+    __unsafe_unretained LTYouTubeClient *weakSelf = self;
     [self loadImageWithURL:url completion:^(UIImage *image) {
         LTYouTubeClient *strongSelf = weakSelf;
         if (!image) {
@@ -2677,9 +2833,9 @@ static const void *kLTArtworkCellTokenKey = &kLTArtworkCellTokenKey;
 - (NSArray *)runsFromFlexColumn:(NSDictionary *)flex {
     if (![flex isKindOfClass:[NSDictionary class]]) return nil;
     NSDictionary *col = [flex objectForKey:@"musicResponsiveListItemFlexColumnRenderer"];
-    id runs = [col objectForKey:@"text"][@"runs"];
+    id runs = [[col objectForKey:@"text"] objectForKey:@"runs"];
     if ([runs isKindOfClass:[NSArray class]]) return runs;
-    id simple = [col objectForKey:@"text"][@"simpleText"];
+    id simple = [[col objectForKey:@"text"] objectForKey:@"simpleText"];
     if ([simple isKindOfClass:[NSString class]] && [(NSString *)simple length]) {
         return @[@{@"text": simple}];
     }

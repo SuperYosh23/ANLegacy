@@ -1,4 +1,5 @@
 #import "S6Theme.h"
+#import <objc/message.h>
 #import "S6Modern.h"
 #import "S6Common.h"
 
@@ -595,7 +596,14 @@ static void S6Arrowhead(CGPoint tip, CGFloat angle, CGFloat size)
 - (UIImage *)icon:(S6Icon)icon size:(CGFloat)size color:(UIColor *)color
 {
     CGFloat r = 0, g = 0, b = 0, a = 1, w = 0;
-    if (![color getRed:&r green:&g blue:&b alpha:&a] && [color getWhite:&w alpha:&a]) r = g = b = w;
+    BOOL got = NO;
+    if ([color respondsToSelector:@selector(getRed:green:blue:alpha:)])
+        got = ((BOOL(*)(id,SEL,CGFloat*,CGFloat*,CGFloat*,CGFloat*))objc_msgSend)(color, @selector(getRed:green:blue:alpha:), &r, &g, &b, &a);
+    if (!got) {
+        CGFloat w = 1;
+        if ([color respondsToSelector:@selector(getWhite:alpha:)] && ((BOOL(*)(id,SEL,CGFloat*,CGFloat*))objc_msgSend)(color, @selector(getWhite:alpha:), &w, &a)) { r=g=b=w; got=YES; }
+    }
+    if (!got) { CGColorRef cg = color.CGColor; if (cg) { size_t n=CGColorGetNumberOfComponents(cg); const CGFloat *c=CGColorGetComponents(cg); if(n>=3){r=c[0];g=c[1];b=c[2];a=c[n-1];} else if(n>=2){r=g=b=c[0];a=c[1];} } }
     NSString *key = [NSString stringWithFormat:@"i%ld-%.1f-%.3f-%.3f-%.3f-%.3f", (long)icon, size, r, g, b, a];
     return [self cached:key build:^id {
         return S6DrawImage(CGSizeMake(size, size), NO, ^(CGContextRef ctx) {
@@ -624,17 +632,21 @@ static void S6Arrowhead(CGPoint tip, CGFloat angle, CGFloat size)
 {
     UINavigationBar *nav = [UINavigationBar appearance];
     [nav setBackgroundImage:[self navigationBarImage] forBarMetrics:UIBarMetricsDefault];
-    [nav setTitleTextAttributes:@{ UITextAttributeTextColor: [self primaryTextColor],
-                                   UITextAttributeTextShadowColor: [UIColor colorWithWhite:0 alpha:0.8],
-                                   UITextAttributeTextShadowOffset: [NSValue valueWithUIOffset:UIOffsetMake(0, -1)],
-                                   UITextAttributeFont: [self titleFont] }];
+    if ([nav respondsToSelector:@selector(setTitleTextAttributes:)]) {
+        [nav setTitleTextAttributes:@{ UITextAttributeTextColor: [self primaryTextColor],
+                                       UITextAttributeTextShadowColor: [UIColor colorWithWhite:0 alpha:0.8],
+                                       UITextAttributeTextShadowOffset: [NSValue valueWithUIOffset:UIOffsetMake(0, -1)],
+                                       UITextAttributeFont: [self titleFont] }];
+    }
     UIBarButtonItem *item = [UIBarButtonItem appearance];
     [item setBackgroundImage:[self darkButtonImageHighlighted:NO] forState:UIControlStateNormal barMetrics:UIBarMetricsDefault];
     [item setBackgroundImage:[self darkButtonImageHighlighted:YES] forState:UIControlStateHighlighted barMetrics:UIBarMetricsDefault];
-    [item setTitleTextAttributes:@{ UITextAttributeTextColor: [self primaryTextColor],
-                                    UITextAttributeTextShadowColor: [UIColor colorWithWhite:0 alpha:0.6],
-                                    UITextAttributeTextShadowOffset: [NSValue valueWithUIOffset:UIOffsetMake(0, -1)],
-                                    UITextAttributeFont: [UIFont boldSystemFontOfSize:12] } forState:UIControlStateNormal];
+    if ([item respondsToSelector:@selector(setTitleTextAttributes:forState:)]) {
+        [item setTitleTextAttributes:@{ UITextAttributeTextColor: [self primaryTextColor],
+                                        UITextAttributeTextShadowColor: [UIColor colorWithWhite:0 alpha:0.6],
+                                        UITextAttributeTextShadowOffset: [NSValue valueWithUIOffset:UIOffsetMake(0, -1)],
+                                        UITextAttributeFont: [UIFont boldSystemFontOfSize:12] } forState:UIControlStateNormal];
+    }
     [[UITabBar appearance] setBackgroundImage:[self tabBarImage]];
     [[UITabBar appearance] setSelectedImageTintColor:[self accentColor]];
     [[UITabBar appearance] setSelectionIndicatorImage:[[UIImage alloc] init]];

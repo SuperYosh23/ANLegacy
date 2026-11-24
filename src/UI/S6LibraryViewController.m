@@ -104,11 +104,11 @@ static NSString *S6LibraryFilter(S6LibraryMode mode)
 - (void)loadFrom:(NSInteger)offset generation:(NSUInteger)generation
 {
     S6LibraryMode mode = self.mode;
-    __weak S6LibraryViewController *weakSelf = self;
+    __unsafe_unretained S6LibraryViewController *weakSelf = self;
     [S6Catalog library:S6LibraryFilter(mode) offset:offset limit:50 completion:^(NSArray *items, NSInteger total, NSError *error) {
         S6LibraryViewController *me = weakSelf;
         if (!me || generation != me.generation) return;
-        [me.items addObjectsFromArray:items ?: @[]];
+        [me.items addObjectsFromArray:items ?: [NSArray array]];
         if (!error && items.count && (NSInteger)me.items.count < MIN(total, 500)) {
             [me.tableView reloadData];
             [me loadFrom:offset + (NSInteger)items.count generation:generation];
@@ -204,7 +204,7 @@ static NSString *S6LibraryFilter(S6LibraryMode mode)
 {
     if ((self = [super initWithStyle:UITableViewStylePlain])) {
         _completion = [completion copy];
-        _playlists = @[];
+        _playlists = [NSArray array];
         self.title = L(@"Add to playlist");
     }
     return self;
@@ -228,9 +228,9 @@ static NSString *S6LibraryFilter(S6LibraryMode mode)
 - (void)load
 {
     [self startLoading];
-    __weak S6PlaylistPickerViewController *weakSelf = self;
+    __unsafe_unretained S6PlaylistPickerViewController *weakSelf = self;
     [S6Catalog editablePlaylistsFor:self.trackURI completion:^(NSArray *playlists, NSError *error) {
-        weakSelf.playlists = playlists ?: @[];
+        weakSelf.playlists = playlists ?: [NSArray array];
         [weakSelf finishLoadingWithError:playlists.count ? nil : error empty:!playlists.count emptyMessage:L(@"You have no playlists of your own yet.")];
     }];
 }

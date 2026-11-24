@@ -25,8 +25,8 @@ NSData *S6SyncRequest(NSString *method, NSString *url, NSDictionary *headers, NS
     if (!u) { if (error) *error = S6MakeError(S6ErrorBadResponse, [NSString stringWithFormat:L(@"Bad address: %@"), url ?: @""]); return nil; }
     for (int hop = 0; hop < 4; hop++) {
         S6HTTPRequest *r = [[S6HTTPRequest alloc] initWithMethod:method URL:u];
-        NSMutableDictionary *h = [NSMutableDictionary dictionaryWithDictionary:headers ?: @{}];
-        if (!h[@"User-Agent"]) h[@"User-Agent"] = S6UserAgent;
+        NSMutableDictionary *h = [NSMutableDictionary dictionaryWithDictionary:headers ?: [NSDictionary dictionary]];
+        if (![h objectForKey:@"User-Agent"]) [h setObject:S6UserAgent forKey:@"User-Agent"];
         r.headers = h;
         r.body = body;
         r.verifyTLS = [S6Settings verifyTLS];
@@ -37,7 +37,7 @@ NSData *S6SyncRequest(NSString *method, NSString *url, NSDictionary *headers, NS
         [r runSynchronously];
         if (failure) { if (error) *error = failure; return nil; }
         NSInteger s = r.statusCode;
-        NSString *location = r.responseHeaders[@"location"];
+        NSString *location = [r.responseHeaders objectForKey:@"location"];
         if (s >= 300 && s < 400 && location.length) {
             u = [[NSURL URLWithString:location relativeToURL:u] absoluteURL];
             if ([method isEqualToString:@"POST"] && s != 307 && s != 308) { method = @"GET"; body = nil; }
@@ -325,10 +325,10 @@ static NSTimeInterval S6SolveHashcash(NSData *context, NSData *prefix, int lengt
     NSInteger status = 0;
     NSError *mercuryError = nil;
     NSArray *parts = [[S6Session shared] mercuryGet:uri status:&status error:&mercuryError];
-    NSDictionary *json = parts.count ? S6Dict([S6Utils JSONObjectFromData:parts[0]]) : nil;
-    NSString *token = S6Str(json[@"accessToken"]);
+    NSDictionary *json = parts.count ? S6Dict([S6Utils JSONObjectFromData:[parts objectAtIndex:0]]) : nil;
+    NSString *token = S6Str([json objectForKey:@"accessToken"]);
     if (token.length) {
-        NSInteger expires = S6Int(json[@"expiresIn"]);
+        NSInteger expires = S6Int([json objectForKey:@"expiresIn"]);
         [_lock lock];
         _webToken = token;
         _webTokenExpiry = [NSDate dateWithTimeIntervalSinceNow:expires > 0 ? expires : 3600];
@@ -368,7 +368,7 @@ static NSTimeInterval S6SolveHashcash(NSData *context, NSData *prefix, int lengt
                                              nil, &status, &h, &e);
                 NSString *text = body ? [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding] : e.localizedDescription;
                 S6Log(@"tokentest %@: %@ -> %ld, retry-after %@: %@", [cid substringToIndex:6], [url substringFromIndex:26], (long)status,
-                      h[@"retry-after"] ?: @"-", status == 200 ? [NSString stringWithFormat:@"ok (%lu bytes)", (unsigned long)body.length]
+                      [h objectForKey:@"retry-after"] ?: @"-", status == 200 ? [NSString stringWithFormat:@"ok (%lu bytes)", (unsigned long)body.length]
                                                                : [S6Utils truncate:[text stringByReplacingOccurrencesOfString:@"\n" withString:@" "] to:160]);
             }
         }

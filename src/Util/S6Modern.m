@@ -5,6 +5,7 @@
 // APIs newer than the running iOS behind version checks; so this file opts out of the availability errors of the
 // app's common header (which it does not import) and of the deprecation warnings of the iOS 6 era APIs it bridges.
 #import "S6Modern.h"
+#import <objc/message.h>
 #import <objc/runtime.h>
 
 #pragma clang diagnostic ignored "-Wunguarded-availability"
@@ -330,12 +331,12 @@ static void S6ApplyLegacyNavigationBar(UINavigationBar *bar, BOOL black)
     [bar setBackgroundImage:tall forBarMetrics:UIBarMetricsDefault];
     [bar setBackgroundImage:compact forBarMetrics:(UIBarMetrics)1];   // UIBarMetricsCompact (landscape iPhone)
     [bar setShadowImage:S6ClearImage(CGSizeMake(1, 1))];
-    [bar setTitleTextAttributes:S6EmbossedTextAttributes(20)];
-    [bar setTintColor:[UIColor whiteColor]];
+    if ([bar respondsToSelector:@selector(setTitleTextAttributes:)]) [bar setTitleTextAttributes:S6EmbossedTextAttributes(20)];
+    if ([(bar) respondsToSelector:@selector(setTintColor:)]) [(id)(bar) performSelector:@selector(setTintColor:) withObject:[UIColor whiteColor]];
     [bar setBarStyle:UIBarStyleBlack];
     if ([bar respondsToSelector:@selector(setBackIndicatorImage:)]) {
-        [bar setBackIndicatorImage:S6ClearImage(CGSizeMake(1, 20))];
-        [bar setBackIndicatorTransitionMaskImage:S6ClearImage(CGSizeMake(1, 20))];
+        if ([bar respondsToSelector:@selector(setBackIndicatorImage:)]) [bar performSelector:@selector(setBackIndicatorImage:) withObject:S6ClearImage(CGSizeMake(1, 20))];
+        if ([bar respondsToSelector:@selector(setBackIndicatorTransitionMaskImage:)]) [bar performSelector:@selector(setBackIndicatorTransitionMaskImage:) withObject:S6ClearImage(CGSizeMake(1, 20))];
     }
 }
 
@@ -350,16 +351,16 @@ static void S6ApplyLegacyBarButtons(UIBarButtonItem *proxy, BOOL black)
         [proxy setBackButtonBackgroundImage:S6ButtonImage(black, YES, NO, YES) forState:UIControlStateHighlighted barMetrics:(UIBarMetrics)metrics];
         [proxy setBackButtonTitlePositionAdjustment:UIOffsetMake(6, 0) forBarMetrics:(UIBarMetrics)metrics];
     }
-    [proxy setTitleTextAttributes:S6EmbossedTextAttributes(12) forState:UIControlStateNormal];
-    [proxy setTitleTextAttributes:S6EmbossedTextAttributes(12) forState:UIControlStateHighlighted];
+    if ([proxy respondsToSelector:@selector(setTitleTextAttributes:forState:)]) [proxy setTitleTextAttributes:S6EmbossedTextAttributes(12) forState:UIControlStateNormal];
+    if ([proxy respondsToSelector:@selector(setTitleTextAttributes:forState:)]) [proxy setTitleTextAttributes:S6EmbossedTextAttributes(12) forState:UIControlStateHighlighted];
 }
 
 static void S6ApplyLegacyToolbar(UIToolbar *bar, BOOL black)
 {
-    [bar setBackgroundImage:S6BarImage(black, 0, 44) forToolbarPosition:(UIBarPosition)0 barMetrics:UIBarMetricsDefault];
-    [bar setBackgroundImage:S6BarImage(black, 0, 32) forToolbarPosition:(UIBarPosition)0 barMetrics:(UIBarMetrics)1];
-    [bar setShadowImage:S6ClearImage(CGSizeMake(1, 1)) forToolbarPosition:(UIBarPosition)0];
-    [bar setTintColor:[UIColor whiteColor]];
+    if ([bar respondsToSelector:@selector(setBackgroundImage:forToolbarPosition:barMetrics:)]) { ((void(*)(id,SEL,id,NSInteger,NSInteger))objc_msgSend)(bar, @selector(setBackgroundImage:forToolbarPosition:barMetrics:), S6BarImage(black, 0, 44), 0, UIBarMetricsDefault); }
+    if ([bar respondsToSelector:@selector(setBackgroundImage:forToolbarPosition:barMetrics:)]) { ((void(*)(id,SEL,id,NSInteger,NSInteger))objc_msgSend)(bar, @selector(setBackgroundImage:forToolbarPosition:barMetrics:), S6BarImage(black, 0, 32), 0, 1); }
+    if ([bar respondsToSelector:@selector(setShadowImage:forToolbarPosition:)]) { ((void(*)(id,SEL,id,NSInteger))objc_msgSend)(bar, @selector(setShadowImage:forToolbarPosition:), S6ClearImage(CGSizeMake(1, 1)), 0); }
+    if ([(bar) respondsToSelector:@selector(setTintColor:)]) [(id)(bar) performSelector:@selector(setTintColor:) withObject:[UIColor whiteColor]];
 }
 
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 130000
@@ -412,7 +413,7 @@ static void S6SetNavigationBarAppearances(UINavigationBar *bar, UINavigationBarA
 static void S6ApplyNavigationBarAppearance(UINavigationBar *bar, BOOL black)
 {
     S6SetNavigationBarAppearances(bar, S6NavigationBarAppearance(black, NO), S6NavigationBarAppearance(black, YES));
-    [bar setTintColor:[UIColor whiteColor]];
+    if ([(bar) respondsToSelector:@selector(setTintColor:)]) [(id)(bar) performSelector:@selector(setTintColor:) withObject:[UIColor whiteColor]];
     [bar setBarStyle:UIBarStyleBlack];
 }
 
@@ -439,7 +440,7 @@ static void S6ApplyToolbarAppearance(UIToolbar *bar, BOOL black)
         [bar setCompactScrollEdgeAppearance:compact];
     }
 #endif
-    [bar setTintColor:[UIColor whiteColor]];
+    if ([(bar) respondsToSelector:@selector(setTintColor:)]) [(id)(bar) performSelector:@selector(setTintColor:) withObject:[UIColor whiteColor]];
 }
 
 static void S6SetTabBarAppearance(UITabBar *bar, UITabBarAppearance *a)
@@ -466,7 +467,7 @@ static void S6ApplyTabBarAppearance(UITabBar *bar)
         item.normal.titleTextAttributes = @{ NSForegroundColorAttributeName: normal, NSFontAttributeName: [UIFont boldSystemFontOfSize:10] };
     }
     S6SetTabBarAppearance(bar, a);
-    [bar setTintColor:selected];
+    if ([(bar) respondsToSelector:@selector(setTintColor:)]) [(id)(bar) performSelector:@selector(setTintColor:) withObject:selected];
 }
 #endif
 
@@ -474,7 +475,7 @@ void S6ModernApplyNavigationBarBackground(UINavigationBar *bar, UIImage *image, 
                                              UIImage *buttonImage, UIImage *buttonImageHighlighted, NSDictionary *buttonTitleAttributes)
 {
     if (!bar || !image || !S6ModernIOS()) return;
-    bar.translucent = NO;
+    if ([bar respondsToSelector:@selector(setTranslucent:)]) { BOOL _no = NO; NSInvocation *_inv = [NSInvocation invocationWithMethodSignature:[(id)bar methodSignatureForSelector:@selector(setTranslucent:)]]; [_inv setSelector:@selector(setTranslucent:)]; [_inv setTarget:bar]; [_inv setArgument:&_no atIndex:2]; [_inv invoke]; }
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 130000
     if (S6AtLeast(13)) {
         UINavigationBarAppearance *a = [[UINavigationBarAppearance alloc] init];
@@ -504,7 +505,7 @@ void S6ModernApplyNavigationBarBackground(UINavigationBar *bar, UIImage *image, 
     [bar setBackgroundImage:image forBarMetrics:UIBarMetricsDefault];
     [bar setBackgroundImage:image forBarMetrics:(UIBarMetrics)1];
     [bar setShadowImage:S6ClearImage(CGSizeMake(1, 1))];
-    if (titleAttributes) [bar setTitleTextAttributes:titleAttributes];
+    if (titleAttributes && [bar respondsToSelector:@selector(setTitleTextAttributes:)]) [bar setTitleTextAttributes:titleAttributes];
     // (the legacy button images come from the app's own UIBarButtonItem appearance; nothing more to do here)
 }
 
@@ -512,11 +513,13 @@ UITextField *S6ModernSearchBarTextField(UISearchBar *bar)
 {
     if (!bar) return nil;
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 130000
-    if (S6AtLeast(13)) return bar.searchTextField;
+    if (S6AtLeast(13) && [bar respondsToSelector:@selector(searchTextField)]) {
+        return (UITextField *)[bar performSelector:@selector(searchTextField)];
+    }
 #endif
     NSMutableArray *queue = [NSMutableArray arrayWithObject:bar];
     while (queue.count) {
-        UIView *v = queue.firstObject;
+        UIView *v = ([queue count] ? [queue objectAtIndex:0] : nil);
         [queue removeObjectAtIndex:0];
         if ([v isKindOfClass:[UITextField class]]) return (UITextField *)v;
         [queue addObjectsFromArray:v.subviews];
@@ -527,7 +530,7 @@ UITextField *S6ModernSearchBarTextField(UISearchBar *bar)
 void S6ModernApplyTabBarBackground(UITabBar *bar, UIImage *image)
 {
     if (!bar || !image || !S6ModernIOS()) return;
-    bar.translucent = NO;
+    if ([bar respondsToSelector:@selector(setTranslucent:)]) { BOOL _no = NO; NSInvocation *_inv = [NSInvocation invocationWithMethodSignature:[(id)bar methodSignatureForSelector:@selector(setTranslucent:)]]; [_inv setSelector:@selector(setTranslucent:)]; [_inv setTarget:bar]; [_inv setArgument:&_no atIndex:2]; [_inv invoke]; }
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 130000
     if (S6AtLeast(13)) {
         UITabBarAppearance *a = [[UITabBarAppearance alloc] init];
@@ -552,19 +555,19 @@ void S6ModernKeepScrollViewInsets(UIScrollView *scrollView)
 
 void S6ModernDisableSwipeBack(UINavigationController *nav)
 {
-    if (nav && [nav respondsToSelector:@selector(interactivePopGestureRecognizer)]) nav.interactivePopGestureRecognizer.enabled = NO;
+    if (nav && [nav respondsToSelector:@selector(interactivePopGestureRecognizer)]) ((id(*)(id,SEL))objc_msgSend)(nav, @selector(interactivePopGestureRecognizer)); if ([nav respondsToSelector:@selector(interactivePopGestureRecognizer)]) { id _gr = [nav performSelector:@selector(interactivePopGestureRecognizer)]; if ([_gr respondsToSelector:@selector(setEnabled:)]) { BOOL _no = NO; [_gr setValue:@(_no) forKey:@"enabled"]; } }
 }
 
 void S6ModernStatusBarChanged(UIViewController *vc)
 {
-    if (vc && [vc respondsToSelector:@selector(setNeedsStatusBarAppearanceUpdate)]) [vc setNeedsStatusBarAppearanceUpdate];
+    if (vc && [vc respondsToSelector:@selector(setNeedsStatusBarAppearanceUpdate)]) [(id)vc performSelector:@selector(setNeedsStatusBarAppearanceUpdate)];
 }
 
 void S6ModernStyleNavigationBar(UINavigationBar *bar)
 {
     if (!bar || !S6ModernIOS()) return;
     BOOL black = S6IsBlack(bar.barStyle);
-    bar.translucent = NO;
+    if ([bar respondsToSelector:@selector(setTranslucent:)]) { BOOL _no = NO; NSInvocation *_inv = [NSInvocation invocationWithMethodSignature:[(id)bar methodSignatureForSelector:@selector(setTranslucent:)]]; [_inv setSelector:@selector(setTranslucent:)]; [_inv setTarget:bar]; [_inv setArgument:&_no atIndex:2]; [_inv invoke]; }
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 130000
     if (S6AtLeast(13)) { S6ApplyNavigationBarAppearance(bar, black); return; }
 #endif
@@ -575,7 +578,7 @@ void S6ModernStyleToolbar(UIToolbar *bar)
 {
     if (!bar || !S6ModernIOS()) return;
     BOOL black = S6IsBlack(bar.barStyle);
-    bar.translucent = NO;
+    if ([bar respondsToSelector:@selector(setTranslucent:)]) { BOOL _no = NO; NSInvocation *_inv = [NSInvocation invocationWithMethodSignature:[(id)bar methodSignatureForSelector:@selector(setTranslucent:)]]; [_inv setSelector:@selector(setTranslucent:)]; [_inv setTarget:bar]; [_inv setArgument:&_no atIndex:2]; [_inv invoke]; }
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 130000
     if (S6AtLeast(13)) { S6ApplyToolbarAppearance(bar, black); return; }
 #endif
@@ -586,15 +589,16 @@ void S6ModernStyleSearchBar(UISearchBar *bar)
 {
     if (!bar || !S6ModernIOS()) return;
     BOOL black = S6IsBlack(bar.barStyle);
-    bar.translucent = NO;
+    if ([bar respondsToSelector:@selector(setTranslucent:)]) [(id)bar setTranslucent:NO];
     [bar setBackgroundImage:S6BarImage(black, 0, 44)];
     [bar setSearchFieldBackgroundImage:S6SearchFieldImage() forState:UIControlStateNormal];
     [bar setSearchTextPositionAdjustment:UIOffsetMake(4, 0)];
-    bar.tintColor = [UIColor whiteColor];
+    if ([bar respondsToSelector:@selector(setTintColor:)]) [(id)bar setTintColor:[UIColor whiteColor]];
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 130000
     if (S6AtLeast(13)) {
-        bar.searchTextField.tintColor = S6RGB(30, 90, 200);
-        bar.searchTextField.textColor = [UIColor blackColor];
+        UITextField *tf = S6ModernSearchBarTextField(bar);
+        if (tf && [tf respondsToSelector:@selector(setTintColor:)]) [(id)tf setTintColor:S6RGB(30, 90, 200)];
+        if (tf && [tf respondsToSelector:@selector(setTextColor:)]) [tf setTextColor:[UIColor blackColor]];
     }
 #endif
 }
@@ -602,14 +606,14 @@ void S6ModernStyleSearchBar(UISearchBar *bar)
 void S6ModernStyleTabBar(UITabBar *bar)
 {
     if (!bar || !S6ModernIOS()) return;
-    bar.translucent = NO;
+    if ([bar respondsToSelector:@selector(setTranslucent:)]) { BOOL _no = NO; NSInvocation *_inv = [NSInvocation invocationWithMethodSignature:[(id)bar methodSignatureForSelector:@selector(setTranslucent:)]]; [_inv setSelector:@selector(setTranslucent:)]; [_inv setTarget:bar]; [_inv setArgument:&_no atIndex:2]; [_inv invoke]; }
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 130000
     if (S6AtLeast(13)) { S6ApplyTabBarAppearance(bar); return; }
 #endif
     [bar setBackgroundImage:S6TabBarImage()];
     [bar setSelectionIndicatorImage:S6TabSelectionImage()];
     [bar setShadowImage:S6ClearImage(CGSizeMake(1, 1))];
-    [bar setTintColor:S6RGB(84, 164, 255)];
+    if ([(bar) respondsToSelector:@selector(setTintColor:)]) [(id)(bar) performSelector:@selector(setTintColor:) withObject:S6RGB(84, 164, 255)];
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 100000
     if ([bar respondsToSelector:@selector(setUnselectedItemTintColor:)]) [bar setUnselectedItemTintColor:S6RGB(146, 146, 146)];
 #endif
@@ -617,7 +621,7 @@ void S6ModernStyleTabBar(UITabBar *bar)
 
 #pragma mark - The defaults for every bar (UIAppearance)
 
-static id S6AppearanceInside(Class<UIAppearance> cls, Class container)
+static id S6AppearanceInside(Class cls, Class container)
 {
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 90000
     if ([(id)cls respondsToSelector:@selector(appearanceWhenContainedInInstancesOfClasses:)]) {
@@ -630,7 +634,7 @@ static id S6AppearanceInside(Class<UIAppearance> cls, Class container)
 // full-width separators, as before iOS 7
 static void S6InstallTableDefaults(void)
 {
-    [[UITableView appearance] setSeparatorInset:UIEdgeInsetsZero];
+    id _tvApp = [UITableView appearance]; if ([_tvApp respondsToSelector:@selector(setSeparatorInset:)]) ((void(*)(id,SEL,UIEdgeInsets))objc_msgSend)(_tvApp, @selector(setSeparatorInset:), UIEdgeInsetsZero);
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 90000
     if ([[UITableView appearance] respondsToSelector:@selector(setCellLayoutMarginsFollowReadableWidth:)]) {
         [[UITableView appearance] setCellLayoutMarginsFollowReadableWidth:NO];
@@ -653,7 +657,7 @@ static void S6InstallAppearance(BOOL black)
         S6ApplyLegacyToolbar([UIToolbar appearance], black);
         [[UITabBar appearance] setBackgroundImage:S6TabBarImage()];
         [[UITabBar appearance] setSelectionIndicatorImage:S6TabSelectionImage()];
-        [[UITabBar appearance] setTintColor:S6RGB(84, 164, 255)];
+        if ([([UITabBar appearance]) respondsToSelector:@selector(setTintColor:)]) [(id)([UITabBar appearance]) performSelector:@selector(setTintColor:) withObject:S6RGB(84, 164, 255)];
     }
     [[UINavigationBar appearance] setTranslucent:NO];
     [[UIToolbar appearance] setTranslucent:NO];
@@ -663,12 +667,12 @@ static void S6InstallAppearance(BOOL black)
     // Cancel button of search bars; toolbars keep their borderless white glyphs
     S6ApplyLegacyBarButtons((UIBarButtonItem *)S6AppearanceInside([UIBarButtonItem class], [UINavigationBar class]), black);
     S6ApplyLegacyBarButtons((UIBarButtonItem *)S6AppearanceInside([UIBarButtonItem class], [UISearchBar class]), black);
-    [[UIBarButtonItem appearance] setTitleTextAttributes:S6EmbossedTextAttributes(12) forState:UIControlStateNormal];
+    if ([[UIBarButtonItem appearance] respondsToSelector:@selector(setTitleTextAttributes:forState:)]) [[UIBarButtonItem appearance] setTitleTextAttributes:S6EmbossedTextAttributes(12) forState:UIControlStateNormal];
 
     [[UISearchBar appearance] setBackgroundImage:S6BarImage(black, 0, 44)];
     [[UISearchBar appearance] setSearchFieldBackgroundImage:S6SearchFieldImage() forState:UIControlStateNormal];
     [[UISearchBar appearance] setSearchTextPositionAdjustment:UIOffsetMake(4, 0)];
-    [(UITextField *)S6AppearanceInside([UITextField class], [UISearchBar class]) setTintColor:S6RGB(30, 90, 200)];
+    { id tf = S6AppearanceInside([UITextField class], [UISearchBar class]); if ([tf respondsToSelector:@selector(setTintColor:)]) [tf performSelector:@selector(setTintColor:) withObject:S6RGB(30, 90, 200)]; }
 
     // the iOS 6 blue of switches; glossy gray segmented controls with engraved labels
     [[UISwitch appearance] setOnTintColor:S6RGB(26, 108, 213)];
@@ -680,8 +684,8 @@ static void S6InstallAppearance(BOOL black)
     [segment setDividerImage:divider forLeftSegmentState:UIControlStateNormal rightSegmentState:UIControlStateNormal barMetrics:UIBarMetricsDefault];
     [segment setDividerImage:divider forLeftSegmentState:UIControlStateSelected rightSegmentState:UIControlStateNormal barMetrics:UIBarMetricsDefault];
     [segment setDividerImage:divider forLeftSegmentState:UIControlStateNormal rightSegmentState:UIControlStateSelected barMetrics:UIBarMetricsDefault];
-    [segment setTitleTextAttributes:S6EngravedTextAttributes(13, S6RGB(60, 60, 60)) forState:UIControlStateNormal];
-    [segment setTitleTextAttributes:S6EmbossedTextAttributes(13) forState:UIControlStateSelected];
+    if ([segment respondsToSelector:@selector(setTitleTextAttributes:forState:)]) [segment setTitleTextAttributes:S6EngravedTextAttributes(13, S6RGB(60, 60, 60)) forState:UIControlStateNormal];
+    if ([segment respondsToSelector:@selector(setTitleTextAttributes:forState:)]) [segment setTitleTextAttributes:S6EmbossedTextAttributes(13) forState:UIControlStateSelected];
     S6InstallTableDefaults();
 }
 
@@ -776,11 +780,18 @@ void S6ModernSetUpWithoutSkin(void)
 
 void S6ModernRequestNotificationPermission(void)
 {
-#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 80000
     UIApplication *app = [UIApplication sharedApplication];
-    if (S6AtLeast(8) && [app respondsToSelector:@selector(registerUserNotificationSettings:)]) {
-        UIUserNotificationType types = UIUserNotificationTypeAlert | UIUserNotificationTypeSound | UIUserNotificationTypeBadge;
-        [app registerUserNotificationSettings:[UIUserNotificationSettings settingsForTypes:types categories:nil]];
-    }
-#endif
+    if (!S6AtLeast(8)) return;
+    SEL regSel = NSSelectorFromString(@"registerUserNotificationSettings:");
+    if (![app respondsToSelector:regSel]) return;
+
+    Class settingsClass = NSClassFromString(@"UIUserNotificationSettings");
+    SEL settingsSel = NSSelectorFromString(@"settingsForTypes:categories:");
+    if (!settingsClass || ![settingsClass respondsToSelector:settingsSel]) return;
+
+    // UIUserNotificationTypeAlert|Sound|Badge = 1|2|4 = 7
+    NSUInteger types = 7;
+    id settings = ((id (*)(id, SEL, NSUInteger, id))objc_msgSend)(settingsClass, settingsSel, types, nil);
+    if (!settings) return;
+    ((void (*)(id, SEL, id))objc_msgSend)(app, regSel, settings);
 }

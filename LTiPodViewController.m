@@ -10,6 +10,7 @@
 #import "LTHaptics.h"
 #import <math.h>
 #import <AudioToolbox/AudioToolbox.h>
+#import "LTTransitionSettings.h"
 
 // Height of the blue gradient bar across the top of the LCD. Everything that
 // draws inside the LCD is laid out below this, so the bar is never covered.
@@ -333,7 +334,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
 @end
 
 @interface LTiPodWheelView : UIView
-@property (nonatomic, weak) id<LTiPodWheelDelegate> delegate;
+@property (nonatomic, unsafe_unretained) id<LTiPodWheelDelegate> delegate;
 @property (nonatomic, assign) BOOL showsPauseIcon; // play/pause button glyph state
 @end
 
@@ -518,7 +519,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
         UIImageView *overlay = [[UIImageView alloc] initWithImage:snap];
         overlay.frame = oldView.bounds;
         [window addSubview:overlay];
-        [UIView animateWithDuration:0.35f
+        [LTTransitionSettings animateWithDuration:0.35f
             animations:^{ overlay.alpha = 0.0f; }
             completion:^(BOOL finished) { [overlay removeFromSuperview]; }];
     }
@@ -539,7 +540,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     if ([self respondsToSelector:@selector(setEdgesForExtendedLayout:)]) {
-        self.edgesForExtendedLayout = UIRectEdgeNone;
+        [(id)self setValue:[NSNumber numberWithInteger:0] forKey:@"edgesForExtendedLayout"];
     }
     // Continuous graphite housing behind the LCD and click wheel, so the wheel
     // square visually disappears into the body instead of reading as a box.
@@ -974,7 +975,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
 
     if (forward) {
         outgoing.frame = b;
-        [UIView animateWithDuration:0.22f
+        [LTTransitionSettings animateWithDuration:0.22f
                               delay:0.0f
                             options:UIViewAnimationOptionCurveEaseOut
                          animations:^{
@@ -986,7 +987,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     } else {
         // Going backward: new pane slides in from the left, old pane exits right.
         incoming.frame = CGRectOffset(b, -b.size.width, 0.0f);
-        [UIView animateWithDuration:0.22f
+        [LTTransitionSettings animateWithDuration:0.22f
                               delay:0.0f
                             options:UIViewAnimationOptionCurveEaseOut
                          animations:^{
@@ -1092,7 +1093,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     if (!query.length) return;
     self.searchView.loading = YES;
     [self.searchView setNeedsDisplay];
-    __weak LTiPodViewController *weakSelf = self;
+    __unsafe_unretained LTiPodViewController *weakSelf = self;
     // Same as the "Songs" tab in the main interface (YouTube Music search).
     [[LTYouTubeClient sharedClient] searchWithQuery:query type:@"songs" completion:^(NSArray *tracks, NSError *error) {
         LTiPodViewController *strongSelf = weakSelf;
@@ -1347,7 +1348,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     [self.nowPlayingView setNeedsDisplay];
 
     [self.volumeModeTimer invalidate];
-    __weak LTiPodViewController *weakSelf = self;
+    __unsafe_unretained LTiPodViewController *weakSelf = self;
     self.volumeModeTimer = [NSTimer scheduledTimerWithTimeInterval:0.9f
                                                             target:weakSelf
                                                           selector:@selector(volumeModeExpired:)
@@ -1473,7 +1474,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     if (v > 420.0f) v = 420.0f;
     if (v < -420.0f) v = -420.0f;
     self.momentumVelocity = v;
-    __weak LTiPodViewController *weakSelf = self;
+    __unsafe_unretained LTiPodViewController *weakSelf = self;
     self.momentumTimer = [NSTimer scheduledTimerWithTimeInterval:1.0f / 30.0f
                                                           target:weakSelf
                                                         selector:@selector(momentumTick:)
@@ -1557,7 +1558,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     }
     // Go through the shared client so iPod art uses the same disk cache and
     // letterbox-stripping crop as every other artwork surface in the app.
-    __weak LTiPodViewController *weakSelf = self;
+    __unsafe_unretained LTiPodViewController *weakSelf = self;
     [[LTYouTubeClient sharedClient] loadImageWithURL:urlString completion:^(UIImage *image) {
         LTiPodViewController *strongSelf = weakSelf;
         if (!strongSelf) return;
@@ -1578,7 +1579,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
 
 - (void)startClock {
     if (self.clockTimer) return;
-    __weak LTiPodViewController *weakSelf = self;
+    __unsafe_unretained LTiPodViewController *weakSelf = self;
     self.clockTimer = [NSTimer scheduledTimerWithTimeInterval:0.5f target:weakSelf
                                                      selector:@selector(clockTick:) userInfo:nil repeats:YES];
 }
@@ -1638,7 +1639,7 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     return NO;
 }
 
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+- (NSUInteger)supportedInterfaceOrientations {
     return UIInterfaceOrientationMaskPortrait;
 }
 

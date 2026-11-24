@@ -1,4 +1,6 @@
 #import "S6Utils.h"
+#import <objc/message.h>
+#import "S6JSON.h"
 #import "S6Common.h"
 #include <CommonCrypto/CommonDigest.h>
 #include <sys/types.h>
@@ -272,7 +274,7 @@ static unichar S6PlainLetter(UTF32Char c)
 {
     if (!data.length) return nil;
     NSError *error = nil;
-    id object = [NSJSONSerialization JSONObjectWithData:data options:0 error:&error];
+    id object = [S6JSON objectWithData:data error:&error];
     return error ? nil : object;
 }
 
@@ -280,7 +282,7 @@ static unichar S6PlainLetter(UTF32Char c)
 {
     if (!object) return nil;
     NSError *error = nil;
-    NSData *data = [NSJSONSerialization dataWithJSONObject:object options:0 error:&error];
+    NSData *data = [S6JSON dataWithObject:object error:&error];
     if (error) {
         S6Log(@"JSON serialization failed: %@", error);
         return nil;
@@ -297,7 +299,7 @@ static unichar S6PlainLetter(UTF32Char c)
         NSString *name = eq.location == NSNotFound ? pair : [pair substringToIndex:eq.location];
         NSString *value = eq.location == NSNotFound ? @"" : [pair substringFromIndex:eq.location + 1];
         value = [value stringByReplacingOccurrencesOfString:@"+" withString:@" "];
-        result[name] = [value stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding] ?: value;
+        [result setObject:([value stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding] ?: value) forKey:name];
     }
     return result;
 }
@@ -351,7 +353,7 @@ static unichar S6PlainLetter(UTF32Char c)
 + (NSString *)appVersion
 {
     NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
-    return [NSString stringWithFormat:@"%@ (%@)", info[@"CFBundleShortVersionString"] ?: @"0", info[@"CFBundleVersion"] ?: @"0"];
+    return [NSString stringWithFormat:@"%@ (%@)", [info objectForKey:@"CFBundleShortVersionString"] ?: @"0", [info objectForKey:@"CFBundleVersion"] ?: @"0"];
 }
 
 + (NSString *)ensureDirectory:(NSString *)path
@@ -367,13 +369,13 @@ static unichar S6PlainLetter(UTF32Char c)
 + (NSString *)cachesPath
 {
     NSArray *paths = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
-    return [self ensureDirectory:paths[0]];
+    return [self ensureDirectory:[paths objectAtIndex:0]];
 }
 
 + (NSString *)documentsPath
 {
     NSArray *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
-    return [self ensureDirectory:paths[0]];
+    return [self ensureDirectory:[paths objectAtIndex:0]];
 }
 
 + (void)alertWithTitle:(NSString *)title message:(NSString *)message
@@ -400,10 +402,20 @@ static unichar S6PlainLetter(UTF32Char c)
 + (UIColor *)readableColor:(UIColor *)color onDark:(BOOL)dark
 {
     CGFloat r = 0, g = 0, b = 0, a = 1;
-    if (![color getRed:&r green:&g blue:&b alpha:&a]) {
+    if ([color respondsToSelector:@selector(getRed:green:blue:alpha:)] && ((BOOL(*)(id,SEL,CGFloat*,CGFloat*,CGFloat*,CGFloat*))objc_msgSend)(color, @selector(getRed:green:blue:alpha:), &r, &g, &b, &a)) {
+        // ok
+    } else if ([color respondsToSelector:@selector(getWhite:alpha:)]) {
         CGFloat w = 0;
-        if (![color getWhite:&w alpha:&a]) return color;
+        if (!((BOOL(*)(id,SEL,CGFloat*,CGFloat*))objc_msgSend)(color, @selector(getWhite:alpha:), &w, &a)) return color;
         r = g = b = w;
+    } else {
+        // iOS 4 fallback: try CGColor components
+        CGColorRef cg = color.CGColor;
+        size_t n = CGColorGetNumberOfComponents(cg);
+        const CGFloat *c = CGColorGetComponents(cg);
+        if (n >= 3) { r = c[0]; g = c[1]; b = c[2]; a = c[n-1]; }
+        else if (n >= 2) { r = g = b = c[0]; a = c[1]; }
+        else return color;
     }
     // perceived brightness (ITU-R BT.601)
     CGFloat luma = 0.299 * r + 0.587 * g + 0.114 * b;

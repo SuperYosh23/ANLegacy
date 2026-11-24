@@ -21,7 +21,7 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     if ([self respondsToSelector:@selector(setEdgesForExtendedLayout:)]) {
-        self.edgesForExtendedLayout = UIRectEdgeNone;
+        [(id)self setValue:[NSNumber numberWithInteger:0] forKey:@"edgesForExtendedLayout"];
     }
     self.title = @"Queue";
     self.view.backgroundColor = [LTTheme background];
@@ -140,15 +140,14 @@
     LTTrack *track = [[LTPlayerController sharedController] currentTrack];
     if (!track || !track.thumbnailURL.length) return;
     NSString *url = [[LTYouTubeClient sharedClient] highResThumbnailURL:track.thumbnailURL];
-    __weak LTQueueViewController *weakSelf = self;
+    // Keep the queue screen alive until the blurred background is ready.
     [[LTYouTubeClient sharedClient] loadImageWithURL:url completion:^(UIImage *image) {
         if (!image) return;
         dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
             UIImage *blurred = [LTGraphics blurredImageFromImage:image];
             if (!blurred) return;
             dispatch_async(dispatch_get_main_queue(), ^{
-                LTQueueViewController *strongSelf = weakSelf;
-                if (strongSelf) strongSelf.backgroundImageView.image = blurred;
+                self.backgroundImageView.image = blurred;
             });
         });
     }];

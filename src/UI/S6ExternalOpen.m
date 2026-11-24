@@ -8,8 +8,8 @@
 @property (nonatomic, strong) NSURL *url;
 @property (nonatomic, strong) NSArray *urls;      // the link chooser: one URL per button
 @property (nonatomic, strong) NSArray *actions;   // the open/share sheet: "copy", "safari", "surfari" or "app:<scheme>" per button
-@property (nonatomic, weak) UIViewController *controller;
-@property (nonatomic, weak) UIView *anchor;
+@property (nonatomic, unsafe_unretained) UIViewController *controller;
+@property (nonatomic, unsafe_unretained) UIView *anchor;
 @end
 
 // The live sheets' delegates, so ARC does not free them while a sheet is on screen
@@ -74,9 +74,9 @@ static BOOL S6HostMatches(NSString *host, NSArray *hosts)
     if (!url.host.length) return apps;
     UIApplication *app = [UIApplication sharedApplication];
     for (NSDictionary *sister in S6SisterApps()) {
-        if ([sister[@"name"] isEqualToString:@"Sixify"]) continue;
-        if (!S6HostMatches(url.host, sister[@"hosts"])) continue;
-        if (![app canOpenURL:[NSURL URLWithString:[sister[@"scheme"] stringByAppendingString:@":open"]]]) continue;
+        if ([[sister objectForKey:@"name"] isEqualToString:@"Sixify"]) continue;
+        if (!S6HostMatches(url.host, [sister objectForKey:@"hosts"])) continue;
+        if (![app canOpenURL:[NSURL URLWithString:[[sister objectForKey:@"scheme"] stringByAppendingString:@":open"]]]) continue;
         [apps addObject:sister];
     }
     return apps;
@@ -145,8 +145,8 @@ static BOOL S6HostMatches(NSString *host, NSArray *hosts)
     NSMutableArray *actions = [NSMutableArray array];
     UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:url.absoluteString delegate:open cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
     for (NSDictionary *sister in sisters) {
-        [sheet addButtonWithTitle:[NSString stringWithFormat:L(@"Open in %@"), sister[@"name"]]];
-        [actions addObject:[@"app:" stringByAppendingString:sister[@"scheme"]]];
+        [sheet addButtonWithTitle:[NSString stringWithFormat:L(@"Open in %@"), [sister objectForKey:@"name"]]];
+        [actions addObject:[@"app:" stringByAppendingString:[sister objectForKey:@"scheme"]]];
     }
     if (copy) { [sheet addButtonWithTitle:L(@"Copy link")]; [actions addObject:@"copy"]; }
     [sheet addButtonWithTitle:L(@"Open in Safari")];

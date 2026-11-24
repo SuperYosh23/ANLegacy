@@ -1,10 +1,11 @@
 #import "LTSettingsViewController.h"
+#import "LTTraitCompat.h"
 #import "LTSpotifyImportViewController.h"
 #import "LTArtworkBackground.h"
 #import "LTLog.h"
 #import "LTPlaylistStore.h"
-#import "LTLastFmScrobbler.h"
-#import "LTLastFmAuthViewController.h"
+#import "LTListenBrainzScrobbler.h"
+#import "LTListenBrainzAuthViewController.h"
 #import "LTPlayerController.h"
 #import "LTP2PSync.h"
 #import "LTDownloadQueueViewController.h"
@@ -17,8 +18,10 @@
 #import "LTLyricsSettings.h"
 #import "LTLyricsOffsetViewController.h"
 #import "LTTheme.h"
+#import "LTCardNavBar.h"
 #import "LTCardControls.h"
 #import "LTThemePickerViewController.h"
+#import "LTAccentPickerViewController.h"
 #import "LTOneHandedModeViewController.h"
 #import "LTWebExporter.h"
 #import "LTPlaylistSelectViewController.h"
@@ -37,6 +40,11 @@ typedef NS_ENUM(NSInteger, LTSettingsTab) {
     LTSettingsTabData,
     LTSettingsTabAbout,
 };
+
+// Smart playlists require iOS 6+; on older systems the setting is hidden too.
+static BOOL LTSmartPlaylistsSupported(void) {
+    return [[[UIDevice currentDevice] systemVersion] integerValue] > 5;
+}
 
 @interface LTSettingsViewController () <UITableViewDataSource, UITableViewDelegate, UIAlertViewDelegate, UIActionSheetDelegate>
 @property (nonatomic, strong) UITableView *tableView;
@@ -58,7 +66,7 @@ typedef NS_ENUM(NSInteger, LTSettingsTab) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     if ([self respondsToSelector:@selector(setEdgesForExtendedLayout:)]) {
-        self.edgesForExtendedLayout = UIRectEdgeNone;
+        [(id)self setValue:[NSNumber numberWithInteger:0] forKey:@"edgesForExtendedLayout"];
     }
     self.title = @"Settings";
     self.view.backgroundColor = [LTTheme groupedBackground];
@@ -68,14 +76,15 @@ typedef NS_ENUM(NSInteger, LTSettingsTab) {
     NSArray *tabs = @[@"Playback", @"View", @"Library", @"Data", @"About"];
     self.segControl = [LTTheme isModern]
         ? (UISegmentedControl *)[[LTCardSegmented alloc] initWithItems:tabs]
-        : [[UISegmentedControl alloc] initWithItems:tabs];
+        : [[LTCompactSegmentedControl alloc] initWithItems:tabs];
     self.segControl.selectedSegmentIndex = 0;
-    [self.segControl setTitleTextAttributes:@{UITextAttributeFont: [UIFont boldSystemFontOfSize:11]}
-                                   forState:UIControlStateNormal];
     [self.segControl addTarget:self action:@selector(segmentChanged:) forControlEvents:UIControlEventValueChanged];
     self.segControl.frame = CGRectMake(8, 6, bounds.size.width - 16, 30);
     self.segControl.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
     [self.view addSubview:self.segControl];
+    // Apply after the frame is set: on iOS 4 resizing the control can reset
+    // the fonts set on its private labels.
+    [LTTheme setTitleFont:[UIFont boldSystemFontOfSize:11] forSegmentedControl:self.segControl];
 
     self.tableView = [[LTThemedTableView alloc] initWithFrame:CGRectMake(0, 42, bounds.size.width, bounds.size.height - 42)
                                                   style:UITableViewStyleGrouped];
@@ -92,7 +101,7 @@ typedef NS_ENUM(NSInteger, LTSettingsTab) {
     [self.tableView reloadData];
 }
 
-- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+- (void)traitCollectionDidChange:(id)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     [self applyTheme];
     [self.tableView reloadData];
@@ -298,7 +307,7 @@ typedef NS_ENUM(NSInteger, LTSettingsTab) {
     self.refreshingMetadata = YES;
     LTPlaylistStore *store = [LTPlaylistStore sharedStore];
     NSInteger total = [store offlineTrackCount];
-    __weak LTSettingsViewController *weakSelf = self;
+    __unsafe_unretained LTSettingsViewController *weakSelf = self;
     [store refreshOfflineMetadataWithProgress:^(NSInteger done, NSInteger totalItems) {
         LTSettingsViewController *strongSelf = weakSelf;
         if (!strongSelf || !strongSelf.progressAlert) return;
@@ -363,7 +372,7 @@ typedef NS_ENUM(NSInteger, LTSettingsTab) {
         return;
     }
 
-    __weak LTSettingsViewController *weakSelf = self;
+    __unsafe_unretained LTSettingsViewController *weakSelf = self;
     LTPlaylistSelectViewController *picker =
         [[LTPlaylistSelectViewController alloc] initWithPlaylists:eligible
                                                        completion:^(NSArray *identifiers, BOOL cancelled) {
@@ -373,6 +382,7 @@ typedef NS_ENUM(NSInteger, LTSettingsTab) {
         [strongSelf startWebExportWithPlaylists:identifiers];
     }];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:picker];
+    [LTCardNavBar applyModernStyleToNavigationBar:nav.navigationBar];
     [self presentViewController:nav animated:YES completion:NULL];
 }
 
@@ -385,7 +395,7 @@ typedef NS_ENUM(NSInteger, LTSettingsTab) {
     [progress show];
     self.progressAlert = progress;
 
-    __weak LTSettingsViewController *weakSelf = self;
+    __unsafe_unretained LTSettingsViewController *weakSelf = self;
     [[LTWebExporter sharedExporter] exportWithSelectedPlaylists:identifiers
         completion:^(NSString *outDir, NSError *error) {
             LTSettingsViewController *strongSelf = weakSelf;
@@ -485,33 +495,6 @@ typedef NS_ENUM(NSInteger, LTSettingsTab) {
         [self.tableView reloadData];
     }
 
-    if (alertView.tag == 920 && buttonIndex == 1) {
-        [LTLastFmScrobbler sharedScrobbler].apiKey = [[alertView textFieldAtIndex:0] text];
-        [[LTLastFmScrobbler sharedScrobbler] saveCredentials];
-        [self.tableView reloadData];
-    }
-    if (alertView.tag == 921 && buttonIndex == 1) {
-        [LTLastFmScrobbler sharedScrobbler].apiSecret = [[alertView textFieldAtIndex:0] text];
-        [[LTLastFmScrobbler sharedScrobbler] saveCredentials];
-        [self.tableView reloadData];
-    }
-    if (alertView.tag == 922 && buttonIndex == 1) {
-        NSString *token = [[NSUserDefaults standardUserDefaults] stringForKey:@"LTLastFmPendingToken"];
-        if (token.length) {
-            [[LTLastFmScrobbler sharedScrobbler] fetchSessionForToken:token completion:^(BOOL ok, NSError *err) {
-                if (!ok) {
-                    UIAlertView *a = [[UIAlertView alloc] initWithTitle:@"Error"
-                                                                message:err.localizedDescription ?: @"Failed"
-                                                               delegate:nil
-                                                      cancelButtonTitle:@"OK"
-                                                      otherButtonTitles:nil];
-                    [a show];
-                }
-                [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"LTLastFmPendingToken"];
-                [self.tableView reloadData];
-            }];
-        }
-    }
 }
 
 - (NSString *)speedLabel {
@@ -545,27 +528,67 @@ typedef NS_ENUM(NSInteger, LTSettingsTab) {
 
 // The icon picker is appended after whatever the last appearance row happens to
 // be, so it never shifts the indices of the existing rows. The theme row sits
-// after it, for the same reason.
+// after it, and the accent row after that, for the same reason.
+- (BOOL)hasAccentRow {
+    // The accent only applies to the Modern themes, so its row is hidden while
+    // Native is selected (and on iOS versions that cannot run Modern at all).
+    return [LTTheme isModern];
+}
+
+// iPod Mode is a full-screen replacement UI that is only useful on the newer
+// systems. On iOS 5 and earlier it cannot be entered, so do not offer it.
+- (BOOL)hasIpodRow {
+    NSInteger major = [[[UIDevice currentDevice] systemVersion] integerValue];
+    return major > 5;
+}
+
 - (NSInteger)appearanceRowCount {
-    NSInteger count = [LTOneHandedMode isSupported] ? 6 : 5;
+    NSInteger count = 4;  // art bg, animations, transition speed, recents tile size
+    if ([self hasIpodRow]) count += 1;
+    if ([LTOneHandedMode isSupported]) count += 1;
     if ([LTAppIcon isPickerSupported]) count += 1;
     // The theme row only exists where a modern theme can actually run.
     if ([LTTheme supportsModernThemes]) count += 1;
+    if ([self hasAccentRow]) count += 1;
     return count;
+}
+
+// Fixed rows shift up when iPod Mode is hidden, so work out their indices
+// instead of hard-coding them.
+- (NSInteger)ipodRowIndex {
+    return [self hasIpodRow] ? 3 : -1;
+}
+
+- (NSInteger)recentsTileRowIndex {
+    return [self hasIpodRow] ? 4 : 3;
+}
+
+- (NSInteger)oneHandedRowIndex {
+    if (![LTOneHandedMode isSupported]) return -1;
+    return [self hasIpodRow] ? 5 : 4;
+}
+
+// Index of the accent row, or -1 when it is hidden.
+- (NSInteger)accentRowIndex {
+    if (![self hasAccentRow]) return -1;
+    return [self appearanceRowCount] - 1;
 }
 
 // Index of the theme row, when there is one. -1 otherwise, which never matches
 // a real row.
 - (NSInteger)themeRowIndex {
     if (![LTTheme supportsModernThemes]) return -1;
-    return [self appearanceRowCount] - 1;
+    return [self appearanceRowCount] - 1 - ([self hasAccentRow] ? 1 : 0);
 }
 
 // Index of the app icon row, just above the theme row. -1 when the picker is
 // not available, which never matches a real row.
 - (NSInteger)appIconRowIndex {
     if (![LTAppIcon isPickerSupported]) return -1;
-    return [self appearanceRowCount] - 2;
+    NSInteger index = [self appearanceRowCount] - 1;
+    if ([LTTheme supportsModernThemes]) index -= 1;
+    if ([self hasAccentRow]) index -= 1;
+    return index;
 }
 
 // The section title, drawn by us so it can be themed. UITableView draws its
@@ -592,7 +615,7 @@ typedef NS_ENUM(NSInteger, LTSettingsTab) {
     switch (self.currentTab) {
         case LTSettingsTabPlayback: return 5;
         case LTSettingsTabAppearance: return [self appearanceRowCount];
-        case LTSettingsTabLibrary: return 3;
+        case LTSettingsTabLibrary: return LTSmartPlaylistsSupported() ? 3 : 2;
         case LTSettingsTabData: return (section == 1) ? 4 : 6;
         case LTSettingsTabAbout: return 4;
         default: return 0;
@@ -640,7 +663,12 @@ typedef NS_ENUM(NSInteger, LTSettingsTab) {
             break;
         }
         case LTSettingsTabAppearance: {
-            if (indexPath.row == [self themeRowIndex]) {
+            if (indexPath.row == [self accentRowIndex]) {
+                cell.textLabel.text = @"Accent Color";
+                cell.detailTextLabel.text = [LTTheme currentAccentLabel];
+                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+                cell.selectionStyle = UITableViewCellSelectionStyleBlue;
+            } else if (indexPath.row == [self themeRowIndex]) {
                 cell.textLabel.text = @"Theme";
                 cell.detailTextLabel.text = [LTTheme nameForTheme:[LTTheme currentTheme]];
                 cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
@@ -663,16 +691,16 @@ typedef NS_ENUM(NSInteger, LTSettingsTab) {
                 cell.detailTextLabel.text = [self speedLabel];
                 cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
                 cell.selectionStyle = UITableViewCellSelectionStyleBlue;
-            } else if (indexPath.row == 3) {
+            } else if (indexPath.row == [self ipodRowIndex]) {
                 cell.textLabel.text = @"iPod Mode";
                 cell.detailTextLabel.text = @"";
                 cell.accessoryView = (UIView *)self.ipodSwitch;
-            } else if (indexPath.row == 4) {
+            } else if (indexPath.row == [self recentsTileRowIndex]) {
                 cell.textLabel.text = @"Recents Tile Size";
                 cell.detailTextLabel.text = [self tileSizeLabel];
                 cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
                 cell.selectionStyle = UITableViewCellSelectionStyleBlue;
-            } else {
+            } else if (indexPath.row == [self oneHandedRowIndex]) {
                 cell.textLabel.text = @"One-Handed Mode";
                 cell.detailTextLabel.text = [LTOneHandedMode currentLabel];
                 cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
@@ -681,11 +709,14 @@ typedef NS_ENUM(NSInteger, LTSettingsTab) {
             break;
         }
         case LTSettingsTabLibrary: {
-            if (indexPath.row == 0) {
+            // On iOS 5 and below the smart-playlist row is gone, so the two
+            // remaining rows shift up rather than leaving a blank gap.
+            NSInteger row = indexPath.row + (LTSmartPlaylistsSupported() ? 0 : 1);
+            if (row == 0) {
                 cell.textLabel.text = @"Smart Playlists";
                 cell.detailTextLabel.text = @"";
                 cell.accessoryView = (UIView *)self.smartPlaylistsSwitch;
-            } else if (indexPath.row == 1) {
+            } else if (row == 1) {
                 cell.textLabel.text = @"Refresh Metadata & Artwork";
                 cell.detailTextLabel.text = @"";
                 cell.selectionStyle = UITableViewCellSelectionStyleBlue;
@@ -698,7 +729,7 @@ typedef NS_ENUM(NSInteger, LTSettingsTab) {
         }
         case LTSettingsTabData: {
             if (indexPath.section == 1) {
-                LTLastFmScrobbler *lfm = [LTLastFmScrobbler sharedScrobbler];
+                LTListenBrainzScrobbler *lb = [LTListenBrainzScrobbler sharedScrobbler];
                 if (indexPath.row == 0) {
                     cell.textLabel.text = @"Sync with Another Device";
                     cell.detailTextLabel.text = @"";
@@ -709,12 +740,12 @@ typedef NS_ENUM(NSInteger, LTSettingsTab) {
                     cell.selectionStyle = UITableViewCellSelectionStyleBlue;
                     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
                 } else if (indexPath.row == 2) {
-                    cell.textLabel.text = @"Last.fm Status";
-                    cell.detailTextLabel.text = lfm.isConnected ? (lfm.username.length ? lfm.username : @"Connected") : @"Not connected";
+                    cell.textLabel.text = @"ListenBrainz Status";
+                    cell.detailTextLabel.text = lb.isConnected ? (lb.username.length ? lb.username : @"Connected") : @"Not connected";
                     cell.selectionStyle = UITableViewCellSelectionStyleNone;
                 } else {
-                    cell.textLabel.text = lfm.isConnected ? @"Disconnect Last.fm" : @"Connect Last.fm";
-                    cell.textLabel.textColor = [UIColor redColor];
+                    cell.textLabel.text = lb.isConnected ? @"Disconnect ListenBrainz" : @"Connect ListenBrainz";
+                    cell.textLabel.textColor = lb.isConnected ? [UIColor redColor] : [LTTheme text];
                     cell.selectionStyle = UITableViewCellSelectionStyleBlue;
                 }
                 break;
@@ -805,7 +836,10 @@ typedef NS_ENUM(NSInteger, LTSettingsTab) {
         return;
     }
     if (self.currentTab == LTSettingsTabAppearance) {
-        if (indexPath.row == [self themeRowIndex]) {
+        if (indexPath.row == [self accentRowIndex]) {
+            LTAccentPickerViewController *vc = [[LTAccentPickerViewController alloc] init];
+            [self.navigationController pushViewController:vc animated:YES];
+        } else if (indexPath.row == [self themeRowIndex]) {
             LTThemePickerViewController *vc = [[LTThemePickerViewController alloc] init];
             [self.navigationController pushViewController:vc animated:YES];
         } else if (indexPath.row == [self appIconRowIndex]) {
@@ -813,19 +847,20 @@ typedef NS_ENUM(NSInteger, LTSettingsTab) {
         } else if (indexPath.row == 2) {
             LTTransitionSpeedViewController *vc = [[LTTransitionSpeedViewController alloc] init];
             [self.navigationController pushViewController:vc animated:YES];
-        } else if (indexPath.row == 4) {
+        } else if (indexPath.row == [self recentsTileRowIndex]) {
             LTRecentsTileSizeViewController *vc = [[LTRecentsTileSizeViewController alloc] init];
             [self.navigationController pushViewController:vc animated:YES];
-        } else if (indexPath.row == 5 && [LTOneHandedMode isSupported]) {
+        } else if (indexPath.row == [self oneHandedRowIndex]) {
             LTOneHandedModeViewController *vc = [[LTOneHandedModeViewController alloc] init];
             [self.navigationController pushViewController:vc animated:YES];
         }
         return;
     }
     if (self.currentTab == LTSettingsTabLibrary) {
-        if (indexPath.row == 1) {
+        NSInteger row = indexPath.row + (LTSmartPlaylistsSupported() ? 0 : 1);
+        if (row == 1) {
             [self refreshMetadataTapped];
-        } else if (indexPath.row == 2) {
+        } else if (row == 2) {
             [self exportToWebTapped];
         }
         return;
@@ -838,12 +873,12 @@ typedef NS_ENUM(NSInteger, LTSettingsTab) {
                 LTSpotifyImportViewController *vc = [[LTSpotifyImportViewController alloc] init];
                 [self.navigationController pushViewController:vc animated:YES];
             } else if (indexPath.row == 3) {
-                LTLastFmScrobbler *lfm = [LTLastFmScrobbler sharedScrobbler];
-                if (lfm.isConnected) {
-                    [lfm disconnect];
+                LTListenBrainzScrobbler *lb = [LTListenBrainzScrobbler sharedScrobbler];
+                if (lb.isConnected) {
+                    [lb disconnect];
                     [self.tableView reloadData];
                 } else {
-                    [self lastFmConnectTapped];
+                    [self listenBrainzConnectTapped];
                 }
             }
             return;
@@ -865,63 +900,29 @@ typedef NS_ENUM(NSInteger, LTSettingsTab) {
 }
 
 
-#pragma mark - Last.fm
+#pragma mark - ListenBrainz
 
-- (void)lastFmSetApiKeyTapped {
-    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"Last.fm API Key"
-                                                    message:@"Paste your API key from last.fm/api/account/create"
-                                                   delegate:self
-                                          cancelButtonTitle:@"Cancel"
-                                          otherButtonTitles:@"Save", nil];
-    alert.alertViewStyle = UIAlertViewStylePlainTextInput;
-    UITextField *f = [alert textFieldAtIndex:0];
-    NSString *cur = [LTLastFmScrobbler sharedScrobbler].apiKey;
-    if (!cur.length) cur = [UIPasteboard generalPasteboard].string;
-    f.text = cur ?: @"";
-    alert.tag = 920;
-    [alert show];
-}
-
-- (void)lastFmSetApiSecretTapped {
-    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"Last.fm API Secret"
-                                                    message:@"Paste your API secret"
-                                                   delegate:self
-                                          cancelButtonTitle:@"Cancel"
-                                          otherButtonTitles:@"Save", nil];
-    alert.alertViewStyle = UIAlertViewStylePlainTextInput;
-    UITextField *f = [alert textFieldAtIndex:0];
-    NSString *cur2 = [LTLastFmScrobbler sharedScrobbler].apiSecret;
-    if (!cur2.length) cur2 = [UIPasteboard generalPasteboard].string;
-    f.text = cur2 ?: @"";
-    alert.tag = 921;
-    [alert show];
-}
-
-- (void)lastFmConnectTapped {
-    LTLastFmScrobbler *lfm = [LTLastFmScrobbler sharedScrobbler];
-    if (!lfm.isConfigured) {
-        UIAlertView *a = [[UIAlertView alloc] initWithTitle:@"Not Configured"
-                                                    message:@"Set your API Key and API Secret first."
-                                                   delegate:nil
-                                          cancelButtonTitle:@"OK"
-                                          otherButtonTitles:nil];
-        [a show];
-        return;
-    }
-    [lfm requestTokenWithCompletion:^(NSString *token, NSError *error) {
+- (void)listenBrainzConnectTapped {
+    LTListenBrainzScrobbler *lb = [LTListenBrainzScrobbler sharedScrobbler];
+    [lb requestTokenWithCompletion:^(NSString *token, NSError *error) {
         if (error || !token.length) {
-            UIAlertView *a = [[UIAlertView alloc] initWithTitle:@"Error"
-                                                        message:error.localizedDescription ?: @"Could not get token"
+            UIAlertView *a = [[UIAlertView alloc] initWithTitle:@"ListenBrainz"
+                                                        message:error.localizedDescription ?: @"Could not get a request token"
                                                        delegate:nil
                                               cancelButtonTitle:@"OK"
                                               otherButtonTitles:nil];
             [a show];
             return;
         }
-        NSURL *url = [lfm authorizationURLForToken:token];
-        [[NSUserDefaults standardUserDefaults] setObject:token forKey:@"LTLastFmPendingToken"];
-        LTLastFmAuthViewController *vc = [[LTLastFmAuthViewController alloc] initWithAuthURL:url token:token];
-        [self presentViewController:vc animated:YES completion:nil];
+        NSURL *url = [lb authorizationURLForToken:token];
+        [[NSUserDefaults standardUserDefaults] setObject:token forKey:@"LTListenBrainzPendingToken"];
+        LTListenBrainzAuthViewController *vc = [[LTListenBrainzAuthViewController alloc] initWithAuthURL:url token:token];
+        // presentViewController:animated:completion: is iOS 5+.
+        if ([self respondsToSelector:@selector(presentViewController:animated:completion:)]) {
+            [self presentViewController:vc animated:YES completion:nil];
+        } else {
+            [self presentModalViewController:vc animated:YES];
+        }
     }];
 }
 

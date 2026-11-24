@@ -5,8 +5,8 @@
 #import <objc/message.h>
 
 @interface LTPeekCoordinator ()
-@property (nonatomic, weak) UIViewController *owner;
-@property (nonatomic, weak) UIView *sourceView;
+@property (nonatomic, unsafe_unretained) UIViewController *owner;
+@property (nonatomic, unsafe_unretained) UIView *sourceView;
 @property (nonatomic, copy) LTPeekProviderBlock provider;
 @property (nonatomic, copy) LTPeekCommitBlock commit;
 @end
@@ -50,19 +50,19 @@
 // iOS 9.0 through 10.x. The inSourceView: argument below did not exist yet, and
 // UIKit looks for this exact selector, so it has to be implemented separately
 // from the newer variant.
-- (UIViewController *)previewingContext:(id<UIViewControllerPreviewing>)previewingContext
+- (UIViewController *)previewingContext:(id)previewingContext
                   viewControllerForLocation:(CGPoint)location {
     return [self peekViewControllerForLocation:location];
 }
 
 // iOS 11 and later.
-- (UIViewController *)previewingContext:(id<UIViewControllerPreviewing>)previewingContext
+- (UIViewController *)previewingContext:(id)previewingContext
                   viewControllerForLocation:(CGPoint)location
                           inSourceView:(UIView *)sourceView {
     return [self peekViewControllerForLocation:location];
 }
 
-- (void)previewingContext:(id<UIViewControllerPreviewing>)previewingContext
+- (void)previewingContext:(id)previewingContext
     commitViewController:(UIViewController *)viewControllerToCommit {
     if (!self.commit) return;   // nothing to open; UIKit dismisses the peek
     self.commit(viewControllerToCommit);

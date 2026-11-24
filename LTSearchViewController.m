@@ -1,4 +1,5 @@
 #import "LTPeekCoordinator.h"
+#import "LTTraitCompat.h"
 #import "LTPlaylistPeekViewController.h"
 #import "LTArtworkPeekViewController.h"
 #import "LTSearchViewController.h"
@@ -20,6 +21,7 @@
 #import "LTLog.h"
 #import <QuartzCore/QuartzCore.h>
 #import "LTThemedTableView.h"
+#import "LTTransitionSettings.h"
 
 @interface LTSearchViewController () <UISearchBarDelegate, UITableViewDataSource, UITableViewDelegate,
                                        UIActionSheetDelegate, UIAlertViewDelegate>
@@ -58,7 +60,7 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     if ([self respondsToSelector:@selector(setEdgesForExtendedLayout:)]) {
-        self.edgesForExtendedLayout = UIRectEdgeNone;
+        [(id)self setValue:[NSNumber numberWithInteger:0] forKey:@"edgesForExtendedLayout"];
     }
     self.view.backgroundColor = [LTTheme background];
 
@@ -83,12 +85,15 @@
         NSArray *segments = @[@"Songs", @"Videos", @"Albums", @"Artists"];
         self.segControl = [LTTheme isModern]
             ? (UISegmentedControl *)[[LTCardSegmented alloc] initWithItems:segments]
-            : [[UISegmentedControl alloc] initWithItems:segments];
+            : [[LTCompactSegmentedControl alloc] initWithItems:segments];
         self.segControl.selectedSegmentIndex = (NSInteger)defaultIndex;
         [self.segControl addTarget:self action:@selector(segmentChanged:) forControlEvents:UIControlEventValueChanged];
         self.segControl.frame = CGRectMake(8, 50, bounds.size.width - 16, 32);
         self.segControl.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
         [self.view addSubview:self.segControl];
+        // -viewDidLayoutSubviews is iOS 5+. On iOS 4 it never runs, so the
+        // compact style and font have to be applied here as well.
+        [self lt_applySegmentedFont];
 
         tableY = 88;
     } else {
@@ -111,7 +116,7 @@
     self.emptyLabel.hidden = YES;
     [self.view addSubview:self.emptyLabel];
     // 3D Touch peek on playlist rows; a no-op below iOS 9.
-    __weak LTSearchViewController *peekSelf = self;
+    __unsafe_unretained LTSearchViewController *peekSelf = self;
     self.peekCoordinator = [[LTPeekCoordinator alloc] initWithOwner:self
                                                       sourceView:self.tableView
                                                    peekProvider:^UIViewController *(CGPoint point) {
@@ -122,6 +127,21 @@
     [self.peekCoordinator registerPreview];
 }
 
+// Kept in one place so iOS 4 (which never sends -viewDidLayoutSubviews) and
+// rotation both get the same compact style and font as iOS 5+.
+- (void)lt_applySegmentedFont {
+    if (!self.segControl) return;
+    CGFloat width = self.view.bounds.size.width;
+    if (width < 1.0f) return;
+    UIFont *font = (width < 360.0f) ? [UIFont boldSystemFontOfSize:9]
+                                    : [UIFont boldSystemFontOfSize:11];
+    [LTTheme setTitleFont:font forSegmentedControl:self.segControl];
+}
+
+- (void)didRotateFromInterfaceOrientation:(UIInterfaceOrientation)fromInterfaceOrientation {
+    [self lt_applySegmentedFont];
+}
+
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect bounds = self.view.bounds;
@@ -130,10 +150,7 @@
 
     BOOL searchMode = ![self isPlaylistsMode];
     if (searchMode) {
-        UIFont *font = (width < 360.0f) ? [UIFont boldSystemFontOfSize:9]
-                                        : [UIFont boldSystemFontOfSize:11];
-        [self.segControl setTitleTextAttributes:@{UITextAttributeFont: font}
-                                       forState:UIControlStateNormal];
+        [self lt_applySegmentedFont];
         self.segControl.frame = CGRectMake(8, 50, width - 16, 32);
         self.searchBar.frame = CGRectMake(0, 0, width, 44);
     }
@@ -167,7 +184,7 @@
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
-- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+- (void)traitCollectionDidChange:(id)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     self.view.backgroundColor = [LTTheme background];
     self.tableView.backgroundColor = [LTTheme background];
@@ -304,7 +321,7 @@
           (int)self.localResults.count, (int)self.showingHistory);
     [self.tableView reloadData];
 
-    __weak LTSearchViewController *weakSelf = self;
+    __unsafe_unretained LTSearchViewController *weakSelf = self;
     void (^finish)(NSArray *, NSError *) = ^(NSArray *items, NSError *error) {
         LTSearchViewController *strongSelf = weakSelf;
         if (!strongSelf) return;
@@ -364,7 +381,7 @@
 
     if (self.avatarReloadScheduled) return;
     self.avatarReloadScheduled = YES;
-    __weak LTSearchViewController *weakSelf = self;
+    __unsafe_unretained LTSearchViewController *weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
         LTSearchViewController *strongSelf = weakSelf;
         if (!strongSelf) return;
@@ -397,7 +414,7 @@
         if (![item isKindOfClass:[LTBrowseItem class]]) continue;
         LTBrowseItem *bi = item;
         if (bi.kind != LTBrowseKindArtist || !bi.browseId.length) continue;
-        __weak LTSearchViewController *weakSelf = self;
+        __unsafe_unretained LTSearchViewController *weakSelf = self;
         [[LTYouTubeClient sharedClient] channelAvatarURLForBrowseId:bi.browseId completion:^(NSString *avatarURL) {
             LTSearchViewController *strongSelf = weakSelf;
             if (!strongSelf || !avatarURL.length) return;
@@ -435,7 +452,7 @@
     label.clipsToBounds = YES;
     label.text = text;
     [self.view addSubview:label];
-    [UIView animateWithDuration:1.4 delay:1.0 options:UIViewAnimationOptionCurveEaseIn
+    [LTTransitionSettings animateWithDuration:1.4 delay:1.0 options:UIViewAnimationOptionCurveEaseIn
                      animations:^{ label.alpha = 0.0f; }
                      completion:^(BOOL finished) { [label removeFromSuperview]; }];
 }
@@ -455,7 +472,7 @@
 }
 
 - (void)showPlaylistPickerForTrack:(LTTrack *)track {
-    __weak LTSearchViewController *weakSelf = self;
+    __unsafe_unretained LTSearchViewController *weakSelf = self;
     [LTPlaylistPicker presentFromViewController:self
                                      panelTitle:track.title
                                       onPicked:^(LTLocalPlaylist *playlist) {
@@ -511,7 +528,7 @@
                 if ([[LTPlaylistStore sharedStore] isDownloading]) {
                     [self showToast:@"A download is already in progress"];
                 } else {
-                    __weak LTSearchViewController *weakSelf = self;
+                    __unsafe_unretained LTSearchViewController *weakSelf = self;
                     [[LTPlaylistStore sharedStore] downloadTracks:@[track] completion:^{
                         [weakSelf showToast:@"Downloaded"];
                     }];
@@ -717,7 +734,7 @@
     // -storeDidChange: rebuilds the model from it. Suppressing that notification
     // across the prompt, as this used to, is what left deleted rows on screen
     // until the next launch.
-    __weak LTSearchViewController *weakSelf = self;
+    __unsafe_unretained LTSearchViewController *weakSelf = self;
     [LTPlaylistStore confirmDeletePlaylist:playlist presenting:self completion:^(BOOL deleted) {
         if (!deleted) return;
         [weakSelf refreshEmptyState];

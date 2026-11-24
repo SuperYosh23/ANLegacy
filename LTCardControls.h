@@ -50,6 +50,15 @@
 
 @end
 
+// The native control used on iOS 4-6. The old implementation resets the fonts
+// on its private segment labels during layout, so a font set once in
+// viewDidLoad is lost by the time the view appears - it only comes back when a
+// tap happens to redraw the segment. This subclass re-applies the font after
+// every layout pass, which is the only reliable place to do it on iOS 4.
+@interface LTCompactSegmentedControl : UISegmentedControl
+- (void)setCompactTitleFont:(UIFont *)font;
+@end
+
 // A section header drawn by us.
 //
 // UITableView draws the section title itself, in a colour that cannot be set -

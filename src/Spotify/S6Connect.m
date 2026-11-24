@@ -64,9 +64,9 @@ static NSDictionary *S6EntryFromProto(NSData *m)
 static NSDictionary *S6EntryFromJSON(id json)
 {
     NSDictionary *d = S6Dict(json);
-    NSString *uri = S6Str(d[@"uri"]);
+    NSString *uri = S6Str([d objectForKey:@"uri"]);
     if (!uri.length) return nil;
-    NSString *uid = S6Str(d[@"uid"]);
+    NSString *uid = S6Str([d objectForKey:@"uid"]);
     return uid.length ? @{ @"uri": uri, @"uid": uid } : @{ @"uri": uri };
 }
 
@@ -105,12 +105,12 @@ static S6Track *S6BareTrack(NSString *uri)
 static NSDictionary *S6Provided(S6Track *t, NSString *provider)
 {
     NSMutableDictionary *d = [NSMutableDictionary dictionaryWithObject:t.uri ?: @"" forKey:@"uri"];
-    if (t.uid.length) d[@"uid"] = t.uid;
-    d[@"provider"] = provider;
-    if ([provider isEqualToString:@"queue"]) d[@"metadata"] = @{ @"is_queued": @"true" };
-    if (t.album.uri.length) d[@"album_uri"] = t.album.uri;
-    S6Artist *a = t.artists.firstObject;
-    if (a.uri.length) d[@"artist_uri"] = a.uri;
+    if (t.uid.length) [d setObject:t.uid forKey:@"uid"];
+    [d setObject:provider forKey:@"provider"];
+    if ([provider isEqualToString:@"queue"]) [d setObject:@{ @"is_queued": @"true" } forKey:@"metadata"];
+    if (t.album.uri.length) [d setObject:t.album.uri forKey:@"album_uri"];
+    S6Artist *a = [t.artists count] ? [t.artists objectAtIndex:0] : nil;
+    if (a.uri.length) [d setObject:a.uri forKey:@"artist_uri"];
     return d;
 }
 
@@ -156,7 +156,7 @@ static NSDictionary *S6Provided(S6Track *t, NSString *provider)
 {
     if ((self = [super init])) {
         _putQueue = dispatch_queue_create("com.samcejko.sixify.connect.state", DISPATCH_QUEUE_SERIAL);
-        _workQueue = dispatch_queue_create("com.samcejko.sixify.connect.work", DISPATCH_QUEUE_CONCURRENT);
+        _workQueue = dispatch_queue_create("com.samcejko.sixify.connect.work", NULL /* DISPATCH_QUEUE_CONCURRENT unavailable on iOS 4.0 */);
         _playbackId = S6RandomHex(16);
         _sessionId = S6RandomHex(16);
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
@@ -285,14 +285,15 @@ static NSDictionary *S6Provided(S6Track *t, NSString *provider)
 // A dealer message's first payload: JSON (an object) or protobuf bytes, base64 and gzip undone
 - (id)payloadOf:(NSDictionary *)message
 {
-    id first = S6Arr(message[@"payloads"]).firstObject;
+    NSArray *payloads = S6Arr([message objectForKey:@"payloads"]);
+    id first = [payloads count] ? [payloads objectAtIndex:0] : nil;
     if ([first isKindOfClass:[NSDictionary class]]) return first;
     NSString *text = S6Str(first);
     if (!text.length) return nil;
-    NSDictionary *headers = S6Dict(message[@"headers"]);
+    NSDictionary *headers = S6Dict([message objectForKey:@"headers"]);
     NSData *data = [S6Utils base64Decode:text];
-    if ([[S6Str(headers[@"Transfer-Encoding"]) lowercaseString] isEqualToString:@"gzip"]) data = S6Gunzip(data) ?: data;
-    if ([[S6Str(headers[@"Content-Type"]) lowercaseString] rangeOfString:@"json"].location != NSNotFound) {
+    if ([[S6Str([headers objectForKey:@"Transfer-Encoding"]) lowercaseString] isEqualToString:@"gzip"]) data = S6Gunzip(data) ?: data;
+    if ([[S6Str([headers objectForKey:@"Content-Type"]) lowercaseString] rangeOfString:@"json"].location != NSNotFound) {
         return S6Dict([S6Utils JSONObjectFromData:data]) ?: data;
     }
     return data;
@@ -301,8 +302,8 @@ static NSDictionary *S6Provided(S6Track *t, NSString *provider)
 // A request's command: {"compressed": base64 of gzipped JSON} or the JSON itself
 - (NSDictionary *)requestPayload:(NSDictionary *)message
 {
-    NSDictionary *payload = S6Dict(message[@"payload"]);
-    NSString *compressed = S6Str(payload[@"compressed"]);
+    NSDictionary *payload = S6Dict([message objectForKey:@"payload"]);
+    NSString *compressed = S6Str([payload objectForKey:@"compressed"]);
     if (!compressed.length) return payload;
     NSData *data = S6Gunzip([S6Utils base64Decode:compressed]);
     return S6Dict([S6Utils JSONObjectFromData:data]);
@@ -312,23 +313,23 @@ static NSDictionary *S6Provided(S6Track *t, NSString *provider)
 - (void)handleText:(NSString *)text socket:(S6WebSocket *)ws
 {
     NSDictionary *message = S6Dict([S6Utils JSONObjectFromData:[text dataUsingEncoding:NSUTF8StringEncoding]]);
-    NSString *type = S6Str(message[@"type"]);
+    NSString *type = S6Str([message objectForKey:@"type"]);
     if (!message || [type isEqualToString:@"pong"]) return;
     if ([type isEqualToString:@"request"]) {
         // the acknowledgement first: the device that sent the command waits for it
-        NSString *key = S6Str(message[@"key"]) ?: @"";
+        NSString *key = S6Str([message objectForKey:@"key"]) ?: @"";
         NSData *reply = [S6Utils JSONDataFromObject:@{ @"type": @"reply", @"key": key, @"payload": @{ @"success": @YES } }];
         [ws sendText:[[NSString alloc] initWithData:reply encoding:NSUTF8StringEncoding] error:NULL];
-        NSString *ident = S6Str(message[@"message_ident"]) ?: @"";
+        NSString *ident = S6Str([message objectForKey:@"message_ident"]) ?: @"";
         NSDictionary *payload = [self requestPayload:message];
         if (!payload) { S6Log(@"connect: request %@ without a readable payload", ident); return; }
         dispatch_async(dispatch_get_main_queue(), ^{ [self handleRequest:payload ident:ident]; });
         return;
     }
     if (![type isEqualToString:@"message"]) return;
-    NSString *uri = S6Str(message[@"uri"]) ?: @"";
+    NSString *uri = S6Str([message objectForKey:@"uri"]) ?: @"";
     if ([uri hasPrefix:@"hm://pusher/v1/connections/"]) {
-        NSString *cid = S6Str(S6Dict(message[@"headers"])[@"Spotify-Connection-Id"]);
+        NSString *cid = S6Str([S6Dict([message objectForKey:@"headers"]) objectForKey:@"Spotify-Connection-Id"]);
         if (!cid.length) cid = [[uri substringFromIndex:@"hm://pusher/v1/connections/".length] stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
         self.connectionId = cid;
         dispatch_async(dispatch_get_main_queue(), ^{ [self sendState:@"NEW_DEVICE"]; });
@@ -355,17 +356,17 @@ static NSDictionary *S6Provided(S6Track *t, NSString *provider)
 
 - (NSString *)nameOfDevice:(NSString *)deviceId
 {
-    NSDictionary *devices = S6Dict(self.cluster[@"devices"]) ?: S6Dict(self.cluster[@"device"]);
-    return S6Str(S6Dict(devices[deviceId])[@"name"]);
+    NSDictionary *devices = S6Dict([self.cluster objectForKey:@"devices"]) ?: S6Dict([self.cluster objectForKey:@"device"]);
+    return S6Str([S6Dict([devices objectForKey:deviceId]) objectForKey:@"name"]);
 }
 
 - (void)handleCluster:(id)payload
 {
     NSString *activeDevice = nil;
     if ([payload isKindOfClass:[NSDictionary class]]) {
-        NSDictionary *cluster = S6Dict(payload[@"cluster"]) ?: payload;
+        NSDictionary *cluster = S6Dict([payload objectForKey:@"cluster"]) ?: payload;
         self.cluster = cluster;
-        activeDevice = S6Str(cluster[@"active_device_id"]);
+        activeDevice = S6Str([cluster objectForKey:@"active_device_id"]);
     } else if ([payload isKindOfClass:[NSData class]]) {
         // ClusterUpdate (protobuf): cluster 1 -> active_device_id 2
         activeDevice = S6ProtoString(S6ProtoBytes(payload, 1), 2);
@@ -385,7 +386,7 @@ static NSDictionary *S6Provided(S6Track *t, NSString *provider)
 - (void)handleVolume:(id)payload
 {
     NSInteger volume = -1;
-    if ([payload isKindOfClass:[NSDictionary class]]) volume = payload[@"volume"] ? S6Int(payload[@"volume"]) : -1;
+    if ([payload isKindOfClass:[NSDictionary class]]) volume = [payload objectForKey:@"volume"] ? S6Int([payload objectForKey:@"volume"]) : -1;
     else if ([payload isKindOfClass:[NSData class]]) volume = (NSInteger)S6ProtoVarint(payload, 1, (uint64_t)-1);
     if (volume < 0 || volume > 65535) return;
     [S6AudioOutput shared].volume = (float)volume / 65535.f;
@@ -395,10 +396,10 @@ static NSDictionary *S6Provided(S6Track *t, NSString *provider)
 
 - (void)handleCommand:(NSDictionary *)request
 {
-    NSDictionary *cmd = S6Dict(request[@"command"]) ?: request;
-    NSString *endpoint = S6Str(cmd[@"endpoint"]) ?: @"";
-    _lastCommandMessageId = (uint32_t)S6Int(request[@"message_id"]);
-    _lastCommandSender = S6Str(request[@"sent_by_device_id"]);
+    NSDictionary *cmd = S6Dict([request objectForKey:@"command"]) ?: request;
+    NSString *endpoint = S6Str([cmd objectForKey:@"endpoint"]) ?: @"";
+    _lastCommandMessageId = (uint32_t)S6Int([request objectForKey:@"message_id"]);
+    _lastCommandSender = S6Str([request objectForKey:@"sent_by_device_id"]);
     NSString *sender = _lastCommandSender.length ? [self nameOfDevice:_lastCommandSender] : nil;
     if (sender.length) self.controller = sender;
     [self event:[NSString stringWithFormat:@"command %@ from %@", endpoint, sender ?: _lastCommandSender ?: @"?"]];
@@ -413,9 +414,9 @@ static NSDictionary *S6Provided(S6Track *t, NSString *provider)
         [self takeOver];
         [p play];
     } else if ([endpoint isEqualToString:@"seek_to"]) {
-        NSInteger value = S6Int(cmd[@"value"]);
-        if ([S6Str(cmd[@"relative"]) isEqualToString:@"current"]) value += p.positionMs;
-        else if (cmd[@"position"] && !cmd[@"value"]) value = S6Int(cmd[@"position"]);
+        NSInteger value = S6Int([cmd objectForKey:@"value"]);
+        if ([S6Str([cmd objectForKey:@"relative"]) isEqualToString:@"current"]) value += p.positionMs;
+        else if ([cmd objectForKey:@"position"] && ![cmd objectForKey:@"value"]) value = S6Int([cmd objectForKey:@"position"]);
         [p seekToMs:MAX(0, value)];
     } else if ([endpoint isEqualToString:@"skip_next"]) {
         [self takeOver];
@@ -424,27 +425,27 @@ static NSDictionary *S6Provided(S6Track *t, NSString *provider)
         [self takeOver];
         [p previous];
     } else if ([endpoint isEqualToString:@"set_shuffling_context"]) {
-        p.shuffle = S6Bool(cmd[@"value"]);
+        p.shuffle = S6Bool([cmd objectForKey:@"value"]);
     } else if ([endpoint isEqualToString:@"set_repeating_context"]) {
-        if (S6Bool(cmd[@"value"])) { if (p.repeat == S6RepeatOff) p.repeat = S6RepeatAll; }
+        if (S6Bool([cmd objectForKey:@"value"])) { if (p.repeat == S6RepeatOff) p.repeat = S6RepeatAll; }
         else if (p.repeat == S6RepeatAll) p.repeat = S6RepeatOff;
     } else if ([endpoint isEqualToString:@"set_repeating_track"]) {
-        if (S6Bool(cmd[@"value"])) p.repeat = S6RepeatOne;
+        if (S6Bool([cmd objectForKey:@"value"])) p.repeat = S6RepeatOne;
         else if (p.repeat == S6RepeatOne) p.repeat = S6RepeatAll;
     } else if ([endpoint isEqualToString:@"set_options"]) {
-        NSDictionary *o = S6Dict(cmd[@"options"]) ?: cmd;
-        if (o[@"shuffling_context"]) p.shuffle = S6Bool(o[@"shuffling_context"]);
-        if (o[@"repeating_track"] || o[@"repeating_context"]) {
-            p.repeat = S6Bool(o[@"repeating_track"]) ? S6RepeatOne : S6Bool(o[@"repeating_context"]) ? S6RepeatAll : S6RepeatOff;
+        NSDictionary *o = S6Dict([cmd objectForKey:@"options"]) ?: cmd;
+        if ([o objectForKey:@"shuffling_context"]) p.shuffle = S6Bool([o objectForKey:@"shuffling_context"]);
+        if ([o objectForKey:@"repeating_track"] || [o objectForKey:@"repeating_context"]) {
+            p.repeat = S6Bool([o objectForKey:@"repeating_track"]) ? S6RepeatOne : S6Bool([o objectForKey:@"repeating_context"]) ? S6RepeatAll : S6RepeatOff;
         }
     } else if ([endpoint isEqualToString:@"add_to_queue"]) {
-        NSDictionary *entry = S6EntryFromJSON(cmd[@"track"]);
+        NSDictionary *entry = S6EntryFromJSON([cmd objectForKey:@"track"]);
         if (entry) [self resolve:@[ entry ] then:^(NSArray *tracks) { for (S6Track *t in tracks) [[S6Player shared] addToQueue:t]; }];
     } else if ([endpoint isEqualToString:@"set_queue"]) {
         NSMutableArray *queued = [NSMutableArray array];
-        for (id t in S6Arr(cmd[@"next_tracks"])) {
+        for (id t in S6Arr([cmd objectForKey:@"next_tracks"])) {
             NSDictionary *d = S6Dict(t);
-            BOOL isQueued = [S6Str(d[@"provider"]) isEqualToString:@"queue"] || [S6Str(S6Dict(d[@"metadata"])[@"is_queued"]) isEqualToString:@"true"];
+            BOOL isQueued = [S6Str([d objectForKey:@"provider"]) isEqualToString:@"queue"] || [S6Str([S6Dict([d objectForKey:@"metadata"]) objectForKey:@"is_queued"]) isEqualToString:@"true"];
             NSDictionary *entry = S6EntryFromJSON(d);
             if (isQueued && entry) [queued addObject:entry];
         }
@@ -477,22 +478,22 @@ static NSDictionary *S6Provided(S6Track *t, NSString *provider)
     NSData *options = S6ProtoBytes(data, 1), *playback = S6ProtoBytes(data, 2), *session = S6ProtoBytes(data, 3), *queue = S6ProtoBytes(data, 4);
     NSData *context = S6ProtoBytes(session, 2);
     NSMutableDictionary *s = [NSMutableDictionary dictionary];
-    s[@"shuffle"] = @(S6ProtoVarint(options, 1, 0) != 0);
-    s[@"repeatContext"] = @(S6ProtoVarint(options, 2, 0) != 0);
-    s[@"repeatTrack"] = @(S6ProtoVarint(options, 3, 0) != 0);
-    s[@"timestamp"] = @((long long)S6ProtoVarint(playback, 1, 0));
-    s[@"position"] = @((long long)S6ProtoVarint(playback, 2, 0));
-    s[@"paused"] = @(S6ProtoVarint(playback, 4, 0) != 0);
+    [s setObject:@(S6ProtoVarint(options, 1, 0) != 0) forKey:@"shuffle"];
+    [s setObject:@(S6ProtoVarint(options, 2, 0) != 0) forKey:@"repeatContext"];
+    [s setObject:@(S6ProtoVarint(options, 3, 0) != 0) forKey:@"repeatTrack"];
+    [s setObject:@((long long)S6ProtoVarint(playback, 1, 0)) forKey:@"timestamp"];
+    [s setObject:@((long long)S6ProtoVarint(playback, 2, 0)) forKey:@"position"];
+    [s setObject:@(S6ProtoVarint(playback, 4, 0) != 0) forKey:@"paused"];
     NSDictionary *current = S6EntryFromProto(S6ProtoBytes(playback, 5));
-    if (current) s[@"current"] = current;
-    s[@"uid"] = S6ProtoString(session, 3) ?: @"";
-    s[@"context"] = S6ProtoString(context, 1) ?: @"";
+    if (current) [s setObject:current forKey:@"current"];
+    [s setObject:S6ProtoString(session, 3) ?: @"" forKey:@"uid"];
+    [s setObject:S6ProtoString(context, 1) ?: @"" forKey:@"context"];
     NSMutableDictionary *meta = [NSMutableDictionary dictionary];
     for (NSData *entry in S6ProtoAllBytes(context, 3)) {
         NSString *k = S6ProtoString(entry, 1), *v = S6ProtoString(entry, 2);
-        if (k.length && v) meta[k] = v;
+        if (k.length && v) [meta setObject:v forKey:k];
     }
-    s[@"name"] = meta[@"context_description"] ?: @"";
+    [s setObject:[meta objectForKey:@"context_description"] ?: @"" forKey:@"name"];
     NSMutableArray *tracks = [NSMutableArray array];
     for (NSData *page in S6ProtoAllBytes(context, 5)) {
         for (NSData *t in S6ProtoAllBytes(page, 4)) {
@@ -500,88 +501,88 @@ static NSDictionary *S6Provided(S6Track *t, NSString *provider)
             if (entry) [tracks addObject:entry];
         }
     }
-    s[@"tracks"] = tracks;
+    [s setObject:tracks forKey:@"tracks"];
     NSMutableArray *queued = [NSMutableArray array];
     for (NSData *t in S6ProtoAllBytes(queue, 1)) {
         NSDictionary *entry = S6EntryFromProto(t);
         if (entry) [queued addObject:entry];
     }
-    s[@"queue"] = queued;
+    [s setObject:queued forKey:@"queue"];
     return s;
 }
 
 // The same from the other device's player state in the cluster (JSON), when the transfer data says too little
 - (NSDictionary *)stateFromCluster
 {
-    NSDictionary *ps = S6Dict(self.cluster[@"player_state"]);
+    NSDictionary *ps = S6Dict([self.cluster objectForKey:@"player_state"]);
     if (!ps) return nil;
-    NSDictionary *options = S6Dict(ps[@"options"]);
+    NSDictionary *options = S6Dict([ps objectForKey:@"options"]);
     NSMutableDictionary *s = [NSMutableDictionary dictionary];
-    s[@"shuffle"] = @(S6Bool(options[@"shuffling_context"]));
-    s[@"repeatContext"] = @(S6Bool(options[@"repeating_context"]));
-    s[@"repeatTrack"] = @(S6Bool(options[@"repeating_track"]));
-    s[@"timestamp"] = @((long long)S6Dbl(ps[@"timestamp"]));
-    s[@"position"] = @((long long)S6Dbl(ps[@"position_as_of_timestamp"]));
-    s[@"paused"] = @(S6Bool(ps[@"is_paused"]));
-    NSDictionary *current = S6EntryFromJSON(ps[@"track"]);
-    if (current) s[@"current"] = current;
-    s[@"uid"] = S6Str(S6Dict(ps[@"track"])[@"uid"]) ?: @"";
-    s[@"context"] = S6Str(ps[@"context_uri"]) ?: @"";
-    s[@"name"] = S6Str(S6Dict(ps[@"context_metadata"])[@"context_description"]) ?: @"";
-    s[@"tracks"] = @[];
+    [s setObject:@(S6Bool([options objectForKey:@"shuffling_context"])) forKey:@"shuffle"];
+    [s setObject:@(S6Bool([options objectForKey:@"repeating_context"])) forKey:@"repeatContext"];
+    [s setObject:@(S6Bool([options objectForKey:@"repeating_track"])) forKey:@"repeatTrack"];
+    [s setObject:@((long long)S6Dbl([ps objectForKey:@"timestamp"])) forKey:@"timestamp"];
+    [s setObject:@((long long)S6Dbl([ps objectForKey:@"position_as_of_timestamp"])) forKey:@"position"];
+    [s setObject:@(S6Bool([ps objectForKey:@"is_paused"])) forKey:@"paused"];
+    NSDictionary *current = S6EntryFromJSON([ps objectForKey:@"track"]);
+    if (current) [s setObject:current forKey:@"current"];
+    [s setObject:(S6Str([S6Dict([ps objectForKey:@"track"]) objectForKey:@"uid"]) ?: @"") forKey:@"uid"];
+    [s setObject:S6Str([ps objectForKey:@"context_uri"]) ?: @"" forKey:@"context"];
+    [s setObject:(S6Str([S6Dict([ps objectForKey:@"context_metadata"]) objectForKey:@"context_description"]) ?: @"") forKey:@"name"];
+    [s setObject:[NSArray array] forKey:@"tracks"];
     NSMutableArray *queued = [NSMutableArray array];
-    for (id t in S6Arr(ps[@"next_tracks"])) {
+    for (id t in S6Arr([ps objectForKey:@"next_tracks"])) {
         NSDictionary *d = S6Dict(t);
         NSDictionary *entry = S6EntryFromJSON(d);
-        if (entry && [S6Str(d[@"provider"]) isEqualToString:@"queue"]) [queued addObject:entry];
+        if (entry && [S6Str([d objectForKey:@"provider"]) isEqualToString:@"queue"]) [queued addObject:entry];
     }
-    s[@"queue"] = queued;
+    [s setObject:queued forKey:@"queue"];
     return s;
 }
 
 - (void)transfer:(NSDictionary *)cmd
 {
-    NSData *data = [S6Utils base64Decode:S6Str(cmd[@"data"]) ?: @""];
+    NSData *data = [S6Utils base64Decode:S6Str([cmd objectForKey:@"data"]) ?: @""];
     NSDictionary *state = data.length ? [self stateFromTransfer:data] : nil;
-    if (!state || (![state[@"context"] length] && !state[@"current"])) state = [self stateFromCluster];
+    if (!state || (![[state objectForKey:@"context"] length] && ![state objectForKey:@"current"])) state = [self stateFromCluster];
     if (!state) { [self event:@"transfer without a state"]; return; }
-    NSDictionary *options = S6Dict(cmd[@"options"]);
-    NSString *restorePaused = S6Str(options[@"restore_paused"]);
-    BOOL paused = [restorePaused isEqualToString:@"pause"] ? YES : [restorePaused isEqualToString:@"resume"] ? NO : [state[@"paused"] boolValue];
-    long long position = [state[@"position"] longLongValue], timestamp = [state[@"timestamp"] longLongValue];
-    if (![state[@"paused"] boolValue] && timestamp > 0) position += MAX(0, S6NowMs() - timestamp);   // (it kept playing there meanwhile)
-    if ([S6Str(options[@"restore_position"]) isEqualToString:@"beginning"]) position = 0;
+    NSDictionary *options = S6Dict([cmd objectForKey:@"options"]);
+    NSString *restorePaused = S6Str([options objectForKey:@"restore_paused"]);
+    BOOL paused = [restorePaused isEqualToString:@"pause"] ? YES : [restorePaused isEqualToString:@"resume"] ? NO : [[state objectForKey:@"paused"] boolValue];
+    long long position = [[state objectForKey:@"position"] longLongValue], timestamp = [[state objectForKey:@"timestamp"] longLongValue];
+    if (![[state objectForKey:@"paused"] boolValue] && timestamp > 0) position += MAX(0, S6NowMs() - timestamp);   // (it kept playing there meanwhile)
+    if ([S6Str([options objectForKey:@"restore_position"]) isEqualToString:@"beginning"]) position = 0;
     S6Player *p = [S6Player shared];
-    p.shuffle = [state[@"shuffle"] boolValue];
-    p.repeat = [state[@"repeatTrack"] boolValue] ? S6RepeatOne : [state[@"repeatContext"] boolValue] ? S6RepeatAll : S6RepeatOff;
-    [self playContext:state[@"context"] entries:state[@"tracks"] current:state[@"current"] uid:state[@"uid"] index:-1
-           positionMs:position paused:paused name:state[@"name"] queue:state[@"queue"]];
+    p.shuffle = [[state objectForKey:@"shuffle"] boolValue];
+    p.repeat = [[state objectForKey:@"repeatTrack"] boolValue] ? S6RepeatOne : [[state objectForKey:@"repeatContext"] boolValue] ? S6RepeatAll : S6RepeatOff;
+    [self playContext:[state objectForKey:@"context"] entries:[state objectForKey:@"tracks"] current:[state objectForKey:@"current"] uid:[state objectForKey:@"uid"] index:-1
+           positionMs:position paused:paused name:[state objectForKey:@"name"] queue:[state objectForKey:@"queue"]];
 }
 
 - (void)play:(NSDictionary *)cmd
 {
-    NSDictionary *context = S6Dict(cmd[@"context"]);
+    NSDictionary *context = S6Dict([cmd objectForKey:@"context"]);
     NSMutableArray *entries = [NSMutableArray array];
-    for (id page in S6Arr(context[@"pages"])) {
-        for (id t in S6Arr(S6Dict(page)[@"tracks"])) {
+    for (id page in S6Arr([context objectForKey:@"pages"])) {
+        for (id t in S6Arr([S6Dict(page) objectForKey:@"tracks"])) {
             NSDictionary *entry = S6EntryFromJSON(t);
             if (entry) [entries addObject:entry];
         }
     }
-    NSDictionary *options = S6Dict(cmd[@"options"]);
-    NSDictionary *skip = S6Dict(options[@"skip_to"]);
-    NSString *trackURI = S6Str(skip[@"track_uri"]);
-    NSInteger index = skip[@"track_index"] ? S6Int(skip[@"track_index"]) : -1;
-    NSDictionary *override = S6Dict(options[@"player_options_override"]);
+    NSDictionary *options = S6Dict([cmd objectForKey:@"options"]);
+    NSDictionary *skip = S6Dict([options objectForKey:@"skip_to"]);
+    NSString *trackURI = S6Str([skip objectForKey:@"track_uri"]);
+    NSInteger index = [skip objectForKey:@"track_index"] ? S6Int([skip objectForKey:@"track_index"]) : -1;
+    NSDictionary *override = S6Dict([options objectForKey:@"player_options_override"]);
     S6Player *p = [S6Player shared];
-    if (override[@"shuffling_context"]) p.shuffle = S6Bool(override[@"shuffling_context"]);
-    if (override[@"repeating_track"] || override[@"repeating_context"]) {
-        p.repeat = S6Bool(override[@"repeating_track"]) ? S6RepeatOne : S6Bool(override[@"repeating_context"]) ? S6RepeatAll : S6RepeatOff;
+    if ([override objectForKey:@"shuffling_context"]) p.shuffle = S6Bool([override objectForKey:@"shuffling_context"]);
+    if ([override objectForKey:@"repeating_track"] || [override objectForKey:@"repeating_context"]) {
+        p.repeat = S6Bool([override objectForKey:@"repeating_track"]) ? S6RepeatOne : S6Bool([override objectForKey:@"repeating_context"]) ? S6RepeatAll : S6RepeatOff;
     }
-    _playOrigin = S6Dict(cmd[@"play_origin"]);
-    [self playContext:S6Str(context[@"uri"]) entries:entries current:trackURI.length ? @{ @"uri": trackURI } : nil uid:S6Str(skip[@"track_uid"])
-                index:index positionMs:S6Int(options[@"seek_to"]) paused:S6Bool(options[@"initially_paused"])
-                 name:S6Str(S6Dict(context[@"metadata"])[@"context_description"]) queue:nil];
+    _playOrigin = S6Dict([cmd objectForKey:@"play_origin"]);
+    [self playContext:S6Str([context objectForKey:@"uri"]) entries:entries current:trackURI.length ? @{ @"uri": trackURI } : nil uid:S6Str([skip objectForKey:@"track_uid"])
+                index:index positionMs:S6Int([options objectForKey:@"seek_to"]) paused:S6Bool([options objectForKey:@"initially_paused"])
+                 name:S6Str([S6Dict([context objectForKey:@"metadata"]) objectForKey:@"context_description"]) queue:nil];
 }
 
 - (void)playContext:(NSString *)uri entries:(NSArray *)given current:(NSDictionary *)current uid:(NSString *)uid index:(NSInteger)index
@@ -589,22 +590,22 @@ static NSDictionary *S6Provided(S6Track *t, NSString *provider)
 {
     [self takeOver];
     NSUInteger token = ++_startToken;
-    NSArray *givenEntries = [given copy] ?: @[];
-    NSArray *queueEntries = [queued copy] ?: @[];
+    NSArray *givenEntries = [given copy] ?: [NSArray array];
+    NSArray *queueEntries = [queued copy] ?: [NSArray array];
     [self event:[NSString stringWithFormat:@"playing %@ (%lu songs given, start %@)", uri ?: @"-", (unsigned long)givenEntries.count,
-                 uid.length ? uid : current[@"uri"] ?: @(index)]];
+                 uid.length ? uid : [current objectForKey:@"uri"] ?: @(index)]];
     dispatch_async(_workQueue, ^{
-        NSArray *entries = givenEntries.count ? givenEntries : (uri.length ? [self contextResolve:uri] : @[]);
+        NSArray *entries = givenEntries.count ? givenEntries : (uri.length ? [self contextResolve:uri] : [NSArray array]);
         if (!entries.count && current) entries = @[ current ];
         // where to start: the uid, else the song, else the place
         NSUInteger start = NSNotFound;
-        for (NSUInteger i = 0; i < entries.count && start == NSNotFound && uid.length; i++) if ([entries[i][@"uid"] isEqualToString:uid]) start = i;
-        for (NSUInteger i = 0; i < entries.count && start == NSNotFound && current; i++) if ([entries[i][@"uri"] isEqualToString:current[@"uri"]]) start = i;
+        for (NSUInteger i = 0; i < entries.count && start == NSNotFound && uid.length; i++) { NSString *_uid = [[entries objectAtIndex:i] objectForKey:@"uid"]; if ([_uid isEqualToString:uid]) start = i; }
+        for (NSUInteger i = 0; i < entries.count && start == NSNotFound && current; i++) { NSString *_u = [[entries objectAtIndex:i] objectForKey:@"uri"]; if ([_u isEqualToString:[current objectForKey:@"uri"]]) start = i; }
         if (start == NSNotFound) start = index >= 0 && (NSUInteger)index < entries.count ? (NSUInteger)index : 0;
         NSArray *tracks = [self tracksFor:entries];
-        NSArray *queueTracks = queueEntries.count ? [self tracksFor:queueEntries] : @[];
+        NSArray *queueTracks = queueEntries.count ? [self tracksFor:queueEntries] : [NSArray array];
         NSString *contextName = name.length ? name : nil;
-        if (!contextName && [S6URIType(uri) isEqualToString:@"album"] && tracks.count) contextName = [tracks[0] album].name;
+        if (!contextName && [S6URIType(uri) isEqualToString:@"album"] && tracks.count) contextName = [[tracks objectAtIndex:0] album].name;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (token != self->_startToken) return;
             if (!tracks.count) { [self event:[NSString stringWithFormat:@"nothing to play in %@", uri ?: @"-"]]; return; }
@@ -622,23 +623,23 @@ static NSDictionary *S6Provided(S6Track *t, NSString *provider)
     NSMutableArray *entries = [NSMutableArray array];
     NSMutableArray *pending = [NSMutableArray arrayWithObject:[@"/context-resolve/v1/" stringByAppendingString:uri]];
     for (int fetched = 0; pending.count && fetched < 12 && entries.count < 1500; fetched++) {
-        NSString *path = pending[0];
+        NSString *path = [pending count] ? [pending objectAtIndex:0] : nil;
         [pending removeObjectAtIndex:0];
         NSData *data = [S6SpClient request:@"GET" path:path body:nil contentType:nil accept:@"application/json" status:NULL error:NULL];
         NSDictionary *json = S6Dict([S6Utils JSONObjectFromData:data]);
         if (!json) continue;
-        NSArray *pages = S6Arr(json[@"pages"]) ?: @[ json ];   // (a further page answers as a page)
+        NSArray *pages = S6Arr([json objectForKey:@"pages"]) ?: @[ json ];   // (a further page answers as a page)
         for (id p in pages) {
             NSDictionary *page = S6Dict(p);
-            NSArray *tracks = S6Arr(page[@"tracks"]);
+            NSArray *tracks = S6Arr([page objectForKey:@"tracks"]);
             for (id t in tracks) {
                 NSDictionary *entry = S6EntryFromJSON(t);
                 if (entry) [entries addObject:entry];
             }
             // (a page that came without its songs says where they are; the last one says where more are)
             NSMutableArray *links = [NSMutableArray array];
-            if (!tracks.count && S6Str(page[@"page_url"]).length) [links addObject:S6Str(page[@"page_url"])];
-            if (S6Str(page[@"next_page_url"]).length) [links addObject:S6Str(page[@"next_page_url"])];
+            if (!tracks.count && S6Str([page objectForKey:@"page_url"]).length) [links addObject:S6Str([page objectForKey:@"page_url"])];
+            if (S6Str([page objectForKey:@"next_page_url"]).length) [links addObject:S6Str([page objectForKey:@"next_page_url"])];
             for (NSString *next in links) {
                 if ([next hasPrefix:@"hm://"]) [pending addObject:[@"/" stringByAppendingString:[next substringFromIndex:5]]];
             }
@@ -658,24 +659,24 @@ static NSDictionary *S6Provided(S6Track *t, NSString *provider)
     dispatch_apply(batches, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^(size_t b) {
         NSMutableArray *uris = [NSMutableArray array];
         for (NSUInteger i = b * 50; i < MIN(n, (b + 1) * 50); i++) {
-            NSString *u = entries[i][@"uri"];
+            NSString *u = [[entries objectAtIndex:i] objectForKey:@"uri"];
             if ([S6URIType(u) isEqualToString:@"track"]) [uris addObject:u];
         }
         if (!uris.count) return;
         NSDictionary *data = [S6Pathfinder query:@"decorateContextTracks" variables:@{ @"uris": uris } error:NULL];
         NSMutableDictionary *mine = [NSMutableDictionary dictionary];
-        for (id t in S6Arr(data[@"tracks"])) {
+        for (id t in S6Arr([data objectForKey:@"tracks"])) {
             S6Track *track = [S6Track trackFromGraphQL:t album:nil];
-            if (track.uri) mine[track.uri] = track;
+            if (track.uri) [mine setObject:track forKey:track.uri];
         }
         @synchronized (found) { [found addEntriesFromDictionary:mine]; }
     });
     NSMutableArray *tracks = [NSMutableArray array];
     for (NSUInteger i = 0; i < n; i++) {
-        NSDictionary *entry = entries[i];
-        S6Track *known = found[entry[@"uri"]];
-        S6Track *t = known ? S6CopyTrack(known) : S6BareTrack(entry[@"uri"]);
-        t.uid = entry[@"uid"];
+        NSDictionary *entry = [entries objectAtIndex:i];
+        S6Track *known = [found objectForKey:[entry objectForKey:@"uri"]];
+        S6Track *t = known ? S6CopyTrack(known) : S6BareTrack([entry objectForKey:@"uri"]);
+        t.uid = [entry objectForKey:@"uid"];
         [tracks addObject:t];
     }
     return tracks;
@@ -756,32 +757,31 @@ static NSDictionary *S6Provided(S6Track *t, NSString *provider)
     NSMutableArray *previous = [NSMutableArray array];
     for (S6Track *q in [p previousTracks:10]) [previous addObject:S6Provided(q, @"context")];
     NSMutableString *revision = [NSMutableString string];
-    for (NSDictionary *d in next) [revision appendString:d[@"uri"]];
+    for (NSDictionary *d in next) [revision appendString:[d objectForKey:@"uri"]];
     NSMutableDictionary *s = [NSMutableDictionary dictionary];
-    s[@"timestamp"] = @(now);
-    s[@"context_uri"] = context;
-    s[@"context_url"] = [@"context://" stringByAppendingString:context];
-    s[@"context_restrictions"] = @{};
-    s[@"play_origin"] = _playOrigin ?: @{ @"feature_identifier": @"sixify", @"feature_version": [S6Utils appVersion] ?: @"" };
-    s[@"index"] = @{ @"page": @0, @"track": @(MAX(0, p.contextIndex)) };
-    s[@"track"] = S6Provided(t, p.contextIndex < 0 ? @"queue" : @"context");
-    s[@"playback_id"] = _playbackId ?: S6RandomHex(16);
-    s[@"playback_speed"] = @(paused ? 0 : 1);
-    s[@"position_as_of_timestamp"] = @(p.positionMs);
-    s[@"duration"] = @(p.durationMs);
-    s[@"is_playing"] = @YES;
-    s[@"is_paused"] = @(paused);
+    [s setObject:@(now) forKey:@"timestamp"];
+    [s setObject:context forKey:@"context_uri"];
+    [s setObject:[@"context://" stringByAppendingString:context] forKey:@"context_url"];
+    [s setObject:[NSDictionary dictionary] forKey:@"context_restrictions"];
+    [s setObject:_playOrigin ?: @{ @"feature_identifier": @"sixify", @"feature_version": [S6Utils appVersion] ?: @"" } forKey:@"play_origin"];
+    [s setObject:@{ @"page": @0, @"track": @(MAX(0, p.contextIndex)) } forKey:@"index"];
+    [s setObject:S6Provided(t, p.contextIndex < 0 ? @"queue" : @"context") forKey:@"track"];
+    [s setObject:_playbackId ?: S6RandomHex(16) forKey:@"playback_id"];
+    [s setObject:@(paused ? 0 : 1) forKey:@"playback_speed"];
+    [s setObject:@(p.positionMs) forKey:@"position_as_of_timestamp"];
+    [s setObject:@(p.durationMs) forKey:@"duration"];
+    [s setObject:@YES forKey:@"is_playing"];
+    [s setObject:@(paused) forKey:@"is_paused"];
     // (BOOLs boxed as BOOL: JSON true/false, not 1/0)
-    s[@"is_buffering"] = @((BOOL)(p.buffering && !paused));
-    s[@"is_system_initiated"] = @NO;
-    s[@"options"] = @{ @"shuffling_context": @(p.shuffle), @"repeating_context": @((BOOL)(p.repeat == S6RepeatAll)),
-                       @"repeating_track": @((BOOL)(p.repeat == S6RepeatOne)) };
-    s[@"restrictions"] = @{};
-    s[@"next_tracks"] = next;
-    s[@"prev_tracks"] = previous;
-    s[@"session_id"] = _sessionId ?: S6RandomHex(16);
-    s[@"queue_revision"] = [NSString stringWithFormat:@"%lu", (unsigned long)revision.hash];
-    if (p.contextName.length) s[@"context_metadata"] = @{ @"context_description": p.contextName };
+    [s setObject:@((BOOL)(p.buffering && !paused)) forKey:@"is_buffering"];
+    [s setObject:@NO forKey:@"is_system_initiated"];
+    [s setObject:@{ @"shuffling_context": @(p.shuffle), @"repeating_context": @((BOOL)(p.repeat == S6RepeatAll)), @"repeating_track": @((BOOL)(p.repeat == S6RepeatOne)) } forKey:@"options"];
+    [s setObject:[NSDictionary dictionary] forKey:@"restrictions"];
+    [s setObject:next forKey:@"next_tracks"];
+    [s setObject:previous forKey:@"prev_tracks"];
+    [s setObject:_sessionId ?: S6RandomHex(16) forKey:@"session_id"];
+    [s setObject:[NSString stringWithFormat:@"%lu", (unsigned long)revision.hash] forKey:@"queue_revision"];
+    if (p.contextName.length) [s setObject:@{ @"context_description": p.contextName } forKey:@"context_metadata"];
     return s;
 }
 
@@ -791,17 +791,17 @@ static NSDictionary *S6Provided(S6Track *t, NSString *provider)
     NSMutableDictionary *device = [NSMutableDictionary dictionaryWithObject:[self deviceInfo] forKey:@"device_info"];
     BOOL active = self.active && ![reason isEqualToString:@"BECAME_INACTIVE"];
     NSDictionary *state = active ? [self playerState:now] : nil;
-    if (state) device[@"player_state"] = state;
+    if (state) [device setObject:state forKey:@"player_state"];
     NSMutableDictionary *r = [NSMutableDictionary dictionaryWithDictionary:@{
         @"member_type": @"CONNECT_STATE", @"put_state_reason": reason, @"device": device, @"is_active": @((BOOL)(active && state != nil)),
         @"client_side_timestamp": @(now), @"message_id": @(++_messageCounter) }];
     if (_lastCommandSender.length) {
-        r[@"last_command_sent_by_device_id"] = _lastCommandSender;
-        r[@"last_command_message_id"] = @(_lastCommandMessageId);
+        [r setObject:_lastCommandSender forKey:@"last_command_sent_by_device_id"];
+        [r setObject:@(_lastCommandMessageId) forKey:@"last_command_message_id"];
     }
     if (active && state) {
-        r[@"started_playing_at"] = @(_startedPlayingAt);
-        r[@"has_been_playing_for_ms"] = @(MAX(0, now - _startedPlayingAt));
+        [r setObject:@(_startedPlayingAt) forKey:@"started_playing_at"];
+        [r setObject:@(MAX(0, now - _startedPlayingAt)) forKey:@"has_been_playing_for_ms"];
     }
     return r;
 }
@@ -824,9 +824,9 @@ static NSDictionary *S6Provided(S6Track *t, NSString *provider)
             if (cluster) self.cluster = cluster;
             if ([reason isEqualToString:@"NEW_DEVICE"]) {
                 self.registered = YES;
-                NSDictionary *devices = S6Dict(cluster[@"devices"]) ?: S6Dict(cluster[@"device"]);
+                NSDictionary *devices = S6Dict([cluster objectForKey:@"devices"]) ?: S6Dict([cluster objectForKey:@"device"]);
                 NSMutableArray *names = [NSMutableArray array];
-                for (NSString *key in devices) [names addObject:S6Str(S6Dict(devices[key])[@"name"]) ?: key];
+                for (NSString *key in devices) [names addObject:(S6Str([S6Dict([devices objectForKey:key]) objectForKey:@"name"]) ?: key)];
                 [self event:[NSString stringWithFormat:@"registered as \"%@\"; devices of the account: %@", [S6Settings deviceName],
                              names.count ? [names componentsJoinedByString:@", "] : @"(none listed)"]];
                 // music already playing here goes on as the account's
@@ -842,14 +842,14 @@ static NSDictionary *S6Provided(S6Track *t, NSString *provider)
 - (void)debugSendCommand:(NSDictionary *)command
 {
     NSString *me = [S6Settings deviceId] ?: @"";
-    NSData *body = [S6Utils JSONDataFromObject:@{ @"command": command ?: @{} }];
+    NSData *body = [S6Utils JSONDataFromObject:@{ @"command": command ?: [NSDictionary dictionary] }];
     dispatch_async(_putQueue, ^{
         NSInteger status = 0;
         NSError *error = nil;
         NSData *answer = [S6SpClient request:@"POST" path:[NSString stringWithFormat:@"/connect-state/v1/player/command/from/%@/to/%@", me, me]
                                         body:body contentType:@"application/json" accept:@"application/json" status:&status error:&error];
         NSString *text = answer ? [[NSString alloc] initWithData:answer encoding:NSUTF8StringEncoding] : error.localizedDescription;
-        S6Log(@"connect test %@: HTTP %ld %@", command[@"endpoint"], (long)status, [S6Utils truncate:text ?: @"" to:200]);
+        S6Log(@"connect test %@: HTTP %ld %@", [command objectForKey:@"endpoint"], (long)status, [S6Utils truncate:text ?: @"" to:200]);
     });
 }
 

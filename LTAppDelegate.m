@@ -1,11 +1,12 @@
 #import "LTAppDelegate.h"
+#import <objc/message.h>
 #import "LTSearchViewController.h"
 #import "LTLibraryViewController.h"
 #import "LTHomeViewController.h"
 #import "LTSettingsViewController.h"
 #import "LTPlayerViewController.h"
 #import "LTPlayerController.h"
-#import "LTLastFmScrobbler.h"
+#import "LTListenBrainzScrobbler.h"
 #import "LTPlaylistStore.h"
 #import "LTTabBarController.h"
 #import "LTSplitContainerViewController.h"
@@ -24,11 +25,13 @@
 #import "LTCardNavBar.h"
 #import <AVFoundation/AVFoundation.h>
 #import <MediaPlayer/MediaPlayer.h>
+#import "LTTransitionSettings.h"
 
 @interface LTAppDelegate ()
 @property (nonatomic, assign) BOOL remoteCommandsEnabled;
 @property (nonatomic, strong) NSTimer *mainThreadHeartbeat;
 @property (nonatomic, assign) CFAbsoluteTime lastHeartbeat;
+- (void)lt_makeRemoteResponderFirst;
 @end
 
 @implementation LTAppDelegate
@@ -42,6 +45,7 @@ static void LTUncaughtExceptionHandler(NSException *e) {
 }
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
+    { NSString *p=@"/var/mobile/Documents/LegacyMusic/lm_debug.log"; NSFileHandle *f=[NSFileHandle fileHandleForWritingAtPath:p]; if(!f){[@"" writeToFile:p atomically:YES encoding:NSUTF8StringEncoding error:nil]; f=[NSFileHandle fileHandleForWritingAtPath:p];} if(f){[f seekToEndOfFile]; [f writeData:[@"APP didFinishLaunching enter\n" dataUsingEncoding:NSUTF8StringEncoding]]; [f closeFile];} }
     NSSetUncaughtExceptionHandler(&LTUncaughtExceptionHandler);
     AVAudioSession *session = [AVAudioSession sharedInstance];
     [session setCategory:AVAudioSessionCategoryPlayback error:NULL];
@@ -86,20 +90,26 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     // behind the status bar. Without this the bar sits on a black band.
     self.window.rootViewController.view.backgroundColor = [LTTheme background];
     
-    // Set status bar background and style based on theme
-    {
-        UIView *statusBar = [[[UIApplication sharedApplication] valueForKey:@"statusBarWindow"] valueForKey:@"statusBar"];
-        if ([statusBar respondsToSelector:@selector(setBackgroundColor:)]) {
-            statusBar.backgroundColor = [LTTheme statusBarBackgroundColor];
+    // Set status bar style based on theme. Avoid private status bar view hacks on
+    // modern iOS (fragile and unnecessary), but keep legacy behavior where needed.
+    [[UIApplication sharedApplication] setStatusBarStyle:[LTTheme statusBarStyle]];
+    if ([[[UIDevice currentDevice] systemVersion] floatValue] < 7.0f) {
+        @try {
+            UIView *statusBar = [[[UIApplication sharedApplication] valueForKey:@"statusBarWindow"] valueForKey:@"statusBar"];
+            if ([statusBar respondsToSelector:@selector(setBackgroundColor:)]) {
+                statusBar.backgroundColor = [LTTheme statusBarBackgroundColor];
+            }
+        } @catch (NSException *e) {
+            LTLog(@"STATUSBAR legacy style failed: %@", e);
         }
-        [[UIApplication sharedApplication] setStatusBarStyle:[LTTheme statusBarStyle]];
     }
     
     [self.window makeKeyAndVisible];
+    [self lt_makeRemoteResponderFirst];
     [LTAppDelegate applyDisplayModeAnimated:NO];
     [LTAppDelegate installQuickActions];
-    [LTLastFmScrobbler sharedScrobbler];
-    [[LTLastFmScrobbler sharedScrobbler] flushPendingScrobbles];
+    [LTListenBrainzScrobbler sharedScrobbler];
+    [[LTListenBrainzScrobbler sharedScrobbler] flushPendingScrobbles];
     [self logRootHierarchy];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(themeDidChange:)
@@ -153,6 +163,7 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     }
     
     [self.window makeKeyAndVisible];
+    [self lt_makeRemoteResponderFirst];
     [LTAppDelegate applyDisplayModeAnimated:NO];
 }
 
@@ -213,6 +224,15 @@ static void LTUncaughtExceptionHandler(NSException *e) {
 + (UINavigationController *)navControllerForRoot:(UIViewController *)root {
     if (![LTTheme isModern]) {
         return [[UINavigationController alloc] initWithRootViewController:root];
+    }
+    // Custom navigation bar class is fragile across iOS versions (and can crash
+    // on newer UIKit, e.g. iOS 9). Prefer standard nav controller there and
+    // paint its bar in place instead - swapping the bar class after creation
+    // does not replace the bar that is already in the hierarchy.
+    if ([[[UIDevice currentDevice] systemVersion] floatValue] >= 9.0f) {
+        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:root];
+        [LTCardNavBar applyModernStyleToNavigationBar:nav.navigationBar];
+        return nav;
     }
     UINavigationController *nav =
         [[UINavigationController alloc] initWithNavigationBarClass:[LTCardNavBar class]
@@ -275,7 +295,7 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     if (!root) return;
 
     if (animated) {
-        [UIView animateWithDuration:0.35f animations:^{
+        [LTTransitionSettings animateWithDuration:0.35f animations:^{
             [LTAppDelegate applyDisplayModeOnce:window root:root];
         }];
     } else {
@@ -344,6 +364,8 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     // leaves the foreground (backgrounded, or killed while backgrounded).
     [[LTPlaylistStore sharedStore] flushListeningStats];
     [[AVAudioSession sharedInstance] setActive:YES error:NULL];
+    // Locking the phone is the moment the lock-screen buttons need a responder.
+    [self lt_makeRemoteResponderFirst];
 }
 
 - (void)applicationDidEnterBackground:(UIApplication *)application {
@@ -351,6 +373,7 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     [[LTPlaylistStore sharedStore] flushListeningStats];
     AVAudioSession *session = [AVAudioSession sharedInstance];
     [session setActive:YES error:NULL];
+    [self lt_makeRemoteResponderFirst];
 }
 
 - (void)applicationDidBecomeActive:(UIApplication *)application {
@@ -358,139 +381,158 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     // Here rather than in didFinishLaunching: setAlternateIconName: is unreliable
     // before the app is frontmost. The defaults flag keeps it to one attempt.
     [LTAppIcon applyModernIconIfNeeded];
-    [self becomeFirstResponder];
+    [self lt_makeRemoteResponderFirst];
 }
 
 - (BOOL)canBecomeFirstResponder {
     return YES;
 }
 
-- (void)setupRemoteCommandCenter {
-    if (![MPRemoteCommandCenter class]) return;
-    MPRemoteCommandCenter *center = [MPRemoteCommandCenter sharedCommandCenter];
-    self.remoteCommandsEnabled = YES;
-
-    [center.playCommand addTarget:self action:@selector(remotePlayCommand:)];
-    [center.pauseCommand addTarget:self action:@selector(remotePauseCommand:)];
-    [center.togglePlayPauseCommand addTarget:self action:@selector(remoteTogglePlayPauseCommand:)];
-    [center.nextTrackCommand addTarget:self action:@selector(remoteNextCommand:)];
-    [center.previousTrackCommand addTarget:self action:@selector(remotePreviousCommand:)];
-
-    // The lock screen shows back / play-pause / forward plus the scrubber. The
-    // 15-second skip commands ship enabled by default, and on iOS 7.1-9.0 they
-    // take the places of the track skip buttons, so they are turned off
-    // explicitly rather than merely left unregistered.
-    center.skipForwardCommand.enabled = NO;
-    center.skipBackwardCommand.enabled = NO;
-    if ([center respondsToSelector:@selector(changePlaybackPositionCommand)]) {
-        [center.changePlaybackPositionCommand addTarget:self action:@selector(remoteChangePlaybackPositionCommand:)];
+// The app delegate is not guaranteed to be in the remote-control responder
+// chain, especially on iOS 4. Walk down from the window root to the first
+// controller that explicitly opts in; LTTabBarController does, and handles the
+// event by forwarding it to the shared player. Fall back to the delegate so
+// older/custom roots still have a chance.
+- (void)lt_makeRemoteResponderFirst {
+    UIResponder *responder = (UIResponder *)self.window.rootViewController;
+    while (responder) {
+        if ([responder canBecomeFirstResponder] && [responder becomeFirstResponder]) {
+            LTLog(@"REMOTE first responder=%@", NSStringFromClass([responder class]));
+            return;
+        }
+        if ([responder isKindOfClass:[UITabBarController class]]) {
+            responder = (UIResponder *)((UITabBarController *)responder).selectedViewController;
+        } else if ([responder isKindOfClass:[UINavigationController class]]) {
+            responder = (UIResponder *)((UINavigationController *)responder).topViewController;
+        } else {
+            responder = nil;
+        }
+    }
+    if ([self becomeFirstResponder]) {
+        LTLog(@"REMOTE first responder=LTAppDelegate");
     }
 }
 
-- (MPRemoteCommandHandlerStatus)remotePlayCommand:(MPRemoteCommandEvent *)event {
+- (void)setupRemoteCommandCenter {
+    Class cls = NSClassFromString(@"MPRemoteCommandCenter");
+    if (!cls) return;
+    id center = [cls performSelector:@selector(sharedCommandCenter)];
+    if (!center) return;
+    self.remoteCommandsEnabled = YES;
+
+    id cmd;
+    cmd = [center performSelector:@selector(playCommand)]; if (cmd) ((void(*)(id,SEL,id,SEL))objc_msgSend)(cmd, @selector(addTarget:action:), self, @selector(remotePlayCommand:));
+    cmd = [center performSelector:@selector(pauseCommand)]; if (cmd) ((void(*)(id,SEL,id,SEL))objc_msgSend)(cmd, @selector(addTarget:action:), self, @selector(remotePauseCommand:));
+    cmd = [center performSelector:@selector(togglePlayPauseCommand)]; if (cmd) ((void(*)(id,SEL,id,SEL))objc_msgSend)(cmd, @selector(addTarget:action:), self, @selector(remoteTogglePlayPauseCommand:));
+    cmd = [center performSelector:@selector(nextTrackCommand)]; if (cmd) ((void(*)(id,SEL,id,SEL))objc_msgSend)(cmd, @selector(addTarget:action:), self, @selector(remoteNextCommand:));
+    cmd = [center performSelector:@selector(previousTrackCommand)]; if (cmd) ((void(*)(id,SEL,id,SEL))objc_msgSend)(cmd, @selector(addTarget:action:), self, @selector(remotePreviousCommand:));
+
+    cmd = [center performSelector:@selector(skipForwardCommand)];
+    if (cmd && [cmd respondsToSelector:@selector(setEnabled:)]) [(id)cmd setEnabled:NO];
+    cmd = [center performSelector:@selector(skipBackwardCommand)];
+    if (cmd && [cmd respondsToSelector:@selector(setEnabled:)]) [(id)cmd setEnabled:NO];
+    if ([center respondsToSelector:@selector(changePlaybackPositionCommand)]) {
+        cmd = [center performSelector:@selector(changePlaybackPositionCommand)];
+        if (cmd) ((void(*)(id,SEL,id,SEL))objc_msgSend)(cmd, @selector(addTarget:action:), self, @selector(remoteChangePlaybackPositionCommand:));
+    }
+}
+
+- (NSInteger)remotePlayCommand:(id)event {
     [[LTPlayerController sharedController] playMovie];
-    return MPRemoteCommandHandlerStatusSuccess;
+    return 0;
 }
 
-- (MPRemoteCommandHandlerStatus)remotePauseCommand:(MPRemoteCommandEvent *)event {
+- (NSInteger)remotePauseCommand:(id)event {
     [[LTPlayerController sharedController] pausePlayback];
-    return MPRemoteCommandHandlerStatusSuccess;
+    return 0;
 }
 
-- (MPRemoteCommandHandlerStatus)remoteTogglePlayPauseCommand:(MPRemoteCommandEvent *)event {
+- (NSInteger)remoteTogglePlayPauseCommand:(id)event {
     [[LTPlayerController sharedController] togglePlayPause];
-    return MPRemoteCommandHandlerStatusSuccess;
+    return 0;
 }
 
-- (MPRemoteCommandHandlerStatus)remoteNextCommand:(MPRemoteCommandEvent *)event {
+- (NSInteger)remoteNextCommand:(id)event {
     [[LTPlayerController sharedController] nextTrack];
-    return MPRemoteCommandHandlerStatusSuccess;
+    return 0;
 }
 
-- (MPRemoteCommandHandlerStatus)remotePreviousCommand:(MPRemoteCommandEvent *)event {
+- (NSInteger)remotePreviousCommand:(id)event {
     [[LTPlayerController sharedController] previousTrack];
-    return MPRemoteCommandHandlerStatusSuccess;
+    return 0;
 }
 
 
 
-- (MPRemoteCommandHandlerStatus)remoteChangePlaybackPositionCommand:(MPChangePlaybackPositionCommandEvent *)event {
-    [[LTPlayerController sharedController] seekToTime:event.positionTime];
-    return MPRemoteCommandHandlerStatusSuccess;
+- (NSInteger)remoteChangePlaybackPositionCommand:(id)event {
+    NSTimeInterval t = 0;
+    if ([event respondsToSelector:@selector(positionTime)]) {
+        t = [[event performSelector:@selector(positionTime)] doubleValue];
+    }
+    [[LTPlayerController sharedController] seekToTime:t];
+    return 0;
 }
 
 - (void)remoteControlReceivedWithEvent:(UIEvent *)event {
     if (self.remoteCommandsEnabled) return;
-    LTPlayerController *controller = [LTPlayerController sharedController];
-    switch (event.subtype) {
-        case UIEventSubtypeRemoteControlPlay:
-        case UIEventSubtypeRemoteControlStop:
-            [controller playMovie];
-            break;
-        case UIEventSubtypeRemoteControlPause:
-            [controller pausePlayback];
-            break;
-        case UIEventSubtypeRemoteControlTogglePlayPause:
-            [controller togglePlayPause];
-            break;
-        case UIEventSubtypeRemoteControlNextTrack:
-            [controller nextTrack];
-            break;
-        case UIEventSubtypeRemoteControlPreviousTrack:
-            [controller previousTrack];
-            break;
-        case UIEventSubtypeRemoteControlBeginSeekingForward:
-        case UIEventSubtypeRemoteControlEndSeekingForward:
-        case UIEventSubtypeRemoteControlBeginSeekingBackward:
-        case UIEventSubtypeRemoteControlEndSeekingBackward:
-            break;
-        default:
-            break;
-    }
+    [[LTPlayerController sharedController] handleRemoteControlEvent:event];
 }
 #pragma mark - Home screen quick actions
 
-// Quick actions are a home screen feature of iOS 9+, so nothing here may touch
-// UIApplicationShortcutItem unguarded. setApplicationShortcutItems: is also the
-// only supported way to install them dynamically; declaring them in the plist
-// would freeze the list at build time.
+// Quick actions are a home screen feature of iOS 9+. Resolve classes at runtime
+// so older iOS (4.x/5.x/6.x) does not require weak/strong-linked 3D Touch symbols.
 + (void)installQuickActions {
-    // shortcutItems arrived in iOS 9; the property is the only way in.
-    if (![UIApplication instancesRespondToSelector:@selector(setShortcutItems:)]) {
+    UIApplication *app = [UIApplication sharedApplication];
+    if (![app respondsToSelector:@selector(setShortcutItems:)]) {
         LTLog(@"QA unavailable on this OS");
         return;
     }
 
-    // Only icon types that existed in iOS 9.0 are used, so an iOS 9.0 device
-    // does not get a blank icon for the ones added in 9.1.
+    Class iconClass = NSClassFromString(@"UIApplicationShortcutIcon");
+    Class itemClass = NSClassFromString(@"UIApplicationShortcutItem");
+    if (!iconClass || !itemClass) return;
+
+    // Icon type values (UIApplicationShortcutIconType): Search=3, Compose=0, Play=1, Shuffle=6.
+    // Use numeric values to avoid compile-time SDK constants/symbol coupling.
     NSMutableArray *items = [NSMutableArray array];
-    NSArray *specs = @[@[@"search",     @"Search",      @(UIApplicationShortcutIconTypeSearch)],
-                       @[@"library",  @"Library",   @(UIApplicationShortcutIconTypeCompose)],
-                       @[@"nowplaying", @"Now Playing", @(UIApplicationShortcutIconTypePlay)],
-                       // Shuffle arrived as an icon type in iOS 9.1; 9.0 devices
-                       // would draw it blank, which no 3D Touch iPhone shipped with.
-                       @[@"shuffleall", @"Shuffle All",  @(UIApplicationShortcutIconTypeShuffle)]];
+    NSArray *specs = @[@[@"search",     @"Search",      @3],
+                       @[@"library",    @"Library",     @0],
+                       @[@"nowplaying", @"Now Playing", @1],
+                       @[@"shuffleall", @"Shuffle All", @6]];
     for (NSArray *spec in specs) {
-        UIApplicationShortcutIcon *icon =
-            [UIApplicationShortcutIcon iconWithType:(UIApplicationShortcutIconType)[[spec objectAtIndex:2] integerValue]];
+        NSInteger iconType = [[spec objectAtIndex:2] integerValue];
+        id icon = nil;
+        SEL iconSel = NSSelectorFromString(@"iconWithType:");
+        if ([iconClass respondsToSelector:iconSel]) {
+            icon = ((id (*)(id, SEL, NSInteger))objc_msgSend)(iconClass, iconSel, iconType);
+        }
         if (!icon) continue;
-        UIApplicationShortcutItem *item =
-            [[UIApplicationShortcutItem alloc] initWithType:[spec objectAtIndex:0]
-                                             localizedTitle:[spec objectAtIndex:1]
-                                          localizedSubtitle:nil
-                                                      icon:icon
-                                                  userInfo:nil];
+
+        id item = [itemClass alloc];
+        SEL initSel = NSSelectorFromString(@"initWithType:localizedTitle:localizedSubtitle:icon:userInfo:");
+        if (![item respondsToSelector:initSel]) continue;
+        item = ((id (*)(id, SEL, id, id, id, id, id))objc_msgSend)(item, initSel,
+                                                                    [spec objectAtIndex:0],
+                                                                    [spec objectAtIndex:1],
+                                                                    nil, icon, nil);
         if (item) [items addObject:item];
     }
-    [UIApplication sharedApplication].shortcutItems = items;
+
+    SEL setSel = @selector(setShortcutItems:);
+    if ([app respondsToSelector:setSel]) {
+        ((void (*)(id, SEL, id))objc_msgSend)(app, setSel, items);
+    }
     LTLog(@"QA installed %lu item(s)", (unsigned long)items.count);
 }
 
-// UIKit only sends this on iOS 9+, so the unguarded method body is fine.
+// UIKit only sends this on iOS 9+.
 - (void)application:(UIApplication *)application
-    performActionForShortcutItem:(UIApplicationShortcutItem *)shortcutItem
+    performActionForShortcutItem:(id)shortcutItem
                  completionHandler:(void (^)(BOOL success))completionHandler {
-    NSString *type = shortcutItem.type;
+    NSString *type = nil;
+    if ([shortcutItem respondsToSelector:@selector(type)]) {
+        type = [shortcutItem performSelector:@selector(type)];
+    }
     [LTAppDelegate handleQuickActionType:type];
     if (completionHandler) completionHandler(YES);
 }
@@ -534,7 +576,8 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     if (index < 0 || index >= (NSInteger)tabs.viewControllers.count) return nil;
     UIViewController *controller = [tabs.viewControllers objectAtIndex:(NSUInteger)index];
     if (![controller isKindOfClass:[UINavigationController class]]) return nil;
-    return [(UINavigationController *)controller viewControllers].firstObject;
+    NSArray *vcs = [(UINavigationController *)controller viewControllers];
+    return [vcs count] ? [vcs objectAtIndex:0] : nil;
 }
 
 // The root is the tab bar controller normally, the split container on iPad, and
@@ -554,7 +597,7 @@ static void LTUncaughtExceptionHandler(NSException *e) {
 
 - (BOOL)application:(UIApplication *)application openURL:(NSURL *)url sourceApplication:(NSString *)sourceApplication annotation:(id)annotation {
     if (![[url scheme] isEqualToString:@"legacymusic"]) return NO;
-    // lastfm?token=...
+    // listenbrainz?token=...
     NSString *token = nil;
     NSString *q = [url query];
     for (NSString *pair in [q componentsSeparatedByString:@"&"]) {
@@ -565,22 +608,15 @@ static void LTUncaughtExceptionHandler(NSException *e) {
         }
     }
     if (token.length) {
-        [[LTLastFmScrobbler sharedScrobbler] fetchSessionForToken:token completion:^(BOOL ok, NSError *err) {
-            if (!ok) {
-                UIAlertView *a = [[UIAlertView alloc] initWithTitle:@"Last.fm"
-                                                            message:err.localizedDescription ?: @"Failed"
-                                                           delegate:nil
-                                                  cancelButtonTitle:@"OK"
-                                                  otherButtonTitles:nil];
-                [a show];
-            } else {
-                UIAlertView *a = [[UIAlertView alloc] initWithTitle:@"Last.fm"
-                                                            message:@"Connected!"
-                                                           delegate:nil
-                                                  cancelButtonTitle:@"OK"
-                                                  otherButtonTitles:nil];
-                [a show];
-            }
+        [[LTListenBrainzScrobbler sharedScrobbler] fetchSessionForToken:token completion:^(BOOL ok, NSError *err) {
+            NSString *title = ok ? @"Connected" : @"ListenBrainz";
+            NSString *msg = ok ? @"Scrobbling to ListenBrainz is enabled." : (err.localizedDescription ?: @"Could not connect");
+            UIAlertView *a = [[UIAlertView alloc] initWithTitle:title
+                                                        message:msg
+                                                       delegate:nil
+                                              cancelButtonTitle:@"OK"
+                                              otherButtonTitles:nil];
+            [a show];
         }];
         return YES;
     }

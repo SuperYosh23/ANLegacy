@@ -21,7 +21,7 @@
     self = [super init];
     if (self) {
         _seedType = seedType;
-        _results = @[];
+        _results = [NSArray array];
     }
     return self;
 }
@@ -29,7 +29,7 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     if ([self respondsToSelector:@selector(setEdgesForExtendedLayout:)]) {
-        self.edgesForExtendedLayout = UIRectEdgeNone;
+        [(id)self setValue:[NSNumber numberWithInteger:0] forKey:@"edgesForExtendedLayout"];
     }
     
     NSString *title = @"Search";
@@ -75,10 +75,10 @@
     if (!query.length) return;
     
     [self.spinner startAnimating];
-    _results = @[];
+    _results = [NSArray array];
     [_tableView reloadData];
     
-    __weak typeof(self) weakSelf = self;
+    __unsafe_unretained typeof(self) weakSelf = self;
     void (^finish)(NSArray *, NSError *) = ^(NSArray *items, NSError *error) {
         [weakSelf.spinner stopAnimating];
         if (error) {
@@ -99,7 +99,7 @@
 
 - (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
     if (!searchText.length) {
-        _results = @[];
+        _results = [NSArray array];
         [_tableView reloadData];
     }
 }

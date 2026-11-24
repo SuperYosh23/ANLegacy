@@ -9,6 +9,7 @@
 #import "LTYouTubeClient.h"
 #import "LTLocalPlaylistDetailViewController.h"
 #import <QuartzCore/QuartzCore.h>
+#import "LTTransitionSettings.h"
 
 static const CGFloat kSidebarWidth = 260.0f;
 static const CGFloat kSidebarRailWidth = 56.0f;
@@ -100,7 +101,7 @@ typedef NS_ENUM(NSInteger, LTSidebarMode) {
     LTTrack *first = [playlist.tracks objectAtIndex:0];
     if (!first.thumbnailURL.length) return;
     NSString *artURL = [[LTYouTubeClient sharedClient] highResThumbnailURL:first.thumbnailURL];
-    __weak UIButton *weakButton = button;
+    __unsafe_unretained UIButton *weakButton = button;
     [[LTYouTubeClient sharedClient] loadImageWithURL:artURL completion:^(UIImage *image) {
         UIImage *thumb = [self styledSidebarThumbnail:image];
         if (!thumb) return;
@@ -162,7 +163,7 @@ typedef NS_ENUM(NSInteger, LTSidebarMode) {
                                                  name:LTPlaylistsDidChangeNotification
                                                object:nil];
 
-    __weak LTSplitContainerViewController *weakSelf = self;
+    __unsafe_unretained LTSplitContainerViewController *weakSelf = self;
     self.tabController.selectionDidChange = ^(NSInteger index) {
         __strong LTSplitContainerViewController *strongSelf = weakSelf;
         if (!strongSelf) return;
@@ -173,7 +174,7 @@ typedef NS_ENUM(NSInteger, LTSidebarMode) {
     [self layoutChildrenAnimated:NO];
     [self setSidebarSelection:(NSInteger)self.tabController.selectedIndex];
     // 3D Touch peek on the sidebar playlist buttons; a no-op below iOS 9.
-    __weak LTSplitContainerViewController *peekSelf = self;
+    __unsafe_unretained LTSplitContainerViewController *peekSelf = self;
     self.peekCoordinator = [[LTPeekCoordinator alloc] initWithOwner:self
                                                       sourceView:self.sidebarPlaylistsScrollView
                                                    peekProvider:^UIViewController *(CGPoint point) {
@@ -192,15 +193,17 @@ typedef NS_ENUM(NSInteger, LTSidebarMode) {
     [self layoutChildrenAnimated:NO];
 }
 
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 80000
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
     [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
         [self layoutChildrenAnimated:NO];
     } completion:nil];
 }
+#endif
 
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
-    return UIInterfaceOrientationMaskAll;
+- (NSUInteger)supportedInterfaceOrientations {
+    return (NSUInteger)UIInterfaceOrientationMaskAll;
 }
 
 - (BOOL)shouldAutorotate {
@@ -272,7 +275,8 @@ typedef NS_ENUM(NSInteger, LTSidebarMode) {
 
 - (UIFont *)niceSidebarFont {
     if ([UIFont respondsToSelector:@selector(systemFontOfSize:weight:)]) {
-        return [UIFont systemFontOfSize:15.0f weight:UIFontWeightSemibold];
+        if ([UIFont respondsToSelector:@selector(systemFontOfSize:weight:)]) return [UIFont boldSystemFontOfSize:15.0f];
+        return [UIFont boldSystemFontOfSize:15.0f];
     }
     return [UIFont boldSystemFontOfSize:15.0f];
 }
@@ -293,7 +297,7 @@ typedef NS_ENUM(NSInteger, LTSidebarMode) {
     // already drawn in the accent colour, so it is used as it is.
     UIImage *templateIcon = selectedIcon;
     if ([selectedIcon respondsToSelector:@selector(imageWithRenderingMode:)]) {
-        templateIcon = [selectedIcon imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+        if ([selectedIcon respondsToSelector:@selector(imageWithRenderingMode:)]) templateIcon = [selectedIcon performSelector:@selector(imageWithRenderingMode:) withObject:@(2)]; else templateIcon = selectedIcon;
     }
     [button setImage:normalIcon forState:UIControlStateNormal];
     [button setImage:templateIcon forState:UIControlStateSelected];
@@ -395,7 +399,7 @@ typedef NS_ENUM(NSInteger, LTSidebarMode) {
         // snaps the `hidden` flags to the destination state, which would kill
         // the fade, so visibility is restored up front and rows are only hidden
         // after the fade-out actually completes.
-        [UIView animateWithDuration:0.32f
+        [LTTransitionSettings animateWithDuration:0.32f
                               delay:0.0f
                             options:UIViewAnimationOptionCurveEaseInOut
                          animations:updates
@@ -415,7 +419,7 @@ typedef NS_ENUM(NSInteger, LTSidebarMode) {
                 button.alpha = 0.0f;
             }
         }
-        [UIView animateWithDuration:0.16f
+        [LTTransitionSettings animateWithDuration:0.16f
                               delay:0.08f
                             options:UIViewAnimationOptionCurveEaseIn
                          animations:^{

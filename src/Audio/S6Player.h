@@ -10,7 +10,7 @@ typedef NS_ENUM(NSInteger, S6RepeatMode) {
 };
 
 extern NSString * const S6PlayerDidChangeNotification;      // the song, the state or the queue changed (main thread)
-extern NSString * const S6PlayerDidFailNotification;        // userInfo[@"error"]: a song could not be played
+extern NSString * const S6PlayerDidFailNotification;        // [userInfo objectForKey:@"error"]: a song could not be played
 
 // What plays: a context (an album, a playlist, the liked songs, an artist's top songs...) in its order or shuffled,
 // the songs the user put in the queue first, repeat, and similar songs when everything has played (autoplay).

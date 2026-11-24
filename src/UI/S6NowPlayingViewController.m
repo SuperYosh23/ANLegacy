@@ -66,7 +66,7 @@
 {
     if ([track.trackId isEqualToString:self.trackId]) return;
     self.trackId = track.trackId;
-    self.lines = @[];
+    self.lines = [NSArray array];
     self.currentLine = -1;
     self.message = L(@"Loading lyrics…");
     [self.tableView reloadData];
@@ -74,15 +74,15 @@
     NSString *tid = track.trackId;
     [S6SpClient lyricsForTrack:tid completion:^(NSDictionary *json, NSError *error) {
         if (![tid isEqualToString:self.trackId]) return;
-        NSDictionary *lyrics = S6Dict(json[@"lyrics"]);
+        NSDictionary *lyrics = S6Dict([json objectForKey:@"lyrics"]);
         NSMutableArray *lines = [NSMutableArray array];
-        for (id l in S6Arr(lyrics[@"lines"])) {
+        for (id l in S6Arr([lyrics objectForKey:@"lines"])) {
             NSDictionary *d = S6Dict(l);
-            NSString *words = S6Str(d[@"words"]) ?: @"";
+            NSString *words = S6Str([d objectForKey:@"words"]) ?: @"";
             if ([words isEqualToString:@"♪"]) words = @"♪";
-            [lines addObject:@{ @"ms": @(S6Int(d[@"startTimeMs"])), @"text": [S6Utils displayText:words] ?: @"" }];
+            [lines addObject:@{ @"ms": @(S6Int([d objectForKey:@"startTimeMs"])), @"text": [S6Utils displayText:words] ?: @"" }];
         }
-        self.synced = [S6Str(lyrics[@"syncType"]) isEqualToString:@"LINE_SYNCED"];
+        self.synced = [S6Str([lyrics objectForKey:@"syncType"]) isEqualToString:@"LINE_SYNCED"];
         self.lines = lines;
         self.message = lines.count ? nil : (error.code == 404 || !error ? L(@"No lyrics for this song.") : error.localizedDescription);
         [self.tableView reloadData];
@@ -97,7 +97,7 @@
     NSInteger ms = [S6Player shared].positionMs + 300;
     NSInteger line = -1;
     for (NSUInteger i = 0; i < self.lines.count; i++) {
-        if ([self.lines[i][@"ms"] integerValue] <= ms) line = (NSInteger)i; else break;
+        if ([self.lines[[i] objectForKey:@"ms"] integerValue] <= ms) line = (NSInteger)i; else break;
     }
     if (line == self.currentLine) return;
     NSInteger old = self.currentLine;
@@ -124,7 +124,7 @@
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath
 {
     if (self.message) return 80;
-    NSString *text = self.lines[(NSUInteger)indexPath.row][@"text"];
+    NSString *text = self.lines[[(NSUInteger)indexPath.row] objectForKey:@"text"];
     CGSize s = [text.length ? text : @" " sizeWithFont:[self lineFont] constrainedToSize:CGSizeMake(tableView.bounds.size.width - 40, 400) lineBreakMode:NSLineBreakByWordWrapping];
     return ceilf(s.height) + 12;
 }
@@ -144,7 +144,7 @@
         return cell;
     }
     cell.textLabel.textAlignment = NSTextAlignmentLeft;
-    cell.textLabel.text = self.lines[(NSUInteger)indexPath.row][@"text"];
+    cell.textLabel.text = self.lines[[(NSUInteger)indexPath.row] objectForKey:@"text"];
     BOOL current = indexPath.row == self.currentLine;
     BOOL past = self.synced && indexPath.row < self.currentLine;
     cell.textLabel.textColor = current ? [UIColor whiteColor] : (past ? [UIColor colorWithWhite:1 alpha:0.55] : [UIColor colorWithWhite:1 alpha:self.synced ? 0.3 : 0.85]);
@@ -154,7 +154,7 @@
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath
 {
     if (!self.synced || self.message) return;
-    [[S6Player shared] seekToMs:[self.lines[(NSUInteger)indexPath.row][@"ms"] integerValue]];
+    [[S6Player shared] seekToMs:[self.lines[[(NSUInteger)indexPath.row] objectForKey:@"ms"] integerValue]];
 }
 
 @end
@@ -397,14 +397,18 @@ enum { S6QueueNow, S6QueueUser, S6QueueNext, S6QueueSectionCount };
     self.art.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self.artContainer addSubview:self.art];
 
+    // Containment is iOS 5+; on iOS 4 the child views still work as plain
+    // subviews, so only call the containment methods the runtime understands.
+    BOOL canContain = [self respondsToSelector:@selector(addChildViewController:)]
+        && [UIViewController instancesRespondToSelector:@selector(didMoveToParentViewController:)];
     self.lyrics = [[S6LyricsViewController alloc] initWithStyle:UITableViewStylePlain];
-    [self addChildViewController:self.lyrics];
+    if (canContain) [self addChildViewController:self.lyrics];
     [self.view addSubview:self.lyrics.view];
-    [self.lyrics didMoveToParentViewController:self];
+    if (canContain) [self.lyrics didMoveToParentViewController:self];
     self.queue = [[S6QueueViewController alloc] init];
-    [self addChildViewController:self.queue];
+    if (canContain) [self addChildViewController:self.queue];
     [self.view addSubview:self.queue.view];
-    [self.queue didMoveToParentViewController:self];
+    if (canContain) [self.queue didMoveToParentViewController:self];
 
     self.closeButton = [self button:S6IconChevronDown size:24 action:@selector(close)];
     self.closeButton.accessibilityLabel = L(@"Close");
@@ -775,7 +779,7 @@ enum { S6QueueNow, S6QueueUser, S6QueueNext, S6QueueSectionCount };
     [self.art setImageURL:url placeholder:[theme artPlaceholderWithSize:300]];
     if (url && ![url isEqualToString:self.backdropURL]) {
         self.backdropURL = url;
-        __weak S6NowPlayingViewController *weakSelf = self;
+        __unsafe_unretained S6NowPlayingViewController *weakSelf = self;
         [[S6ImageLoader shared] loadImage:url maxPixels:200 completion:^(UIImage *image) {
             if ([weakSelf.backdropURL isEqualToString:url]) weakSelf.backdrop.image = image;
         }];

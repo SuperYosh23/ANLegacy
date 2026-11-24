@@ -84,7 +84,7 @@ static const NSUInteger S6MaxAudioFile = 64 * 1024 * 1024;
         NSError *last = nil;
         NSUInteger urlIndex = 0;
         for (int attempt = 0; attempt < 6 && !_cancelled; attempt++) {
-            NSString *u = _urls.count ? _urls[urlIndex % _urls.count] : nil;
+            NSString *u = _urls.count ? [_urls objectAtIndex:(urlIndex % _urls.count)] : nil;
             NSURL *url = u ? [NSURL URLWithString:u] : nil;
             if (!url) break;
             NSError *error = nil;
@@ -109,7 +109,7 @@ static const NSUInteger S6MaxAudioFile = 64 * 1024 * 1024;
     if (self.length && offset >= self.length) return YES;
     S6HTTPRequest *r = [[S6HTTPRequest alloc] initWithMethod:@"GET" URL:url];
     NSMutableDictionary *headers = [NSMutableDictionary dictionaryWithDictionary:@{ @"User-Agent": S6UserAgent }];
-    if (offset) headers[@"Range"] = [NSString stringWithFormat:@"bytes=%lu-", (unsigned long)offset];
+    if (offset) [headers setObject:[NSString stringWithFormat:@"bytes=%lu-", (unsigned long)offset] forKey:@"Range"];
     r.headers = headers;
     r.verifyTLS = [S6Settings verifyTLS];
     r.noCompression = YES;
@@ -119,18 +119,18 @@ static const NSUInteger S6MaxAudioFile = 64 * 1024 * 1024;
     S6AudioDecrypt *decrypt = [[S6AudioDecrypt alloc] initWithKey:_key offset:offset];
     __block NSInteger status = 0;
     __block BOOL bad = NO;
-    __weak S6AudioFile *weakSelf = self;
-    __weak S6HTTPRequest *weakRequest = r;
+    __unsafe_unretained S6AudioFile *weakSelf = self;
+    __unsafe_unretained S6HTTPRequest *weakRequest = r;
     r.onHeaders = ^(NSInteger s, NSDictionary *h) {
         S6AudioFile *me = weakSelf;
         status = s;
         if (!me || (s != 200 && s != 206)) { bad = YES; [weakRequest cancel]; return; }
         if (s == 200 && offset) { bad = YES; [weakRequest cancel]; return; }   // (the range was ignored)
         NSUInteger total = 0;
-        NSString *range = h[@"content-range"];   // "bytes 1000-9999/10000"
+        NSString *range = [h objectForKey:@"content-range"];   // "bytes 1000-9999/10000"
         NSRange slash = [range rangeOfString:@"/"];
         if (slash.location != NSNotFound) total = (NSUInteger)[[range substringFromIndex:slash.location + 1] longLongValue];
-        if (!total) total = (NSUInteger)[h[@"content-length"] longLongValue] + offset;
+        if (!total) total = (NSUInteger)[[h objectForKey:@"content-length"] longLongValue] + offset;
         [me prepareForLength:total];
         if (!me->_buffer) { bad = YES; [weakRequest cancel]; }
     };

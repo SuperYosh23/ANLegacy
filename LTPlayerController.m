@@ -6,12 +6,23 @@
 #import "LTFilePaths.h"
 // For isfinite(), used to keep NaN out of the now-playing dictionary.
 #import <math.h>
+#import <objc/message.h>
+#import <dlfcn.h>
+#import <AVFoundation/AVFoundation.h>
 #import <MediaPlayer/MediaPlayer.h>
+#import <UIKit/UIKit.h>
 
 NSString *const LTPlayerTrackDidChangeNotification = @"LTPlayerTrackDidChangeNotification";
 NSString *const LTPlayerStateDidChangeNotification = @"LTPlayerStateDidChangeNotification";
 NSString *const LTPlayerDidFinishQueueNotification = @"LTPlayerDidFinishQueueNotification";
 NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNotification";
+
+// These keys were added with MPNowPlayingInfoCenter in iOS 5. Using the literal
+// strings keeps iOS 4 from resolving weak-imported constant symbols at all.
+static NSString * const LTNowPlayingElapsedKey = @"MPNowPlayingInfoPropertyElapsedPlaybackTime";
+static NSString * const LTNowPlayingRateKey = @"MPNowPlayingInfoPropertyPlaybackRate";
+static NSString * const LTNowPlayingQueueIndexKey = @"MPNowPlayingInfoPropertyPlaybackQueueIndex";
+static NSString * const LTNowPlayingQueueCountKey = @"MPNowPlayingInfoPropertyPlaybackQueueCount";
 
 @interface LTPlayerController () <NSURLConnectionDataDelegate, AVAudioPlayerDelegate>
 @property (nonatomic, strong) AVAudioPlayer *audioPlayer;
@@ -34,6 +45,24 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
 @property (nonatomic, strong) NSTimer *statsTimer;
 @property (nonatomic, strong) NSTimer *nowPlayingTimer;
 @property (nonatomic, assign) NSTimeInterval statsBaseTime;
+// Keeps the process alive while a track ends and the next stream is being
+// resolved. Without this iOS suspends the app in the gap between songs (there
+// is no audio playing for a moment), the stream callback never arrives, and
+// playback stays dead until the userforegrounds the app or taps play.
+@property (nonatomic, assign) UIBackgroundTaskIdentifier transitionTask;
+// Belt-and-braces recovery for a missed AVPlayerItemDidPlayToEndTime on old
+// iOS: if the player is stopped at the end of an item while the user never
+// paused, advance the queue ourselves.
+@property (nonatomic, strong) NSTimer *watchdogTimer;
+@property (nonatomic, assign) NSInteger stalledTicks;
+// A task held for the whole time audio is active in the background, not just
+// during the gap between songs. Expiry renews it while playback continues.
+@property (nonatomic, assign) UIBackgroundTaskIdentifier sessionTask;
+// Used by the watchdog to tell "the item ended and rewound to 0" from "this
+// item just started loading".
+@property (nonatomic, assign) NSTimeInterval trackStartTime;
+@property (nonatomic, assign) NSTimeInterval lastProgressTime;
+@property (nonatomic, assign) NSTimeInterval lastObservedPosition;
 @end
 
 @implementation LTPlayerController
@@ -59,7 +88,7 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
     self.audioPlayer.volume = volume;
     // AVPlayer only gained -volume in iOS 7; guard for older devices (3GS/iOS 6).
     if ([self.moviePlayer respondsToSelector:@selector(setVolume:)]) {
-        self.moviePlayer.volume = volume;
+        if ([self.moviePlayer respondsToSelector:@selector(setVolume:)]) [self.moviePlayer setValue:@(volume) forKey:@"volume"];
     }
 }
 
@@ -68,6 +97,10 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
     if (self) {
         _currentIndex = -1;
         _repeatMode = LTRepeatModeOff;
+        _sessionTask = UIBackgroundTaskInvalid;
+        _trackStartTime = 0.0;
+        _lastProgressTime = 0.0;
+        _lastObservedPosition = 0.0;
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(appWillEnterForeground:)
                                                      name:UIApplicationWillEnterForegroundNotification
@@ -76,10 +109,22 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
                                                  selector:@selector(appDidEnterBackground:)
                                                      name:UIApplicationDidEnterBackgroundNotification
                                                    object:nil];
-        [[NSNotificationCenter defaultCenter] addObserver:self
-                                                 selector:@selector(audioInterrupted:)
-                                                     name:AVAudioSessionInterruptionNotification
-                                                   object:nil];
+        // AVAudioSessionInterruptionNotification only exists on iOS 6+. On older
+        // systems it is a weak import whose value is NULL, so *reading* it (as
+        // opposed to taking its address) dereferences NULL and crashes with
+        // SIGBUS/KERN_PROTECTION_FAILURE. Resolve it through dlsym, which simply
+        // fails on systems whose AVFoundation doesn't export it.
+        NSString *interruptionName = nil;
+        void *interruptionSymbol = dlsym(RTLD_DEFAULT, "AVAudioSessionInterruptionNotification");
+        if (interruptionSymbol) {
+            interruptionName = *(NSString *__unsafe_unretained *)interruptionSymbol;
+        }
+        if (interruptionName) {
+            [[NSNotificationCenter defaultCenter] addObserver:self
+                                                     selector:@selector(audioInterrupted:)
+                                                         name:interruptionName
+                                                       object:nil];
+        }
         [self configureAudioSession];
         self.statsTimer = [NSTimer scheduledTimerWithTimeInterval:5.0
                                                            target:self
@@ -106,7 +151,18 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
 
 - (NSTimeInterval)playerDuration {
     if (self.moviePlayer) {
-        CMTime t = self.moviePlayer.currentItem.duration;
+        CMTime t = kCMTimeInvalid;
+        AVPlayerItem *item = self.moviePlayer.currentItem;
+        AVAsset *asset = nil;
+        if ([item respondsToSelector:@selector(asset)]) {
+            asset = [item performSelector:@selector(asset)];
+        }
+        // Prefer asset.duration: on iOS 4.1 AVPlayerItem may not implement -duration.
+        if (asset && [asset respondsToSelector:@selector(duration)]) {
+            t = [asset duration];
+        } else if ([item respondsToSelector:@selector(duration)]) {
+            t = [item duration];
+        }
         if (!CMTIME_IS_NUMERIC(t)) return 0.0;
         NSTimeInterval seconds = CMTimeGetSeconds(t);
         return isfinite(seconds) ? seconds : 0.0;
@@ -125,7 +181,10 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
 // setting up yet.
 - (NSTimeInterval)playerCurrentTime {
     if (self.moviePlayer) {
-        CMTime t = self.moviePlayer.currentTime;
+        CMTime t = kCMTimeInvalid;
+        if ([self.moviePlayer respondsToSelector:@selector(currentTime)]) {
+            t = [self.moviePlayer currentTime];
+        }
         if (!CMTIME_IS_NUMERIC(t)) return 0.0;
         NSTimeInterval seconds = CMTimeGetSeconds(t);
         return isfinite(seconds) ? seconds : 0.0;
@@ -204,11 +263,198 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
     else LTLog(@"AUDIO session active");
 }
 
+// iOS 4 routes lock-screen and headphone buttons as UIEvent remote-control
+// events. Ask for them again when playback starts so a player created after
+// launch is covered even if the app delegate's early registration was lost.
+- (void)beginRemoteControlListening {
+    UIApplication *app = [UIApplication sharedApplication];
+    if ([app respondsToSelector:@selector(beginReceivingRemoteControlEvents)]) {
+        [app performSelector:@selector(beginReceivingRemoteControlEvents)];
+    }
+    // iOS 4.3 private MediaRemote hint: makes SpringBoard treat us as the
+    // active now-playing app. Runtime lookup only; no weak symbol on 4.3.
+    static BOOL checked = NO;
+    static void (*setCanBeNowPlaying)(BOOL) = NULL;
+    if (!checked) {
+        checked = YES;
+        void *mr = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_LAZY);
+        if (mr) {
+            setCanBeNowPlaying = (void (*)(BOOL))dlsym(mr, "MRMediaRemoteSetCanBeNowPlayingApplication");
+        }
+    }
+    if (setCanBeNowPlaying) setCanBeNowPlaying(YES);
+}
+
+// One implementation for the app delegate, the tab-bar root and any other
+// responder in the chain. Logging subtype makes a "dead" lock screen easy to
+// diagnose: no REMOTE line means iOS never delivered the event at all.
+- (void)handleRemoteControlEvent:(UIEvent *)event {
+    if (event.type != UIEventTypeRemoteControl) return;
+    // iOS 7.1+ uses MPRemoteCommandCenter (handled by the app delegate). Taking
+    // the legacy UIEvent here too would fire each button twice.
+    if (NSClassFromString(@"MPRemoteCommandCenter")) return;
+    LTLog(@"REMOTE subtype=%d", (int)event.subtype);
+    switch (event.subtype) {
+        case UIEventSubtypeRemoteControlPlay:
+        case UIEventSubtypeRemoteControlStop:
+            [self playMovie];
+            break;
+        case UIEventSubtypeRemoteControlPause:
+            [self pausePlayback];
+            break;
+        case UIEventSubtypeRemoteControlTogglePlayPause:
+            [self togglePlayPause];
+            break;
+        case UIEventSubtypeRemoteControlNextTrack:
+            [self nextTrack];
+            break;
+        case UIEventSubtypeRemoteControlPreviousTrack:
+            [self previousTrack];
+            break;
+        default:
+            break;
+    }
+}
+
+#pragma mark - Background transition support
+
+// Audio apps keep running in the background only while sound is actually being
+// produced. Between two tracks the AVPlayer has ended and the next stream has
+// not started yet, so iOS can suspend the app mid-fetch. A background task
+// covers that whole window.
+- (void)beginTransitionTask {
+    UIApplication *app = [UIApplication sharedApplication];
+    if (self.transitionTask != UIBackgroundTaskInvalid) return;
+    if (![app respondsToSelector:@selector(beginBackgroundTaskWithExpirationHandler:)]) return;
+    __unsafe_unretained LTPlayerController *weakSelf = self;
+    self.transitionTask = [app beginBackgroundTaskWithExpirationHandler:^{
+        [weakSelf endTransitionTask];
+    }];
+    LTLog(@"BG task begin %d", (int)self.transitionTask);
+}
+
+- (void)endTransitionTask {
+    if (self.transitionTask == UIBackgroundTaskInvalid) return;
+    UIApplication *app = [UIApplication sharedApplication];
+    if ([app respondsToSelector:@selector(endBackgroundTask:)]) {
+        [app endBackgroundTask:self.transitionTask];
+    }
+    LTLog(@"BG task end %d", (int)self.transitionTask);
+    self.transitionTask = UIBackgroundTaskInvalid;
+}
+
+// Background audio keeps the process alive only while samples are actually
+// coming out. A stream that is still buffering, or the silent instant after an
+// item ends, can let iOS suspend us before the next item starts. Hold a second,
+// renewable task for the whole active playback session to close that window.
+- (BOOL)shouldKeepSessionTask {
+    return [self hasActivePlayer] && !self.userPaused;
+}
+
+- (void)beginSessionTask {
+    if (self.sessionTask != UIBackgroundTaskInvalid) return;
+    if (![self shouldKeepSessionTask]) return;
+    UIApplication *app = [UIApplication sharedApplication];
+    if (![app respondsToSelector:@selector(beginBackgroundTaskWithExpirationHandler:)]) return;
+    __unsafe_unretained LTPlayerController *weakSelf = self;
+    self.sessionTask = [app beginBackgroundTaskWithExpirationHandler:^{
+        LTPlayerController *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [strongSelf endSessionTask];
+        // Renew while there is still something to play; otherwise we would keep
+        // a dead app alive in the background for no reason.
+        if ([strongSelf shouldKeepSessionTask]) [strongSelf beginSessionTask];
+    }];
+    LTLog(@"BG session begin %d", (int)self.sessionTask);
+}
+
+- (void)endSessionTask {
+    if (self.sessionTask == UIBackgroundTaskInvalid) return;
+    UIApplication *app = [UIApplication sharedApplication];
+    if ([app respondsToSelector:@selector(endBackgroundTask:)]) {
+        [app endBackgroundTask:self.sessionTask];
+    }
+    LTLog(@"BG session end %d", (int)self.sessionTask);
+    self.sessionTask = UIBackgroundTaskInvalid;
+}
+
+- (void)startWatchdog {
+    if (self.watchdogTimer) return;
+    self.watchdogTimer = [NSTimer scheduledTimerWithTimeInterval:2.0
+                                                          target:self
+                                                        selector:@selector(watchdogTick:)
+                                                        userInfo:nil
+                                                         repeats:YES];
+    // Default-mode timers do not fire while the app is backgrounded; common
+    // modes do, which matters because that is exactly when this is needed.
+    [[NSRunLoop mainRunLoop] addTimer:self.watchdogTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)stopWatchdog {
+    [self.watchdogTimer invalidate];
+    self.watchdogTimer = nil;
+    self.stalledTicks = 0;
+}
+
+// AVPlayerItemDidPlayToEndTimeNotification is not always delivered on old iOS
+// (and some items rewind -currentTime to 0 instead of leaving it at the end).
+// Recover both forms without waiting for the user to open the app or tap play.
+- (void)watchdogTick:(NSTimer *)timer {
+    if (self.userPaused || self.isLoading) {
+        self.stalledTicks = 0;
+        return;
+    }
+    if (![self hasActivePlayer]) {
+        self.stalledTicks = 0;
+        return;
+    }
+
+    NSTimeInterval duration = [self playerDuration];
+    NSTimeInterval position = [self playerCurrentTime];
+    NSTimeInterval now = CFAbsoluteTimeGetCurrent();
+
+    if ([self playerIsPlaying]) {
+        if (position > self.lastObservedPosition + 0.05) {
+            self.lastObservedPosition = position;
+            self.lastProgressTime = now;
+        }
+        self.stalledTicks = 0;
+        return;
+    }
+
+    BOOL endedByPosition = duration > 0.0 && position >= duration - 1.0;
+    BOOL endedByRewind = duration > 0.0 && position < 1.0
+        && (now - self.lastProgressTime) > 3.0
+        && (now - self.trackStartTime) > 8.0;
+    if (endedByPosition || endedByRewind) {
+        LTLog(@"WATCHDOG item ended at %.1f/%.1f rewind=%d - advancing",
+              position, duration, (int)endedByRewind);
+        self.stalledTicks = 0;
+        [self beginTransitionTask];
+        [self nextTrack];
+        return;
+    }
+
+    self.stalledTicks++;
+    if (self.stalledTicks >= 2) {
+        // Stopped in the middle without the user pausing: the player quietly
+        // lost its rate in the background. Restart it rather than waiting for
+        // a manual play tap.
+        LTLog(@"WATCHDOG stalled at %.1f/%.1f - resuming", position, duration);
+        self.stalledTicks = 0;
+        [self beginTransitionTask];
+        [self playMovie];
+    }
+}
+
 - (void)appWillEnterForeground:(NSNotification *)notification {
     [self configureAudioSession];
+    [self endSessionTask];
 }
 
 - (void)appDidEnterBackground:(NSNotification *)notification {
+    [self beginRemoteControlListening];
+    [self beginSessionTask];
     if ([self hasActivePlayer] && !self.userPaused && ![self playerIsPlaying]) {
         LTLog(@"PLAYER auto-resume in background");
         [self playMovie];
@@ -216,7 +462,10 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
 }
 
 - (void)audioInterrupted:(NSNotification *)notification {
-    NSNumber *type = [[notification userInfo] objectForKey:AVAudioSessionInterruptionTypeKey];
+    NSDictionary *info = [notification userInfo];
+    if (!info) return;
+    NSNumber *type = [info objectForKey:AVAudioSessionInterruptionTypeKey];
+    if (!type) return;
     LTLog(@"AUDIO interruption type=%d", [type intValue]);
     if ([type intValue] == AVAudioSessionInterruptionTypeBegan) {
         self.resumeAfterInterruption = [self playerIsPlaying];
@@ -232,10 +481,23 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
 
 - (void)playMovie {
     [self configureAudioSession];
+    [self beginRemoteControlListening];
     self.isLoading = NO;
+    if (self.userPaused) {
+        // User tapped pause while the track was loading/starting.
+        [self pauseActivePlayer];
+        [self stopNowPlayingTimer];
+        [self updateNowPlayingInfo];
+        [[UIApplication sharedApplication] setIdleTimerDisabled:NO];
+        [[NSNotificationCenter defaultCenter] postNotificationName:LTPlayerStateDidChangeNotification object:self];
+        return;
+    }
     self.userPaused = NO;
     self.statsBaseTime = [self playerCurrentTime];
     [self startActivePlayer];
+    [self beginSessionTask];
+    [self endTransitionTask];
+    [self startWatchdog];
     [self updateNowPlayingInfo];
     [self startNowPlayingTimer];
     BOOL keepAwake = [[NSUserDefaults standardUserDefaults] boolForKey:@"LTKeepAwake"];
@@ -244,12 +506,19 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
 }
 
 - (void)pausePlayback {
-    [self commitStatsDelta];
     [self pauseActivePlayer];
     [self stopNowPlayingTimer];
-    [self updateNowPlayingInfo];
+    [self stopWatchdog];
+    [self endTransitionTask];
+    [self endSessionTask];
+    self.userPaused = YES;
     [[UIApplication sharedApplication] setIdleTimerDisabled:NO];
     [[NSNotificationCenter defaultCenter] postNotificationName:LTPlayerStateDidChangeNotification object:self];
+    [self updateNowPlayingInfo];
+    // Stats persistence can be slow on older devices/storage; don't block pause UI.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self commitStatsDelta];
+    });
 }
 
 // The lock screen and Control Center only advance the scrubber while the app
@@ -278,9 +547,26 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
 }
 
 - (void)updateNowPlayingInfo {
+    Class centerCls = NSClassFromString(@"MPNowPlayingInfoCenter");
+    if (!centerCls) {
+        // MPNowPlayingInfoCenter is iOS 5+. iOS 4.3 can still receive remote
+        // control events, but the system has no public API for lock-screen
+        // title/artwork, so do not keep retrying or touching iOS 5+ constants.
+        static BOOL loggedUnsupported = NO;
+        if (!loggedUnsupported) {
+            loggedUnsupported = YES;
+            LTLog(@"NOWPLAYING metadata unavailable on this OS");
+        }
+        return;
+    }
+    id center = [centerCls performSelector:@selector(defaultCenter)];
+    if (!center) return;
+
     LTTrack *track = [self currentTrack];
     if (!track) {
-        [[MPNowPlayingInfoCenter defaultCenter] setNowPlayingInfo:nil];
+        if ([center respondsToSelector:@selector(setNowPlayingInfo:)]) {
+            [center performSelector:@selector(setNowPlayingInfo:) withObject:nil];
+        }
         return;
     }
     NSMutableDictionary *info = [NSMutableDictionary dictionary];
@@ -298,17 +584,19 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
     NSTimeInterval elapsed = [self playerCurrentTime];
     if (isfinite(elapsed) && elapsed >= 0) {
         if (dur > 0 && elapsed > dur) elapsed = dur;
-        [info setObject:@(elapsed) forKey:MPNowPlayingInfoPropertyElapsedPlaybackTime];
+        [info setObject:@(elapsed) forKey:LTNowPlayingElapsedKey];
     }
-    [info setObject:@([self playerIsPlaying] ? 1.0 : 0.0) forKey:MPNowPlayingInfoPropertyPlaybackRate];
+    [info setObject:@([self playerIsPlaying] ? 1.0 : 0.0) forKey:LTNowPlayingRateKey];
     if (self.currentIndex >= 0) {
-        [info setObject:@(self.currentIndex) forKey:MPNowPlayingInfoPropertyPlaybackQueueIndex];
+        [info setObject:@(self.currentIndex) forKey:LTNowPlayingQueueIndexKey];
     }
-    [info setObject:@((NSInteger)self.queue.count) forKey:MPNowPlayingInfoPropertyPlaybackQueueCount];
+    [info setObject:@((NSInteger)self.queue.count) forKey:LTNowPlayingQueueCountKey];
     if (self.nowPlayingArtwork) {
         [info setObject:self.nowPlayingArtwork forKey:MPMediaItemPropertyArtwork];
     }
-    [[MPNowPlayingInfoCenter defaultCenter] setNowPlayingInfo:info];
+    if ([center respondsToSelector:@selector(setNowPlayingInfo:)]) {
+        [center performSelector:@selector(setNowPlayingInfo:) withObject:info];
+    }
 }
 
 #pragma mark - Playback
@@ -476,7 +764,7 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
 
 - (void)loadNowPlayingArtworkForTrack:(LTTrack *)track {
     if (!track.thumbnailURL.length) return;
-    __weak LTPlayerController *weakSelf = self;
+    __unsafe_unretained LTPlayerController *weakSelf = self;
     // Ask for the sharpest available artwork, falling back automatically when
     // YouTube has no maxres thumbnail. The previous code passed the URL through
     // highResThumbnailURL: which left i.ytimg.com untouched, so the lock screen
@@ -502,7 +790,12 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
         // the source and keeps the decoded bitmap to a few MB instead of the
         // ~8MB a full 1280x1280 image would cost the rendering process.
         UIImage *sized = [[LTPlayerController class] downscaledArtwork:image];
-        strongSelf.nowPlayingArtwork = [[MPMediaItemArtwork alloc] initWithImage:sized];
+        Class artCls = NSClassFromString(@"MPMediaItemArtwork");
+        if (artCls && [artCls instancesRespondToSelector:@selector(initWithImage:)]) {
+            strongSelf.nowPlayingArtwork = (MPMediaItemArtwork *)((id (*)(id, SEL, id))objc_msgSend)([artCls alloc], @selector(initWithImage:), sized);
+        } else {
+            strongSelf.nowPlayingArtwork = nil;
+        }
         [strongSelf updateNowPlayingInfo];
     }];
 }
@@ -557,6 +850,14 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
 - (void)loadCurrentTrack {
     LTTrack *track = [self currentTrack];
     if (!track) return;
+    // Cover the whole load - local decode or stream resolution - so iOS cannot
+    // suspend us in the gap before the next item produces audio. playMovie ends
+    // this task as soon as playback actually starts.
+    [self beginTransitionTask];
+    NSTimeInterval now = CFAbsoluteTimeGetCurrent();
+    self.trackStartTime = now;
+    self.lastProgressTime = now;
+    self.lastObservedPosition = 0.0;
     [[LTPlaylistStore sharedStore] recordRecentTrack:track];
     [[LTPlaylistStore sharedStore] recordTrackPlay:track];
     self.statsBaseTime = 0;
@@ -566,7 +867,7 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
     if (track.thumbnailURL.length) {
         [self loadNowPlayingArtworkForTrack:track];
     } else {
-        __weak LTPlayerController *weakSelf = self;
+        __unsafe_unretained LTPlayerController *weakSelf = self;
         [[LTPlaylistStore sharedStore] resolveThumbnailForTrack:track completion:^(NSString *thumbnailURL) {
             if (thumbnailURL.length) {
                 [weakSelf loadNowPlayingArtworkForTrack:track];
@@ -592,9 +893,10 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
 
     self.pendingVideoId = track.videoId;
     self.isLoading = YES;
+    self.userPaused = NO;
     [[NSNotificationCenter defaultCenter] postNotificationName:LTPlayerStateDidChangeNotification object:self];
     LTLog(@"LOAD videoId=%@ title=%@", track.videoId, track.title);
-    __weak LTPlayerController *weakSelf = self;
+    __unsafe_unretained LTPlayerController *weakSelf = self;
     [[LTYouTubeClient sharedClient] streamURLForVideo:track.videoId completion:^(NSString *streamURL, BOOL muxedStream, NSInteger audioBitrateKbps, NSError *error) {
         LTPlayerController *strongSelf = weakSelf;
         if (!strongSelf) return;
@@ -651,7 +953,7 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
                                                object:item];
     self.moviePlayer = [[AVPlayer alloc] initWithPlayerItem:item];
     if ([self.moviePlayer respondsToSelector:@selector(setVolume:)]) {
-        self.moviePlayer.volume = self.volume; // iOS 7+ only
+        if ([self.moviePlayer respondsToSelector:@selector(setVolume:)]) [self.moviePlayer setValue:@(self.volume) forKey:@"volume"];
     }
     [self updateNowPlayingInfo];
     [self playMovie];
@@ -659,6 +961,7 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
 
 - (void)playerItemDidEnd:(NSNotification *)notification {
     LTLog(@"FINISH avplayer item end");
+    [self beginTransitionTask];
     [self nextTrack];
 }
 
@@ -679,7 +982,7 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
                                                object:item];
     self.moviePlayer = [[AVPlayer alloc] initWithPlayerItem:item];
     if ([self.moviePlayer respondsToSelector:@selector(setVolume:)]) {
-        self.moviePlayer.volume = self.volume;
+        if ([self.moviePlayer respondsToSelector:@selector(setVolume:)]) [self.moviePlayer setValue:@(self.volume) forKey:@"volume"];
     }
     self.pendingMuxed = muxed;
     [self updateNowPlayingInfo];
@@ -762,7 +1065,7 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
     if ((NSInteger)self.currentIndex + 2 < (NSInteger)self.queue.count && (NSInteger)self.queue.count >= 15) return;
     LTTrack *current = [self currentTrack];
     if (!current) return;
-    __weak LTPlayerController *weakSelf = self;
+    __unsafe_unretained LTPlayerController *weakSelf = self;
     [[LTYouTubeClient sharedClient] fetchRadioForTrack:current completion:^(NSArray *tracks, NSError *error) {
         LTPlayerController *strongSelf = weakSelf;
         LTLog(@"EXTEND fetch returned %lu tracks", (unsigned long)tracks.count);
@@ -934,12 +1237,20 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
 }
 
 - (void)togglePlayPause {
-    if (![self hasActivePlayer]) return;
-    if ([self playerIsPlaying]) {
-        self.userPaused = YES;
-        [self pausePlayback];
-    } else {
-        [self playMovie];
+    if ([self hasActivePlayer]) {
+        if ([self playerIsPlaying]) {
+            [self pausePlayback];
+        } else {
+            self.userPaused = NO;
+            [self playMovie];
+        }
+        return;
+    }
+    // No player yet (e.g. still resolving/loading stream): honor tap intent so
+    // repeated taps during load don't appear ignored on slow devices/networks.
+    if (self.isLoading || [self currentTrack]) {
+        self.userPaused = !self.userPaused;
+        [[NSNotificationCenter defaultCenter] postNotificationName:LTPlayerStateDidChangeNotification object:self];
     }
 }
 
@@ -965,10 +1276,10 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
 }
 
 - (NSArray *)likedVideoIdsForCurrentStation {
-    if (!self.queueSourceName.length) return @[];
+    if (!self.queueSourceName.length) return [NSArray array];
     NSString *key = [NSString stringWithFormat:@"LTStationLiked_%@", self.queueSourceName];
     NSArray *list = [[NSUserDefaults standardUserDefaults] objectForKey:key];
-    return [list isKindOfClass:[NSArray class]] ? list : @[];
+    return [list isKindOfClass:[NSArray class]] ? list : [NSArray array];
 }
 
 - (void)addLikedVideoIdForCurrentStation:(NSString *)videoId {
@@ -989,6 +1300,7 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
 - (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)player successfully:(BOOL)flag {
     LTLog(@"FINISH success=%d", flag);
     if (flag) {
+        [self beginTransitionTask];
         [self nextTrack];
     } else {
         [[NSNotificationCenter defaultCenter] postNotificationName:LTPlayerStateDidChangeNotification object:self];
@@ -1003,6 +1315,7 @@ NSString *const LTPlayerQueueDidChangeNotification = @"LTPlayerQueueDidChangeNot
 #pragma mark - Errors
 
 - (void)showError:(NSError *)error {
+    [self endTransitionTask];
     dispatch_async(dispatch_get_main_queue(), ^{
         UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"Playback Failed"
                                                         message:[error localizedDescription]

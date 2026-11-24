@@ -18,7 +18,7 @@
                        completion:(LTPlaylistSelectCompletion)completion {
     self = [super init];
     if (self) {
-        _playlists = playlists ?: @[];
+        _playlists = playlists ?: [NSArray array];
         _completion = [completion copy];
         _selectedIdentifiers = [NSMutableSet set];
         for (LTLocalPlaylist *p in _playlists) {
@@ -31,7 +31,7 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     if ([self respondsToSelector:@selector(setEdgesForExtendedLayout:)]) {
-        self.edgesForExtendedLayout = UIRectEdgeNone;
+        [(id)self setValue:[NSNumber numberWithInteger:0] forKey:@"edgesForExtendedLayout"];
     }
     self.title = @"Include Playlists";
     self.view.backgroundColor = [LTTheme background];

@@ -36,14 +36,14 @@ static const NSInteger S6MaxRedirects = 5;
     r.connectTimeout = 15;
     r.readTimeout = 30;
     r.verifyTLS = [S6Settings verifyTLS];
-    __weak S6HTTPRequest *weakRequest = r;
+    __unsafe_unretained S6HTTPRequest *weakRequest = r;
     r.onComplete = ^(NSError *error) {
         S6HTTPRequest *request = weakRequest;
         if (task.isCancelled) return;
         NSInteger status = request.statusCode;
         NSDictionary *responseHeaders = request.responseHeaders;
         if (!error && status >= 300 && status < 400 && status != 304 && hops < S6MaxRedirects) {
-            NSString *location = responseHeaders[@"location"];
+            NSString *location = [responseHeaders objectForKey:@"location"];
             NSURL *next = location.length ? [[NSURL URLWithString:location relativeToURL:url] absoluteURL] : nil;
             if (next.host.length) {
                 BOOL safe = [method isEqualToString:@"GET"] || [method isEqualToString:@"HEAD"];
@@ -55,7 +55,7 @@ static const NSInteger S6MaxRedirects = 5;
                     for (NSString *key in headers) {
                         NSString *lower = [key lowercaseString];
                         if ([lower isEqualToString:@"authorization"] || [lower isEqualToString:@"client-id"]) continue;
-                        trimmed[key] = headers[key];
+                        [trimmed setObject:[headers objectForKey:key] forKey:key];
                     }
                     nextHeaders = trimmed;
                 }
@@ -108,13 +108,13 @@ static const NSInteger S6MaxRedirects = 5;
 {
     NSDictionary *d = S6Dict(json);
     if (!d) {
-        NSDictionary *first = S6Dict([S6Arr(json) firstObject]);
-        return S6Str(first[@"error"]) ?: S6Str(first[@"message"]);
+        NSDictionary *first = S6Dict(([S6Arr(json) count] ? [S6Arr(json) objectAtIndex:0] : nil));
+        return S6Str([first objectForKey:@"error"]) ?: S6Str([first objectForKey:@"message"]);
     }
-    NSString *message = S6Str(d[@"message"]);
-    if (!message.length) message = S6Str(d[@"error_description"]);
-    if (!message.length) message = S6Str(S6Dict([S6Arr(d[@"errors"]) firstObject])[@"message"]);
-    if (!message.length && [d[@"error"] isKindOfClass:[NSString class]]) message = d[@"error"];
+    NSString *message = S6Str([d objectForKey:@"message"]);
+    if (!message.length) message = S6Str([d objectForKey:@"error_description"]);
+    if (!message.length) message = S6Str([S6Dict(([S6Arr([d objectForKey:@"errors"]) count] ? [S6Arr([d objectForKey:@"errors"]) objectAtIndex:0] : nil)) objectForKey:@"message"]);
+    if (!message.length && [[d objectForKey:@"error"] isKindOfClass:[NSString class]]) message = [d objectForKey:@"error"];
     return message.length ? message : nil;
 }
 
@@ -139,17 +139,17 @@ static const NSInteger S6MaxRedirects = 5;
 
 + (S6HTTPTask *)getJSON:(NSString *)url headers:(NSDictionary *)headers completion:(S6JSONCompletion)completion
 {
-    NSMutableDictionary *h = [NSMutableDictionary dictionaryWithDictionary:headers ?: @{}];
-    if (!h[@"Accept"]) h[@"Accept"] = @"application/json";
+    NSMutableDictionary *h = [NSMutableDictionary dictionaryWithDictionary:headers ?: [NSDictionary dictionary]];
+    if (![h objectForKey:@"Accept"]) [h setObject:@"application/json" forKey:@"Accept"];
     return [self request:@"GET" url:url headers:h body:nil retries:1 completion:[self jsonHandler:completion]];
 }
 
 + (S6HTTPTask *)postJSON:(NSString *)url headers:(NSDictionary *)headers object:(id)object retries:(NSInteger)retries
               completion:(S6JSONCompletion)completion
 {
-    NSMutableDictionary *h = [NSMutableDictionary dictionaryWithDictionary:headers ?: @{}];
-    if (!h[@"Accept"]) h[@"Accept"] = @"application/json";
-    if (!h[@"Content-Type"]) h[@"Content-Type"] = @"application/json";
+    NSMutableDictionary *h = [NSMutableDictionary dictionaryWithDictionary:headers ?: [NSDictionary dictionary]];
+    if (![h objectForKey:@"Accept"]) [h setObject:@"application/json" forKey:@"Accept"];
+    if (![h objectForKey:@"Content-Type"]) [h setObject:@"application/json" forKey:@"Content-Type"];
     NSData *body = [S6Utils JSONDataFromObject:object] ?: [NSData data];
     return [self request:@"POST" url:url headers:h body:body retries:retries completion:[self jsonHandler:completion]];
 }
@@ -158,12 +158,12 @@ static const NSInteger S6MaxRedirects = 5;
 {
     NSMutableArray *pairs = [NSMutableArray array];
     for (NSString *key in fields) {
-        [pairs addObject:[NSString stringWithFormat:@"%@=%@", [S6Utils urlEncode:key], [S6Utils urlEncode:[fields[key] description]]]];
+        [pairs addObject:[NSString stringWithFormat:@"%@=%@", [S6Utils urlEncode:key], [S6Utils urlEncode:[[fields objectForKey:key] description]]]];
     }
     NSData *body = [[pairs componentsJoinedByString:@"&"] dataUsingEncoding:NSUTF8StringEncoding];
-    NSMutableDictionary *h = [NSMutableDictionary dictionaryWithDictionary:headers ?: @{}];
-    if (!h[@"Content-Type"]) h[@"Content-Type"] = @"application/x-www-form-urlencoded";
-    if (!h[@"Accept"]) h[@"Accept"] = @"application/json";
+    NSMutableDictionary *h = [NSMutableDictionary dictionaryWithDictionary:headers ?: [NSDictionary dictionary]];
+    if (![h objectForKey:@"Content-Type"]) [h setObject:@"application/x-www-form-urlencoded" forKey:@"Content-Type"];
+    if (![h objectForKey:@"Accept"]) [h setObject:@"application/json" forKey:@"Accept"];
     return [self request:@"POST" url:url headers:h body:body retries:0 completion:[self jsonHandler:completion]];
 }
 

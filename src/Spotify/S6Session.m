@@ -15,7 +15,7 @@ static const NSTimeInterval S6ReadTimeout = 150;      // no Ping for this long: 
 static const NSTimeInterval S6MaxRetryDelay = 60;
 
 @interface S6PendingKey : NSObject
-@property (nonatomic, strong) dispatch_semaphore_t done;
+@property (nonatomic, assign) dispatch_semaphore_t done;
 @property (nonatomic, strong) NSData *key;
 @property (nonatomic, strong) NSError *error;
 @end
@@ -23,7 +23,7 @@ static const NSTimeInterval S6MaxRetryDelay = 60;
 @end
 
 @interface S6PendingMercury : NSObject
-@property (nonatomic, strong) dispatch_semaphore_t done;
+@property (nonatomic, assign) dispatch_semaphore_t done;
 @property (nonatomic, strong) NSMutableArray *parts;
 @property (nonatomic, strong) NSData *partial;
 @property (nonatomic) NSInteger status;
@@ -81,7 +81,7 @@ static const NSTimeInterval S6MaxRetryDelay = 60;
     return self;
 }
 
-- (BOOL)premium { return [[self.attributes[@"type"] description] isEqualToString:@"premium"]; }
+- (BOOL)premium { return [[[self.attributes objectForKey:@"type"] description] isEqualToString:@"premium"]; }
 
 - (void)setStateAndNotify:(S6SessionState)state error:(NSError *)error
 {
@@ -191,15 +191,15 @@ static const NSTimeInterval S6MaxRetryDelay = 60;
     r.onComplete = ^(NSError *e) { failure = e; };
     [r runSynchronously];
     NSDictionary *json = failure ? nil : S6Dict([S6Utils JSONObjectFromData:r.responseBody]);
-    NSArray *aps = S6Arr(json[@"accesspoint"]);
-    NSArray *spclients = S6Arr(json[@"spclient"]);
+    NSArray *aps = S6Arr([json objectForKey:@"accesspoint"]);
+    NSArray *spclients = S6Arr([json objectForKey:@"spclient"]);
     _accessPoints = aps.count ? aps : @[ @"ap.spotify.com:443", @"ap.spotify.com:80" ];
     _apIndex = 0;
-    NSString *sp = S6Str(spclients.firstObject);
+    NSString *sp = S6Str([spclients count] ? [spclients objectAtIndex:0] : nil);
     self.spclientHost = sp.length ? sp : @"spclient.wg.spotify.com:443";
-    NSString *dealer = S6Str(S6Arr(json[@"dealer"]).firstObject);
+    NSArray *_dealers = S6Arr([json objectForKey:@"dealer"]); NSString *dealer = S6Str([_dealers count] ? [_dealers objectAtIndex:0] : nil);
     self.dealerHost = dealer.length ? dealer : @"dealer.spotify.com:443";
-    S6Log(@"apresolve: %lu access points (%@ first), spclient %@%@", (unsigned long)_accessPoints.count, _accessPoints.firstObject,
+    S6Log(@"apresolve: %lu access points (%@ first), spclient %@%@", (unsigned long)_accessPoints.count, ([_accessPoints count] ? [_accessPoints objectAtIndex:0] : nil),
           self.spclientHost, failure ? [NSString stringWithFormat:@" (fallback: %@)", failure.localizedDescription] : @"");
 }
 
@@ -233,7 +233,7 @@ static const NSTimeInterval S6MaxRetryDelay = 60;
     NSError *lastError = nil;
     NSUInteger tries = MIN((NSUInteger)4, _accessPoints.count);
     for (NSUInteger attempt = 0; attempt < tries; attempt++) {
-        NSString *hostPort = S6Str(_accessPoints[(_apIndex + attempt) % _accessPoints.count]) ?: @"";
+        NSString *hostPort = S6Str([_accessPoints objectAtIndex:((_apIndex + attempt) % _accessPoints.count)]) ?: @"";
         NSRange colon = [hostPort rangeOfString:@":" options:NSBackwardsSearch];
         NSString *host = colon.location == NSNotFound ? hostPort : [hostPort substringToIndex:colon.location];
         int port = colon.location == NSNotFound ? 443 : [[hostPort substringFromIndex:colon.location + 1] intValue];
@@ -320,8 +320,8 @@ static const NSTimeInterval S6MaxRetryDelay = 60;
 - (void)readLoop:(NSArray *)args
 {
     @autoreleasepool {
-        NSUInteger generation = [args[0] unsignedIntegerValue];
-        S6AccessPoint *ap = args[1];
+        NSUInteger generation = [[args objectAtIndex:0] unsignedIntegerValue];
+        S6AccessPoint *ap = [args objectAtIndex:1];
         NSError *error = nil;
         while (YES) {
             @autoreleasepool {
@@ -351,7 +351,7 @@ static const NSTimeInterval S6MaxRetryDelay = 60;
 {
     switch (cmd) {
         case S6PacketPing: {
-            __weak S6Session *weakSelf = self;
+            __unsafe_unretained S6Session *weakSelf = self;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(S6PongDelay * NSEC_PER_SEC)), _queue, ^{
                 S6Session *me = weakSelf;
                 S6AccessPoint *ap;
@@ -393,10 +393,10 @@ static const NSTimeInterval S6MaxRetryDelay = 60;
     for (NSTextCheckingResult *m in [element matchesInString:xml options:0 range:NSMakeRange(0, xml.length)]) {
         NSString *value = [[[xml substringWithRange:[m rangeAtIndex:2]] stringByReplacingOccurrencesOfString:@"&amp;" withString:@"&"]
                            stringByReplacingOccurrencesOfString:@"&lt;" withString:@"<"];
-        attributes[[xml substringWithRange:[m rangeAtIndex:1]]] = value;
+        [attributes setObject:value forKey:[xml substringWithRange:[m rangeAtIndex:1]]];
     }
     self.attributes = attributes;
-    S6Log(@"product: %@, catalogue %@", attributes[@"type"], attributes[@"catalogue"]);
+    S6Log(@"product: %@, catalogue %@", [attributes objectForKey:@"type"], [attributes objectForKey:@"catalogue"]);
     S6Main(^{ [[NSNotificationCenter defaultCenter] postNotificationName:S6SessionStateDidChangeNotification object:self]; });
 }
 
@@ -434,7 +434,7 @@ static const NSTimeInterval S6MaxRetryDelay = 60;
         S6AccessPoint *ap;
         @synchronized (self) {
             seq = _keySeq++;
-            _pendingKeys[@(seq)] = pending;
+            [_pendingKeys setObject:pending forKey:@(seq)];
             ap = _ap;
         }
         NSMutableData *request = [NSMutableData dataWithData:fileId];
@@ -464,7 +464,7 @@ static const NSTimeInterval S6MaxRetryDelay = 60;
     const uint8_t *p = payload.bytes;
     uint32_t seq = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
     S6PendingKey *pending;
-    @synchronized (self) { pending = _pendingKeys[@(seq)]; }
+    @synchronized (self) { pending = [_pendingKeys objectForKey:@(seq)]; }
     if (!pending) return;
     if (cmd == S6PacketAesKey && payload.length >= 20) {
         pending.key = [payload subdataWithRange:NSMakeRange(4, 16)];
@@ -496,7 +496,7 @@ static NSData *S6U16(NSUInteger v)
     uint8_t seqBytes[8];
     for (int i = 0; i < 8; i++) seqBytes[i] = (uint8_t)(n >> (56 - 8 * i));
     NSData *seq = [NSData dataWithBytes:seqBytes length:8];
-    @synchronized (self) { _pendingMercury[seq] = pending; }
+    @synchronized (self) { [_pendingMercury setObject:pending forKey:seq]; }
 
     S6ProtoWriter *header = [S6ProtoWriter writer];
     [header string:uri field:1];
@@ -537,7 +537,7 @@ static NSData *S6U16(NSUInteger v)
     NSUInteger count = ((NSUInteger)p[off] << 8) | p[off + 1];
     off += 2;
     S6PendingMercury *pending;
-    @synchronized (self) { pending = _pendingMercury[seq]; }
+    @synchronized (self) { pending = [_pendingMercury objectForKey:seq]; }
     if (!pending) return;   // (events of subscriptions: not used)
     for (NSUInteger i = 0; i < count; i++) {
         if (off + 2 > len) return;
@@ -556,9 +556,9 @@ static NSData *S6U16(NSUInteger v)
         else [pending.parts addObject:part];
     }
     if (flags != 1) return;
-    NSData *header = pending.parts.count ? pending.parts[0] : nil;
+    NSData *header = pending.parts.count ? [pending.parts objectAtIndex:0] : nil;
     pending.status = (NSInteger)S6ProtoZigzag(S6ProtoVarint(header, 4, 0));
-    pending.result = pending.parts.count > 1 ? [pending.parts subarrayWithRange:NSMakeRange(1, pending.parts.count - 1)] : @[];
+    pending.result = pending.parts.count > 1 ? [pending.parts subarrayWithRange:NSMakeRange(1, pending.parts.count - 1)] : [NSArray array];
     if (pending.status >= 400) pending.error = S6MakeError(pending.status, [NSString stringWithFormat:L(@"Spotify answered with error %ld."), (long)pending.status]);
     dispatch_semaphore_signal(pending.done);
 }
@@ -574,7 +574,7 @@ static NSData *S6U16(NSUInteger v)
             if (!self->_accessPoints.count) [self resolveAccessPoints];
             aps = self->_accessPoints;
         });
-        NSString *hostPort = S6Str(aps.firstObject) ?: @"ap.spotify.com:443";
+        NSString *hostPort = S6Str([aps count] ? [aps objectAtIndex:0] : nil) ?: @"ap.spotify.com:443";
         NSRange colon = [hostPort rangeOfString:@":" options:NSBackwardsSearch];
         NSString *host = colon.location == NSNotFound ? hostPort : [hostPort substringToIndex:colon.location];
         int port = colon.location == NSNotFound ? 443 : [[hostPort substringFromIndex:colon.location + 1] intValue];
@@ -612,7 +612,7 @@ static NSData *S6U16(NSUInteger v)
 - (NSString *)debugState
 {
     return [NSString stringWithFormat:@"%@ as %@, %@, country %@, ap %@, spclient %@%@", [self stateName:self.state], self.username ?: @"-",
-            self.attributes[@"type"] ?: @"?", self.country ?: @"?", _ap.host ?: @"-", self.spclientHost ?: @"-",
+            [self.attributes objectForKey:@"type"] ?: @"?", self.country ?: @"?", _ap.host ?: @"-", self.spclientHost ?: @"-",
             self.lastError ? [NSString stringWithFormat:@", last error: %@", self.lastError.localizedDescription] : @""];
 }
 

@@ -17,7 +17,7 @@
 - (instancetype)init
 {
     if ((self = [super initWithStyle:UITableViewStylePlain])) {
-        _shelves = @[];
+        _shelves = [NSArray array];
         self.title = L(@"Home");
     }
     return self;
@@ -76,7 +76,7 @@
     self.greeting.text = [self greetingText];
     if ([S6Session shared].state == S6SessionStateLoggedOut) { [self finishLoadingWithError:nil empty:YES emptyMessage:L(@"Nothing here yet.")]; return; }
     [self startLoading];
-    __weak S6HomeViewController *weakSelf = self;
+    __unsafe_unretained S6HomeViewController *weakSelf = self;
     [S6Catalog home:^(NSString *greeting, NSArray *sections, NSError *error) {
         S6HomeViewController *me = weakSelf;
         if (greeting.length) me.greeting.text = greeting;
@@ -106,7 +106,7 @@
 
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section
 {
-    return S6SectionHeader(self.shelves[(NSUInteger)section][@"title"], tableView.bounds.size.width);
+    return S6SectionHeader(self.shelves[[(NSUInteger)section] objectForKey:@"title"], tableView.bounds.size.width);
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section { return 26; }
@@ -114,7 +114,7 @@
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
 {
     S6ShelfCell *cell = [tableView dequeueReusableCellWithIdentifier:@"shelf" forIndexPath:indexPath];
-    [cell showItems:self.shelves[(NSUInteger)indexPath.section][@"cards"] cardWidth:[self cardWidth]];
+    [cell showItems:self.shelves[[(NSUInteger)indexPath.section] objectForKey:@"cards"] cardWidth:[self cardWidth]];
     cell.onSelect = ^(id item) { [S6Router openItem:item]; };
     return cell;
 }

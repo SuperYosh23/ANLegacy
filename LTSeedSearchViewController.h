@@ -8,7 +8,7 @@
 
 @interface LTSeedSearchViewController : UIViewController
 
-@property (nonatomic, weak) id<LTSeedSearchViewControllerDelegate> delegate;
+@property (nonatomic, unsafe_unretained) id<LTSeedSearchViewControllerDelegate> delegate;
 
 - (id)initWithSeedType:(NSString *)seedType; // "track", "artist", or "album"
 

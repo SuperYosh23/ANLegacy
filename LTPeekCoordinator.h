@@ -18,7 +18,11 @@ typedef void (^LTPeekCommitBlock)(UIViewController *peekViewController);
 //
 // -registerPreview is still guarded because the app supports iOS 6, where the
 // selector does not exist.
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 90000
 @interface LTPeekCoordinator : NSObject <UIViewControllerPreviewingDelegate>
+#else
+@interface LTPeekCoordinator : NSObject
+#endif
 
 - (instancetype)initWithOwner:(UIViewController *)owner
                     sourceView:(UIView *)sourceView

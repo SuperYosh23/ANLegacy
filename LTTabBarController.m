@@ -3,6 +3,7 @@
 #import "LTCardNavBar.h"
 #import "LTAppTabBar.h"
 #import "LTTransitionSettings.h"
+#import "LTPlayerController.h"
 #import "LTLog.h"
 #import <QuartzCore/QuartzCore.h>
 #import <CoreFoundation/CoreFoundation.h>
@@ -41,6 +42,24 @@
     [self lt_applyModernChrome];
 }
 
+// Remote-control events start at the first responder and travel up the chain.
+// The app delegate is not reliably in that chain on iOS 4, but this controller
+// is the window's root on iPhone/iPod touch, so it is. Becoming first responder
+// here makes the lock screen and wired earbuds work without opening the app.
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [[UIApplication sharedApplication] beginReceivingRemoteControlEvents];
+    [self becomeFirstResponder];
+}
+
+- (BOOL)canBecomeFirstResponder {
+    return YES;
+}
+
+- (void)remoteControlReceivedWithEvent:(UIEvent *)event {
+    [[LTPlayerController sharedController] handleRemoteControlEvent:event];
+}
+
 // Puts the Material 3 navigation and tab bars in place.
 //
 // The navigation bar is swapped the same way the tab bar is - by replacing the
@@ -50,9 +69,19 @@
 - (void)lt_applyModernChrome {
     if (![LTTheme isModern]) return;
 
+    // On iOS 9+ the navigation controller is created with a standard bar
+    // (initWithNavigationBarClass: is unreliable there). Swapping the bar by
+    // KVC after the controller has built its view does not change the bar that
+    // is actually on screen, so paint the existing bar directly instead.
+    BOOL styleStandardBar = [[[UIDevice currentDevice] systemVersion] floatValue] >= 9.0f;
+
     for (UIViewController *controller in self.viewControllers) {
         if (![controller isKindOfClass:[UINavigationController class]]) continue;
         UINavigationController *nav = (UINavigationController *)controller;
+        if (styleStandardBar) {
+            [LTCardNavBar applyModernStyleToNavigationBar:nav.navigationBar];
+            continue;
+        }
         if ([nav.navigationBar isKindOfClass:[LTCardNavBar class]]) continue;
         [nav setValue:[[LTCardNavBar alloc] init] forKey:@"navigationBar"];
     }
@@ -66,12 +95,12 @@
     return YES;
 }
 
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+- (NSUInteger)supportedInterfaceOrientations {
     NSInteger playerIndex = (NSInteger)(self.viewControllers.count - 1);
     if ((NSInteger)self.selectedIndex == playerIndex) {
-        return UIInterfaceOrientationMaskAll;
+        return (NSUInteger)UIInterfaceOrientationMaskAll;
     }
-    return UIInterfaceOrientationMaskPortrait;
+    return (NSUInteger)UIInterfaceOrientationMaskPortrait;
 }
 
 // On the iPad the split container parks the tab bar away in landscape. Even so,
@@ -205,7 +234,7 @@ static BOOL LTPhoneDockKeepsTabBarVisible(void) {
     [self updateForcedHiddenState];
     [self assertForcedHiddenTabBarLayout];
     [self removeStaleTabBarSnapshot];
-    __weak LTTabBarController *weakSelf = self;
+    __unsafe_unretained LTTabBarController *weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
         [weakSelf removeStaleTabBarSnapshot];
     });
@@ -226,7 +255,7 @@ static BOOL LTPhoneDockKeepsTabBarVisible(void) {
               self.tabBarForcedHidden, (long)self.selectedIndex, (int)(bw > bh));
         if (self.tabBarForcedHidden) {
             [self logDockHierarchy];
-            __weak LTTabBarController *weakSelf = self;
+            __unsafe_unretained LTTabBarController *weakSelf = self;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
                 [weakSelf logSettledDockState];
@@ -308,7 +337,17 @@ static BOOL LTPhoneDockKeepsTabBarVisible(void) {
     SEL hierarchySel = @selector(drawViewHierarchyInRect:afterScreenUpdates:);
     BOOL gpuBacked = [view respondsToSelector:hierarchySel];
     if (gpuBacked) {
-        [view drawViewHierarchyInRect:rect afterScreenUpdates:NO];
+        NSMethodSignature *sig = [view methodSignatureForSelector:@selector(drawViewHierarchyInRect:afterScreenUpdates:)];
+        if (sig) {
+            NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+            [inv setSelector:@selector(drawViewHierarchyInRect:afterScreenUpdates:)];
+            [inv setTarget:view];
+            CGRect r = rect;
+            BOOL after = NO;
+            [inv setArgument:&r atIndex:2];
+            [inv setArgument:&after atIndex:3];
+            [inv invoke];
+        }
         // If the GPU path failed (returns nil), fall back to the CPU path.
         UIImage *gpuImage = UIGraphicsGetImageFromCurrentImageContext();
         if (gpuImage) {
@@ -393,7 +432,15 @@ static BOOL LTPhoneDockKeepsTabBarVisible(void) {
 
     UIGraphicsBeginImageContextWithOptions(view.bounds.size, YES, 0.0f);
     if ([view respondsToSelector:@selector(drawViewHierarchyInRect:afterScreenUpdates:)]) {
-        [view drawViewHierarchyInRect:view.bounds afterScreenUpdates:NO];
+        NSMethodSignature *sig = [view methodSignatureForSelector:@selector(drawViewHierarchyInRect:afterScreenUpdates:)];
+        NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+        [inv setSelector:@selector(drawViewHierarchyInRect:afterScreenUpdates:)];
+        [inv setTarget:view];
+        CGRect rect = view.bounds;
+        BOOL after = NO;
+        [inv setArgument:&rect atIndex:2];
+        [inv setArgument:&after atIndex:3];
+        [inv invoke];
     } else {
         // iOS 6 and earlier: the layer can still be rendered into the context.
         [view.layer renderInContext:UIGraphicsGetCurrentContext()];
@@ -424,8 +471,8 @@ static BOOL LTPhoneDockKeepsTabBarVisible(void) {
     // The crossfade follows the transition speed setting, like every other
     // transition in the app. The base is a tenth of a second; the setting
     // scales it, so the fastest it goes is a twentieth.
-    CGFloat duration = [LTTransitionSettings durationFor:0.1f];
-    [UIView animateWithDuration:duration
+    CGFloat duration = 0.1f;
+    [LTTransitionSettings animateWithDuration:duration
                           delay:0.0f
                         options:UIViewAnimationOptionCurveEaseOut
                      animations:^{

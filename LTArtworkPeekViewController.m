@@ -1,4 +1,5 @@
 #import "LTArtworkPeekViewController.h"
+#import <QuartzCore/QuartzCore.h>
 #import "LTModel.h"
 #import "LTYouTubeClient.h"
 #import "LTTheme.h"
@@ -76,7 +77,7 @@ static const CGFloat kLTArtworkTop = 20.0f;
     if (!self.track.thumbnailURL.length) return;
     NSString *artURL = [[LTYouTubeClient sharedClient] highResThumbnailURL:self.track.thumbnailURL];
     if (!artURL.length) return;
-    __weak LTArtworkPeekViewController *weakSelf = self;
+    __unsafe_unretained LTArtworkPeekViewController *weakSelf = self;
     [[LTYouTubeClient sharedClient] loadImageWithURL:artURL completion:^(UIImage *image) {
         if (image) weakSelf.artworkView.image = image;
     }];

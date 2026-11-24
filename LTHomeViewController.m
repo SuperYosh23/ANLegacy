@@ -1,10 +1,10 @@
 #import "LTHomeViewController.h"
+#import "LTTraitCompat.h"
 #import "LTCardControls.h"
 #import "LTPeekCoordinator.h"
 #import "LTPlaylistPeekViewController.h"
 #import "LTPlaylistStore.h"
 #import "LTLog.h"
-#import "LTLastFmScrobbler.h"
 #import "LTYouTubeClient.h"
 #import "LTPlayerController.h"
 #import "LTTabBarController.h"
@@ -131,9 +131,11 @@ const CGFloat kHomeTileArtRatio = 104.0f / 116.0f;
         [imageButton addSubview:artwork];
         if (track.thumbnailURL.length) {
             NSString *artURL = [[LTYouTubeClient sharedClient] highResThumbnailURL:track.thumbnailURL];
-            __weak UIImageView *weakArtwork = artwork;
+            // Retain the view until the image arrives; the strip is rebuilt
+            // when the section reloads, so an unsafe-unretained view can be
+            // gone by the time the completion runs.
             [[LTYouTubeClient sharedClient] loadImageWithURL:artURL completion:^(UIImage *image) {
-                if (image) weakArtwork.image = image;
+                if (image) artwork.image = image;
             }];
         }
 
@@ -183,7 +185,7 @@ const CGFloat kHomeTileArtRatio = 104.0f / 116.0f;
 - (void)viewDidLoad {
     [super viewDidLoad];
     if ([self respondsToSelector:@selector(setEdgesForExtendedLayout:)]) {
-        self.edgesForExtendedLayout = UIRectEdgeNone;
+        [(id)self setValue:[NSNumber numberWithInteger:0] forKey:@"edgesForExtendedLayout"];
     }
     self.title = @"Home";
     self.view.backgroundColor = [LTTheme background];
@@ -211,7 +213,7 @@ const CGFloat kHomeTileArtRatio = 104.0f / 116.0f;
     [self.view addSubview:self.emptyLabel];
 
     // 3D Touch peek on playlist rows; a no-op below iOS 9.
-    __weak LTHomeViewController *peekSelf = self;
+    __unsafe_unretained LTHomeViewController *peekSelf = self;
     self.peekCoordinator = [[LTPeekCoordinator alloc] initWithOwner:self
                                                       sourceView:self.tableView
                                                    peekProvider:^UIViewController *(CGPoint point) {
@@ -232,20 +234,21 @@ const CGFloat kHomeTileArtRatio = 104.0f / 116.0f;
     // The banner takes the theme's accent colour, so the modern themes get the
     // amber rather than the fixed blue the native theme has always used.
     UIColor *bannerColour = [LTTheme isModern]
-        ? [LTTheme accent]
+        ? ([LTTheme accent] ?: [UIColor colorWithRed:0.72f green:0.28f blue:0.37f alpha:1.0f])
         : [UIColor colorWithRed:0.0f green:0.42f blue:0.85f alpha:1.0f];
+    UIColor *topCol = [LTTheme shade:bannerColour by:0.55f] ?: bannerColour;
+    UIColor *botCol = [LTTheme shade:bannerColour by:1.0f] ?: bannerColour;
     CAGradientLayer *gradient = [CAGradientLayer layer];
     gradient.frame = banner.bounds;
-    gradient.colors = @[
-        (id)[[LTTheme shade:bannerColour by:0.55f] CGColor],
-        (id)[[LTTheme shade:bannerColour by:1.0f] CGColor],
-    ];
+    CGColorRef topCG = topCol.CGColor ?: [UIColor blueColor].CGColor;
+    CGColorRef botCG = botCol.CGColor ?: [UIColor blueColor].CGColor;
+    gradient.colors = @[(__bridge id)topCG, (__bridge id)botCG];
     [banner.layer insertSublayer:gradient atIndex:0];
 
     UILabel *titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 20, width - 32, 30)];
     titleLabel.text = @"Welcome back.";
     titleLabel.font = [UIFont boldSystemFontOfSize:24];
-    titleLabel.textColor = [UIColor whiteColor];
+    if ([UIColor respondsToSelector:@selector(whiteColor)]) titleLabel.textColor = [UIColor whiteColor];
     titleLabel.backgroundColor = [UIColor clearColor];
     self.bannerTitleLabel = titleLabel;
     [banner addSubview:titleLabel];
@@ -286,7 +289,7 @@ const CGFloat kHomeTileArtRatio = 104.0f / 116.0f;
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
-- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+- (void)traitCollectionDidChange:(id)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     self.view.backgroundColor = [LTTheme background];
     self.tableView.backgroundColor = [LTTheme background];
@@ -361,7 +364,7 @@ const CGFloat kHomeTileArtRatio = 104.0f / 116.0f;
         if (!cell) {
             cell = [[LTHomeRecentsCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:StripCellId];
         }
-        __weak LTHomeViewController *weakSelf = self;
+        __unsafe_unretained LTHomeViewController *weakSelf = self;
         cell.onTrackTapped = ^(LTTrack *track) {
             LTHomeViewController *strongSelf = weakSelf;
             if (!strongSelf) return;
@@ -403,7 +406,7 @@ const CGFloat kHomeTileArtRatio = 104.0f / 116.0f;
     LTLocalPlaylist *playlist = [self.playlists objectAtIndex:(NSUInteger)indexPath.row];
     // Confirm first: the row stays put until the prompt is answered, so the
     // table never shows a playlist that is still there.
-    __weak LTHomeViewController *weakSelf = self;
+    __unsafe_unretained LTHomeViewController *weakSelf = self;
     [LTPlaylistStore confirmDeletePlaylist:playlist presenting:self completion:^(BOOL deleted) {
         if (deleted) [weakSelf.tableView reloadData];
     }];

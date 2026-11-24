@@ -1,4 +1,5 @@
 #import "LTHapticStrengthViewController.h"
+#import "LTTraitCompat.h"
 #import "LTHaptics.h"
 #import "LTTheme.h"
 #import "LTThemedTableView.h"
@@ -12,7 +13,7 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     if ([self respondsToSelector:@selector(setEdgesForExtendedLayout:)]) {
-        self.edgesForExtendedLayout = UIRectEdgeNone;
+        [(id)self setValue:[NSNumber numberWithInteger:0] forKey:@"edgesForExtendedLayout"];
     }
     self.title = @"Haptic Strength";
     self.view.backgroundColor = [LTTheme groupedBackground];
@@ -30,7 +31,7 @@
     [self.tableView reloadData];
 }
 
-- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+- (void)traitCollectionDidChange:(id)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     self.view.backgroundColor = [LTTheme groupedBackground];
     [self.tableView reloadData];

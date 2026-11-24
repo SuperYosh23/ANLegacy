@@ -4,7 +4,7 @@
 NSString *S6URIType(NSString *uri)
 {
     NSArray *parts = [uri componentsSeparatedByString:@":"];
-    return parts.count >= 3 ? parts[parts.count - 2] : nil;
+    return parts.count >= 3 ? [parts objectAtIndex:(parts.count - 2)] : nil;
 }
 
 NSString *S6URIId(NSString *uri)
@@ -31,7 +31,7 @@ NSString *S6PlainText(NSString *html)
     NSMutableString *s = [[tags stringByReplacingMatchesInString:html options:0 range:NSMakeRange(0, html.length) withTemplate:@""] mutableCopy];
     NSDictionary *entities = @{ @"&quot;": @"\"", @"&#x27;": @"'", @"&#39;": @"'", @"&apos;": @"'", @"&lt;": @"<", @"&gt;": @">",
                                 @"&nbsp;": @" ", @"&#x2F;": @"/" };
-    for (NSString *e in entities) [s replaceOccurrencesOfString:e withString:entities[e] options:0 range:NSMakeRange(0, s.length)];
+    for (NSString *e in entities) [s replaceOccurrencesOfString:e withString:[entities objectForKey:e] options:0 range:NSMakeRange(0, s.length)];
     [s replaceOccurrencesOfString:@"&amp;" withString:@"&" options:0 range:NSMakeRange(0, s.length)];
     return s;
 }
@@ -42,29 +42,29 @@ NSString *S6PlainText(NSString *html)
 static NSString *S6GQLDate(id date)
 {
     NSDictionary *d = S6Dict(date);
-    NSString *iso = S6Str(d[@"isoString"]);
+    NSString *iso = S6Str([d objectForKey:@"isoString"]);
     if (iso.length >= 10) return [iso substringToIndex:10];
     if (iso.length >= 4) return iso;
-    NSInteger y = S6Int(d[@"year"]);
+    NSInteger y = S6Int([d objectForKey:@"year"]);
     if (!y) return nil;
-    NSInteger m = S6Int(d[@"month"]), day = S6Int(d[@"day"]);
+    NSInteger m = S6Int([d objectForKey:@"month"]), day = S6Int([d objectForKey:@"day"]);
     if (m && day) return [NSString stringWithFormat:@"%04ld-%02ld-%02ld", (long)y, (long)m, (long)day];
     return [NSString stringWithFormat:@"%04ld", (long)y];
 }
 
 static NSInteger S6GQLDuration(NSDictionary *d)
 {
-    NSDictionary *duration = S6Dict(d[@"duration"]) ?: S6Dict(d[@"trackDuration"]);
-    return S6Int(duration[@"totalMilliseconds"]);
+    NSDictionary *duration = S6Dict([d objectForKey:@"duration"]) ?: S6Dict([d objectForKey:@"trackDuration"]);
+    return S6Int([duration objectForKey:@"totalMilliseconds"]);
 }
 
 static BOOL S6GQLPlayable(NSDictionary *d)
 {
-    NSDictionary *p = S6Dict(d[@"playability"]);
-    return p[@"playable"] ? S6Bool(p[@"playable"]) : YES;
+    NSDictionary *p = S6Dict([d objectForKey:@"playability"]);
+    return [p objectForKey:@"playable"] ? S6Bool([p objectForKey:@"playable"]) : YES;
 }
 
-static NSString *S6GQLURI(NSDictionary *d) { return S6Str(d[@"uri"]) ?: S6Str(d[@"_uri"]); }
+static NSString *S6GQLURI(NSDictionary *d) { return S6Str([d objectForKey:@"uri"]) ?: S6Str([d objectForKey:@"_uri"]); }
 
 #pragma mark - Images
 
@@ -77,9 +77,9 @@ static NSString *S6GQLURI(NSDictionary *d) { return S6Str(d[@"uri"]) ?: S6Str(d[
     NSInteger bestWidth = NSIntegerMax, biggestWidth = -1;
     for (id item in list) {
         NSDictionary *d = S6Dict(item);
-        NSString *url = S6Str(d[@"url"]);
+        NSString *url = S6Str([d objectForKey:@"url"]);
         if (!url.length) continue;
-        NSInteger w = S6Int(d[@"width"]);
+        NSInteger w = S6Int([d objectForKey:@"width"]);
         if (w == 0) w = 640;   // (some images say nothing about their size)
         if (w >= pixels && w < bestWidth) { best = url; bestWidth = w; }
         if (w > biggestWidth) { biggest = url; biggestWidth = w; }
@@ -98,12 +98,12 @@ static NSString *S6GQLURI(NSDictionary *d) { return S6Str(d[@"uri"]) ?: S6Str(d[
     NSDictionary *j = S6Dict(json);
     if (!j) return nil;
     S6Artist *a = [[S6Artist alloc] init];
-    a.artistId = S6Str(j[@"id"]);
-    a.uri = S6Str(j[@"uri"]) ?: (a.artistId ? [@"spotify:artist:" stringByAppendingString:a.artistId] : nil);
-    a.name = S6Str(j[@"name"]) ?: @"";
-    a.images = S6Arr(j[@"images"]);
-    a.followers = S6Int(S6Dict(j[@"followers"])[@"total"]);
-    a.genres = S6Arr(j[@"genres"]);
+    a.artistId = S6Str([j objectForKey:@"id"]);
+    a.uri = S6Str([j objectForKey:@"uri"]) ?: (a.artistId ? [@"spotify:artist:" stringByAppendingString:a.artistId] : nil);
+    a.name = S6Str([j objectForKey:@"name"]) ?: @"";
+    a.images = S6Arr([j objectForKey:@"images"]);
+    a.followers = S6Int([S6Dict([j objectForKey:@"followers"]) objectForKey:@"total"]);
+    a.genres = S6Arr([j objectForKey:@"genres"]);
     return a;
 }
 
@@ -114,13 +114,13 @@ static NSString *S6GQLURI(NSDictionary *d) { return S6Str(d[@"uri"]) ?: S6Str(d[
     if (!uri.length) return nil;
     S6Artist *a = [[S6Artist alloc] init];
     a.uri = uri;
-    a.artistId = S6Str(d[@"id"]) ?: S6URIId(uri);
-    a.name = S6Str(S6Dict(d[@"profile"])[@"name"]) ?: S6Str(d[@"name"]) ?: @"";
-    a.images = S6Arr(S6Dict(S6Dict(d[@"visuals"])[@"avatarImage"])[@"sources"]);
-    NSDictionary *stats = S6Dict(d[@"stats"]);
-    a.followers = S6Int(stats[@"followers"]);
-    a.monthlyListeners = S6Int(stats[@"monthlyListeners"]);
-    a.saved = S6Bool(d[@"saved"]);
+    a.artistId = S6Str([d objectForKey:@"id"]) ?: S6URIId(uri);
+    a.name = S6Str([S6Dict([d objectForKey:@"profile"]) objectForKey:@"name"]) ?: S6Str([d objectForKey:@"name"]) ?: @"";
+    a.images = S6Arr([S6Dict([S6Dict([d objectForKey:@"visuals"]) objectForKey:@"avatarImage"]) objectForKey:@"sources"]);
+    NSDictionary *stats = S6Dict([d objectForKey:@"stats"]);
+    a.followers = S6Int([stats objectForKey:@"followers"]);
+    a.monthlyListeners = S6Int([stats objectForKey:@"monthlyListeners"]);
+    a.saved = S6Bool([d objectForKey:@"saved"]);
     return a;
 }
 
@@ -141,7 +141,7 @@ static NSArray *S6ArtistsFrom(id list)
 static NSArray *S6GQLArtists(id artists)
 {
     NSMutableArray *out = [NSMutableArray array];
-    for (id item in S6Arr(S6Dict(artists)[@"items"])) {
+    for (id item in S6Arr([S6Dict(artists) objectForKey:@"items"])) {
         S6Artist *a = [S6Artist artistFromGraphQL:item];
         if (a) [out addObject:a];
     }
@@ -164,19 +164,19 @@ static NSString *S6Names(NSArray *artists)
     NSDictionary *j = S6Dict(json);
     if (!j) return nil;
     S6Album *a = [[S6Album alloc] init];
-    a.albumId = S6Str(j[@"id"]);
-    a.uri = S6Str(j[@"uri"]) ?: (a.albumId ? [@"spotify:album:" stringByAppendingString:a.albumId] : nil);
-    a.name = S6Str(j[@"name"]) ?: @"";
-    a.artists = S6ArtistsFrom(j[@"artists"]);
-    a.images = S6Arr(j[@"images"]);
-    a.albumType = S6Str(j[@"album_type"]) ?: S6Str(j[@"type"]);
-    a.releaseDate = S6Str(j[@"release_date"]);
-    a.totalTracks = S6Int(j[@"total_tracks"]);
-    a.label = S6Str(j[@"label"]);
-    NSDictionary *tracks = S6Dict(j[@"tracks"]);
+    a.albumId = S6Str([j objectForKey:@"id"]);
+    a.uri = S6Str([j objectForKey:@"uri"]) ?: (a.albumId ? [@"spotify:album:" stringByAppendingString:a.albumId] : nil);
+    a.name = S6Str([j objectForKey:@"name"]) ?: @"";
+    a.artists = S6ArtistsFrom([j objectForKey:@"artists"]);
+    a.images = S6Arr([j objectForKey:@"images"]);
+    a.albumType = S6Str([j objectForKey:@"album_type"]) ?: S6Str([j objectForKey:@"type"]);
+    a.releaseDate = S6Str([j objectForKey:@"release_date"]);
+    a.totalTracks = S6Int([j objectForKey:@"total_tracks"]);
+    a.label = S6Str([j objectForKey:@"label"]);
+    NSDictionary *tracks = S6Dict([j objectForKey:@"tracks"]);
     if (tracks) {
         NSMutableArray *list = [NSMutableArray array];
-        for (id t in S6Arr(tracks[@"items"])) {
+        for (id t in S6Arr([tracks objectForKey:@"items"])) {
             S6Track *track = [S6Track trackFromJSON:t album:a];
             if (track) [list addObject:track];
         }
@@ -192,15 +192,15 @@ static NSString *S6Names(NSArray *artists)
     if (!uri.length) return nil;
     S6Album *a = [[S6Album alloc] init];
     a.uri = uri;
-    a.albumId = S6Str(d[@"id"]) ?: S6URIId(uri);
-    a.name = S6Str(d[@"name"]) ?: @"";
-    a.artists = S6GQLArtists(d[@"artists"]);
-    a.images = S6Arr(S6Dict(d[@"coverArt"])[@"sources"]);
-    a.albumType = [S6Str(d[@"type"]) lowercaseString];
-    a.releaseDate = S6GQLDate(d[@"date"]);
-    a.label = S6Str(d[@"label"]);
-    a.totalTracks = S6Int(S6Dict(d[@"tracksV2"])[@"totalCount"]) ?: S6Int(S6Dict(d[@"tracks"])[@"totalCount"]);
-    a.saved = S6Bool(d[@"saved"]);
+    a.albumId = S6Str([d objectForKey:@"id"]) ?: S6URIId(uri);
+    a.name = S6Str([d objectForKey:@"name"]) ?: @"";
+    a.artists = S6GQLArtists([d objectForKey:@"artists"]);
+    a.images = S6Arr([S6Dict([d objectForKey:@"coverArt"]) objectForKey:@"sources"]);
+    a.albumType = [S6Str([d objectForKey:@"type"]) lowercaseString];
+    a.releaseDate = S6GQLDate([d objectForKey:@"date"]);
+    a.label = S6Str([d objectForKey:@"label"]);
+    a.totalTracks = S6Int([S6Dict([d objectForKey:@"tracksV2"]) objectForKey:@"totalCount"]) ?: S6Int([S6Dict([d objectForKey:@"tracks"]) objectForKey:@"totalCount"]);
+    a.saved = S6Bool([d objectForKey:@"saved"]);
     return a;
 }
 
@@ -221,33 +221,33 @@ static NSString *S6Names(NSArray *artists)
     NSDictionary *j = S6Dict(json);
     if (!j) return nil;
     S6Track *t = [[S6Track alloc] init];
-    t.trackId = S6Str(j[@"id"]);
-    NSString *type = S6Str(j[@"type"]) ?: @"track";
+    t.trackId = S6Str([j objectForKey:@"id"]);
+    NSString *type = S6Str([j objectForKey:@"type"]) ?: @"track";
     t.isEpisode = [type isEqualToString:@"episode"];
-    t.uri = S6Str(j[@"uri"]) ?: (t.trackId ? [NSString stringWithFormat:@"spotify:%@:%@", type, t.trackId] : nil);
-    t.name = S6Str(j[@"name"]) ?: @"";
-    t.artists = S6ArtistsFrom(j[@"artists"]);
-    t.album = album ?: [S6Album albumFromJSON:j[@"album"]];
+    t.uri = S6Str([j objectForKey:@"uri"]) ?: (t.trackId ? [NSString stringWithFormat:@"spotify:%@:%@", type, t.trackId] : nil);
+    t.name = S6Str([j objectForKey:@"name"]) ?: @"";
+    t.artists = S6ArtistsFrom([j objectForKey:@"artists"]);
+    t.album = album ?: [S6Album albumFromJSON:[j objectForKey:@"album"]];
     if (t.isEpisode) {
         // an episode: the show stands where the album would be (a show's own episode list leaves the show out)
-        NSDictionary *show = S6Dict(j[@"show"]);
+        NSDictionary *show = S6Dict([j objectForKey:@"show"]);
         S6Album *a = [[S6Album alloc] init];
-        a.name = S6Str(show[@"name"]) ?: album.name ?: @"";
-        a.uri = S6Str(show[@"uri"]) ?: album.uri;
-        a.images = S6Arr(j[@"images"]) ?: S6Arr(show[@"images"]) ?: album.images;
+        a.name = S6Str([show objectForKey:@"name"]) ?: album.name ?: @"";
+        a.uri = S6Str([show objectForKey:@"uri"]) ?: album.uri;
+        a.images = S6Arr([j objectForKey:@"images"]) ?: S6Arr([show objectForKey:@"images"]) ?: album.images;
         t.album = a;
         if (!t.artists.count) {
             S6Artist *publisher = [[S6Artist alloc] init];
-            publisher.name = S6Str(show[@"publisher"]) ?: a.name;
+            publisher.name = S6Str([show objectForKey:@"publisher"]) ?: a.name;
             t.artists = @[ publisher ];
         }
     }
-    t.durationMs = S6Int(j[@"duration_ms"]);
-    t.explicitContent = S6Bool(j[@"explicit"]);
-    t.playable = j[@"is_playable"] ? S6Bool(j[@"is_playable"]) : YES;
-    if (S6Bool(j[@"is_local"])) t.playable = NO;
-    t.trackNumber = S6Int(j[@"track_number"]);
-    t.discNumber = S6Int(j[@"disc_number"]);
+    t.durationMs = S6Int([j objectForKey:@"duration_ms"]);
+    t.explicitContent = S6Bool([j objectForKey:@"explicit"]);
+    t.playable = [j objectForKey:@"is_playable"] ? S6Bool([j objectForKey:@"is_playable"]) : YES;
+    if (S6Bool([j objectForKey:@"is_local"])) t.playable = NO;
+    t.trackNumber = S6Int([j objectForKey:@"track_number"]);
+    t.discNumber = S6Int([j objectForKey:@"disc_number"]);
     return t;
 }
 
@@ -256,35 +256,35 @@ static NSString *S6Names(NSArray *artists)
     NSDictionary *d = S6Dict(data);
     NSString *uri = S6GQLURI(d);
     if (!uri.length) return nil;
-    NSString *type = S6Str(d[@"__typename"]);
+    NSString *type = S6Str([d objectForKey:@"__typename"]);
     S6Track *t = [[S6Track alloc] init];
     t.uri = uri;
     t.isEpisode = [type isEqualToString:@"Episode"] || [S6URIType(uri) isEqualToString:@"episode"];
-    t.trackId = S6Str(d[@"id"]) ?: S6URIId(uri);
-    t.name = S6Str(d[@"name"]) ?: @"";
+    t.trackId = S6Str([d objectForKey:@"id"]) ?: S6URIId(uri);
+    t.name = S6Str([d objectForKey:@"name"]) ?: @"";
     t.durationMs = S6GQLDuration(d);
     t.playable = S6GQLPlayable(d);
     if ([type isEqualToString:@"LocalTrack"] || [S6URIType(uri) isEqualToString:@"local"]) t.playable = NO;
-    t.explicitContent = [S6Str(S6Dict(d[@"contentRating"])[@"label"]) isEqualToString:@"EXPLICIT"];
-    t.trackNumber = S6Int(d[@"trackNumber"]);
-    t.discNumber = S6Int(d[@"discNumber"]);
-    t.playcount = [S6Str(d[@"playcount"]) longLongValue];
+    t.explicitContent = [S6Str([S6Dict([d objectForKey:@"contentRating"]) objectForKey:@"label"]) isEqualToString:@"EXPLICIT"];
+    t.trackNumber = S6Int([d objectForKey:@"trackNumber"]);
+    t.discNumber = S6Int([d objectForKey:@"discNumber"]);
+    t.playcount = [S6Str([d objectForKey:@"playcount"]) longLongValue];
     if (t.isEpisode) {
         // an episode: its show stands where the album would be, the publisher where the artists would
-        NSDictionary *show = S6Dict(S6Dict(d[@"podcastV2"])[@"data"]);
+        NSDictionary *show = S6Dict([S6Dict([d objectForKey:@"podcastV2"]) objectForKey:@"data"]);
         S6Album *a = [[S6Album alloc] init];
-        a.name = S6Str(show[@"name"]) ?: album.name ?: @"";
-        a.uri = S6Str(show[@"uri"]) ?: album.uri;
-        a.images = S6Arr(S6Dict(d[@"coverArt"])[@"sources"]) ?: S6Arr(S6Dict(show[@"coverArt"])[@"sources"]) ?: album.images;
+        a.name = S6Str([show objectForKey:@"name"]) ?: album.name ?: @"";
+        a.uri = S6Str([show objectForKey:@"uri"]) ?: album.uri;
+        a.images = S6Arr([S6Dict([d objectForKey:@"coverArt"]) objectForKey:@"sources"]) ?: S6Arr([S6Dict([show objectForKey:@"coverArt"]) objectForKey:@"sources"]) ?: album.images;
         t.album = a;
         S6Artist *publisher = [[S6Artist alloc] init];
-        publisher.name = S6Str(S6Dict(show[@"publisher"])[@"name"]) ?: a.name;
+        publisher.name = S6Str([S6Dict([show objectForKey:@"publisher"]) objectForKey:@"name"]) ?: a.name;
         t.artists = @[ publisher ];
-        t.releaseDate = S6GQLDate(d[@"releaseDate"]);
+        t.releaseDate = S6GQLDate([d objectForKey:@"releaseDate"]);
         return t;
     }
-    t.artists = S6GQLArtists(d[@"artists"]);
-    NSDictionary *albumData = S6Dict(d[@"albumOfTrack"]);
+    t.artists = S6GQLArtists([d objectForKey:@"artists"]);
+    NSDictionary *albumData = S6Dict([d objectForKey:@"albumOfTrack"]);
     t.album = albumData ? [S6Album albumFromGraphQL:albumData] : album;
     if (t.album != album && album && !t.album.images.count) t.album.images = album.images;
     return t;
@@ -299,10 +299,10 @@ static NSString *S6Names(NSArray *artists)
     for (S6Artist *a in self.artists) [artists addObject:@{ @"id": a.artistId ?: @"", @"name": a.name ?: @"", @"uri": a.uri ?: @"" }];
     NSMutableDictionary *album = [NSMutableDictionary dictionary];
     if (self.album) {
-        album[@"id"] = self.album.albumId ?: @"";
-        album[@"name"] = self.album.name ?: @"";
-        album[@"uri"] = self.album.uri ?: @"";
-        album[@"images"] = self.album.images ?: @[];
+        [album setObject:self.album.albumId ?: @"" forKey:@"id"];
+        [album setObject:self.album.name ?: @"" forKey:@"name"];
+        [album setObject:self.album.uri ?: @"" forKey:@"uri"];
+        [album setObject:self.album.images ?: [NSArray array] forKey:@"images"];
     }
     return @{ @"id": self.trackId ?: @"", @"uri": self.uri ?: @"", @"name": self.name ?: @"", @"type": self.isEpisode ? @"episode" : @"track",
               @"artists": artists, @"album": album, @"duration_ms": @(self.durationMs), @"explicit": @(self.explicitContent),
@@ -320,19 +320,19 @@ static NSString *S6Names(NSArray *artists)
     NSDictionary *j = S6Dict(json);
     if (!j) return nil;
     S6Playlist *p = [[S6Playlist alloc] init];
-    p.playlistId = S6Str(j[@"id"]);
-    p.uri = S6Str(j[@"uri"]) ?: (p.playlistId ? [@"spotify:playlist:" stringByAppendingString:p.playlistId] : nil);
-    p.name = S6Str(j[@"name"]) ?: @"";
-    p.descriptionText = S6Str(j[@"description"]);
-    NSDictionary *owner = S6Dict(j[@"owner"]);
-    p.ownerName = S6Str(owner[@"display_name"]) ?: S6Str(owner[@"id"]);
-    p.ownerId = S6Str(owner[@"id"]);
-    p.images = S6Arr(j[@"images"]);
-    NSDictionary *tracks = S6Dict(j[@"tracks"]) ?: S6Dict(j[@"items"]);
-    p.totalTracks = S6Int(tracks[@"total"]);
-    p.followers = S6Int(S6Dict(j[@"followers"])[@"total"]);
-    p.collaborative = S6Bool(j[@"collaborative"]);
-    p.snapshotId = S6Str(j[@"snapshot_id"]);
+    p.playlistId = S6Str([j objectForKey:@"id"]);
+    p.uri = S6Str([j objectForKey:@"uri"]) ?: (p.playlistId ? [@"spotify:playlist:" stringByAppendingString:p.playlistId] : nil);
+    p.name = S6Str([j objectForKey:@"name"]) ?: @"";
+    p.descriptionText = S6Str([j objectForKey:@"description"]);
+    NSDictionary *owner = S6Dict([j objectForKey:@"owner"]);
+    p.ownerName = S6Str([owner objectForKey:@"display_name"]) ?: S6Str([owner objectForKey:@"id"]);
+    p.ownerId = S6Str([owner objectForKey:@"id"]);
+    p.images = S6Arr([j objectForKey:@"images"]);
+    NSDictionary *tracks = S6Dict([j objectForKey:@"tracks"]) ?: S6Dict([j objectForKey:@"items"]);
+    p.totalTracks = S6Int([tracks objectForKey:@"total"]);
+    p.followers = S6Int([S6Dict([j objectForKey:@"followers"]) objectForKey:@"total"]);
+    p.collaborative = S6Bool([j objectForKey:@"collaborative"]);
+    p.snapshotId = S6Str([j objectForKey:@"snapshot_id"]);
     return p;
 }
 
@@ -343,17 +343,19 @@ static NSString *S6Names(NSArray *artists)
     if (!uri.length) return nil;
     S6Playlist *p = [[S6Playlist alloc] init];
     p.uri = uri;
-    p.playlistId = S6Str(d[@"id"]) ?: S6URIId(uri);
-    p.name = S6Str(d[@"name"]) ?: @"";
-    p.descriptionText = S6PlainText(S6Str(d[@"description"]));
-    NSDictionary *owner = S6Dict(S6Dict(d[@"ownerV2"])[@"data"]);
-    p.ownerName = S6Str(owner[@"name"]) ?: S6Str(owner[@"username"]);
-    p.ownerId = S6Str(owner[@"username"]) ?: S6Str(owner[@"id"]);
-    p.images = S6Arr(S6Dict(S6Arr(S6Dict(d[@"images"])[@"items"]).firstObject)[@"sources"]);
-    p.totalTracks = S6Int(S6Dict(d[@"content"])[@"totalCount"]);
-    p.followers = S6Int(d[@"followers"]);
-    p.editable = S6Bool(S6Dict(d[@"currentUserCapabilities"])[@"canEditItems"]);
-    p.saved = S6Bool(d[@"following"]);
+    p.playlistId = S6Str([d objectForKey:@"id"]) ?: S6URIId(uri);
+    p.name = S6Str([d objectForKey:@"name"]) ?: @"";
+    p.descriptionText = S6PlainText(S6Str([d objectForKey:@"description"]));
+    NSDictionary *owner = S6Dict([S6Dict([d objectForKey:@"ownerV2"]) objectForKey:@"data"]);
+    p.ownerName = S6Str([owner objectForKey:@"name"]) ?: S6Str([owner objectForKey:@"username"]);
+    p.ownerId = S6Str([owner objectForKey:@"username"]) ?: S6Str([owner objectForKey:@"id"]);
+    NSArray *_imgItems = S6Arr([S6Dict([d objectForKey:@"images"]) objectForKey:@"items"]);
+    NSDictionary *_img0 = _imgItems.count ? S6Dict([_imgItems objectAtIndex:0]) : nil;
+    p.images = S6Arr([_img0 objectForKey:@"sources"]);
+    p.totalTracks = S6Int([S6Dict([d objectForKey:@"content"]) objectForKey:@"totalCount"]);
+    p.followers = S6Int([d objectForKey:@"followers"]);
+    p.editable = S6Bool([S6Dict([d objectForKey:@"currentUserCapabilities"]) objectForKey:@"canEditItems"]);
+    p.saved = S6Bool([d objectForKey:@"following"]);
     return p;
 }
 
@@ -370,12 +372,12 @@ static NSString *S6Names(NSArray *artists)
     NSDictionary *j = S6Dict(json);
     if (!j) return nil;
     S6Show *s = [[S6Show alloc] init];
-    s.showId = S6Str(j[@"id"]);
-    s.uri = S6Str(j[@"uri"]);
-    s.name = S6Str(j[@"name"]) ?: @"";
-    s.publisher = S6Str(j[@"publisher"]);
-    s.descriptionText = S6Str(j[@"description"]);
-    s.images = S6Arr(j[@"images"]);
+    s.showId = S6Str([j objectForKey:@"id"]);
+    s.uri = S6Str([j objectForKey:@"uri"]);
+    s.name = S6Str([j objectForKey:@"name"]) ?: @"";
+    s.publisher = S6Str([j objectForKey:@"publisher"]);
+    s.descriptionText = S6Str([j objectForKey:@"description"]);
+    s.images = S6Arr([j objectForKey:@"images"]);
     return s;
 }
 
@@ -386,12 +388,12 @@ static NSString *S6Names(NSArray *artists)
     if (!uri.length) return nil;
     S6Show *s = [[S6Show alloc] init];
     s.uri = uri;
-    s.showId = S6Str(d[@"id"]) ?: S6URIId(uri);
-    s.name = S6Str(d[@"name"]) ?: @"";
-    s.publisher = S6Str(S6Dict(d[@"publisher"])[@"name"]);
-    s.descriptionText = S6PlainText(S6Str(d[@"description"]));
-    s.images = S6Arr(S6Dict(d[@"coverArt"])[@"sources"]);
-    s.saved = S6Bool(d[@"saved"]);
+    s.showId = S6Str([d objectForKey:@"id"]) ?: S6URIId(uri);
+    s.name = S6Str([d objectForKey:@"name"]) ?: @"";
+    s.publisher = S6Str([S6Dict([d objectForKey:@"publisher"]) objectForKey:@"name"]);
+    s.descriptionText = S6PlainText(S6Str([d objectForKey:@"description"]));
+    s.images = S6Arr([S6Dict([d objectForKey:@"coverArt"]) objectForKey:@"sources"]);
+    s.saved = S6Bool([d objectForKey:@"saved"]);
     return s;
 }
 
@@ -405,14 +407,14 @@ id S6EntityFromGraphQL(NSDictionary *node)
 {
     NSDictionary *d = S6Dict(node);
     for (int depth = 0; d && depth < 5; depth++) {
-        NSString *type = S6Str(d[@"__typename"]);
+        NSString *type = S6Str([d objectForKey:@"__typename"]);
         if ([type isEqualToString:@"Track"] || [type isEqualToString:@"Episode"]) return [S6Track trackFromGraphQL:d album:nil];
         if ([type isEqualToString:@"Album"]) return [S6Album albumFromGraphQL:d];
         if ([type isEqualToString:@"Artist"]) return [S6Artist artistFromGraphQL:d];
         if ([type isEqualToString:@"Playlist"]) return [S6Playlist playlistFromGraphQL:d];
         if ([type isEqualToString:@"Podcast"]) return [S6Show showFromGraphQL:d];
         // wrappers: {data: …}, {item: …}, {content: …}, {itemV2: …}, {entity: …}
-        NSDictionary *inner = S6Dict(d[@"data"]) ?: S6Dict(d[@"item"]) ?: S6Dict(d[@"content"]) ?: S6Dict(d[@"itemV2"]) ?: S6Dict(d[@"entity"]);
+        NSDictionary *inner = S6Dict([d objectForKey:@"data"]) ?: S6Dict([d objectForKey:@"item"]) ?: S6Dict([d objectForKey:@"content"]) ?: S6Dict([d objectForKey:@"itemV2"]) ?: S6Dict([d objectForKey:@"entity"]);
         if (!inner || inner == d) return nil;
         d = inner;
     }

@@ -15,8 +15,9 @@
 #import "S6Theme.h"
 #import "S6Modern.h"
 #import "S6Common.h"
+#import "LTTransitionSettings.h"
 
-static __weak S6RootViewController *S6RootShared;
+static __unsafe_unretained S6RootViewController *S6RootShared;
 
 @interface S6RootViewController () <UITabBarDelegate>
 @property (nonatomic, strong) NSMutableDictionary *navs;            // @(S6Section) -> UINavigationController
@@ -56,7 +57,7 @@ static __weak S6RootViewController *S6RootShared;
     BOOL pad = S6IsPad();
     if (pad) {
         self.sidebar = [[S6SidebarViewController alloc] init];
-        __weak S6RootViewController *weakSelf = self;
+        __unsafe_unretained S6RootViewController *weakSelf = self;
         self.sidebar.onSection = ^(S6Section section) { [weakSelf showSection:section]; };
         self.sidebar.onPlaylist = ^(S6Playlist *playlist) { [weakSelf showSidebarPlaylist:playlist]; };
         [self addChildViewController:self.sidebar];
@@ -180,14 +181,18 @@ static __weak S6RootViewController *S6RootShared;
         return;
     }
     UINavigationController *old = self.current;
-    [old willMoveToParentViewController:nil];
+    // Containment is iOS 5+. On older systems the controllers' views still
+    // work as plain subviews, so skip the calls the runtime does not provide.
+    BOOL canContain = [self respondsToSelector:@selector(addChildViewController:)]
+        && [UINavigationController instancesRespondToSelector:@selector(didMoveToParentViewController:)];
+    if (canContain) [old willMoveToParentViewController:nil];
     [old.view removeFromSuperview];
-    [old removeFromParentViewController];
+    if (canContain) [old removeFromParentViewController];
     self.current = nav;
     self.section = section;
-    [self addChildViewController:nav];
+    if (canContain) [self addChildViewController:nav];
     [self.view insertSubview:nav.view belowSubview:self.playerBar];
-    [nav didMoveToParentViewController:self];
+    if (canContain) [nav didMoveToParentViewController:self];
     [self.view setNeedsLayout];
     [self.view layoutIfNeeded];
     [self.sidebar selectSection:section];
@@ -308,11 +313,11 @@ static __weak S6RootViewController *S6RootShared;
     self.toast.frame = CGRectIntegral(CGRectMake((host.bounds.size.width - w) / 2, y, w, h));
     self.toast.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin;
     self.toast.alpha = 0;
-    [UIView animateWithDuration:0.2 animations:^{ self.toast.alpha = 1; }];
+    [LTTransitionSettings animateWithDuration:0.2 animations:^{ self.toast.alpha = 1; }];
     NSUInteger generation = ++self.toastGeneration;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (generation != self.toastGeneration) return;
-        [UIView animateWithDuration:0.3 animations:^{ self.toast.alpha = 0; } completion:^(BOOL finished) {
+        [LTTransitionSettings animateWithDuration:0.3 animations:^{ self.toast.alpha = 0; } completion:^(BOOL finished) {
             if (generation == self.toastGeneration) [self.toast removeFromSuperview];
         }];
     });
@@ -332,17 +337,21 @@ static __weak S6RootViewController *S6RootShared;
     if (needs && !self.login) {
         if (self.presentedViewController) [self dismissViewControllerAnimated:NO completion:nil];
         self.login = [[S6LoginViewController alloc] init];
-        [self addChildViewController:self.login];
+        BOOL canContain = [self respondsToSelector:@selector(addChildViewController:)]
+            && [S6LoginViewController instancesRespondToSelector:@selector(didMoveToParentViewController:)];
+        if (canContain) [self addChildViewController:self.login];
         self.login.view.frame = self.view.bounds;
         [self.view addSubview:self.login.view];
-        [self.login didMoveToParentViewController:self];
+        if (canContain) [self.login didMoveToParentViewController:self];
     } else if (!needs && self.login) {
         S6LoginViewController *login = self.login;
         self.login = nil;
-        [login willMoveToParentViewController:nil];
-        [UIView animateWithDuration:0.35 animations:^{ login.view.alpha = 0; } completion:^(BOOL finished) {
+        BOOL canContain = [login respondsToSelector:@selector(willMoveToParentViewController:)]
+            && [login respondsToSelector:@selector(removeFromParentViewController)];
+        if (canContain) [login willMoveToParentViewController:nil];
+        [LTTransitionSettings animateWithDuration:0.35 animations:^{ login.view.alpha = 0; } completion:^(BOOL finished) {
             [login.view removeFromSuperview];
-            [login removeFromParentViewController];
+            if (canContain) [login removeFromParentViewController];
         }];
         // a fresh start for the screens of the account
         for (UINavigationController *nav in self.navs.allValues) [nav popToRootViewControllerAnimated:NO];
@@ -353,13 +362,13 @@ static __weak S6RootViewController *S6RootShared;
 - (void)playerChanged
 {
     if (!S6IsPad() && self.playerBar.hidden == [self showsPlayerBar]) {
-        [UIView animateWithDuration:0.25 animations:^{ [self.view setNeedsLayout]; [self.view layoutIfNeeded]; }];
+        [LTTransitionSettings animateWithDuration:0.25 animations:^{ [self.view setNeedsLayout]; [self.view layoutIfNeeded]; }];
     }
 }
 
 - (void)playerFailed:(NSNotification *)note
 {
-    NSError *error = note.userInfo[@"error"];
+    NSError *error = [note.userInfo objectForKey:@"error"];
     if (error.localizedDescription.length) [self showToast:error.localizedDescription];
 }
 

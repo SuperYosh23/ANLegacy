@@ -46,10 +46,10 @@ static NSArray *S6PickFile(NSData *message, uint32_t filesField, S6Quality quali
     for (NSData *f in S6ProtoAllBytes(message, filesField)) {
         NSData *fileId = S6ProtoBytes(f, 1);
         uint64_t format = S6ProtoVarint(f, 2, 99);
-        if (fileId.length == 20 && !byFormat[@(format)]) byFormat[@(format)] = fileId;
+        if (fileId.length == 20 && ![byFormat objectForKey:@(format)]) [byFormat setObject:fileId forKey:@(format)];
     }
     for (NSNumber *format in S6FormatsFor(quality)) {
-        NSData *fileId = byFormat[format];
+        NSData *fileId = [byFormat objectForKey:format];
         if (fileId) return @[ S6ProtoBytes(message, 1) ?: [NSData data], fileId, format ];
     }
     return nil;
@@ -74,12 +74,12 @@ static NSArray *S6PickFile(NSData *message, uint32_t filesField, S6Quality quali
                                                                            : L(@"This song is not available."));
         return nil;
     }
-    NSData *keyGid = [pick[0] length] == 16 ? pick[0] : gid;
-    NSData *fileId = pick[1];
+    NSData *keyGid = [[pick objectAtIndex:0] length] == 16 ? [pick objectAtIndex:0] : gid;
+    NSData *fileId = [pick objectAtIndex:1];
     S6PlaybackItem *item = [[S6PlaybackItem alloc] init];
     item.track = track;
     item.durationMs = (NSInteger)S6ProtoZigzag(S6ProtoVarint(meta, 7, 0)) ?: track.durationMs;
-    item.formatName = S6FormatName([pick[2] unsignedLongLongValue]);
+    item.formatName = S6FormatName([[pick objectAtIndex:2] unsignedLongLongValue]);
 
     NSData *key = [[S6Session shared] audioKeyForTrack:keyGid file:fileId error:error];
     if (!key) return nil;

@@ -1,4 +1,6 @@
 #import "LTPeekCoordinator.h"
+#import "LTTraitCompat.h"
+#import <objc/runtime.h>
 #import "LTPlaylistPeekViewController.h"
 #import "LTStationPeekViewController.h"
 #import "LTArtworkPeekViewController.h"
@@ -6,6 +8,7 @@
 #import "LTLibrarySongsViewController.h"
 #import "LTPlaylistStore.h"
 #import "LTPlayerController.h"
+#import "LTTextPrompt.h"
 #import "LTTabBarController.h"
 #import "LTMediaCell.h"
 #import "LTYouTubeClient.h"
@@ -20,6 +23,8 @@
 #import "LTTheme.h"
 #import "LTCardControls.h"
 #import "LTThemedTableView.h"
+#import "LTTransitionSettings.h"
+#import "S6Reachability.h"
 
 typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     LTLibrarySegmentPlaylists = 0,
@@ -28,6 +33,12 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     LTLibrarySegmentAlbums,
     LTLibrarySegmentStations,
 };
+
+// Smart playlists and stations need iOS 6+. On iOS 5 and below the segment is
+// left out entirely rather than shown as a tab that cannot be used.
+static BOOL LTModernLibraryFeaturesAllowed(void) {
+    return [[[UIDevice currentDevice] systemVersion] integerValue] > 5;
+}
 
 @interface LTLibraryViewController () <UITableViewDataSource, UITableViewDelegate, UIAlertViewDelegate>
 @property (nonatomic, strong) UISegmentedControl *segControl;
@@ -56,6 +67,25 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 
 @implementation LTLibraryViewController
 
+// Identifies which station a cell was last asked to draw, so a late artwork
+// reply cannot land on a row that has since been reused.
+static const void *kLTStationCellArtTokenKey = &kLTStationCellArtTokenKey;
+
+// iOS 4 never sends -viewDidLayoutSubviews, so the compact font/style is also
+// applied from viewDidLoad and rotation.
+- (void)lt_applySegmentedFont {
+    if (!self.segControl) return;
+    CGFloat width = self.view.bounds.size.width;
+    if (width < 1.0f) return;
+    UIFont *font = (width < 360.0f) ? [UIFont boldSystemFontOfSize:9]
+                                    : [UIFont boldSystemFontOfSize:11];
+    [LTTheme setTitleFont:font forSegmentedControl:self.segControl];
+}
+
+- (void)didRotateFromInterfaceOrientation:(UIInterfaceOrientation)fromInterfaceOrientation {
+    [self lt_applySegmentedFont];
+}
+
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect bounds = self.view.bounds;
@@ -64,10 +94,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 
     CGFloat tableY = 42.0f;
 
-    UIFont *font = (width < 360.0f) ? [UIFont boldSystemFontOfSize:9]
-                                    : [UIFont boldSystemFontOfSize:11];
-    [self.segControl setTitleTextAttributes:@{UITextAttributeFont: font}
-                                   forState:UIControlStateNormal];
+    [self lt_applySegmentedFont];
 
     self.segControl.frame = CGRectMake(8, 6, width - 16, 30);
     self.tableView.frame = CGRectMake(0, tableY, width, bounds.size.height - tableY);
@@ -79,7 +106,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
     [super viewDidLoad];
     if ([self respondsToSelector:@selector(setEdgesForExtendedLayout:)]) {
-        self.edgesForExtendedLayout = UIRectEdgeNone;
+        [(id)self setValue:[NSNumber numberWithInteger:0] forKey:@"edgesForExtendedLayout"];
     }
     self.title = @"Library";
     self.view.backgroundColor = [LTTheme background];
@@ -89,17 +116,17 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     CGRect bounds = self.view.bounds;
     // The modern theme draws its own segmented control; the native one is
     // exactly right in the native theme.
-    NSArray *segments = @[@"Playlists", @"Songs", @"Artists", @"Albums", @"Stations"];
+    NSMutableArray *segments = [NSMutableArray arrayWithObjects:@"Playlists", @"Songs", @"Artists", @"Albums", nil];
+    if (LTModernLibraryFeaturesAllowed()) [segments addObject:@"Stations"];
     self.segControl = [LTTheme isModern]
         ? (UISegmentedControl *)[[LTCardSegmented alloc] initWithItems:segments]
-        : [[UISegmentedControl alloc] initWithItems:segments];
+        : [[LTCompactSegmentedControl alloc] initWithItems:segments];
     self.segControl.selectedSegmentIndex = 0;
-    [self.segControl setTitleTextAttributes:@{UITextAttributeFont: [UIFont boldSystemFontOfSize:11]}
-                                   forState:UIControlStateNormal];
     [self.segControl addTarget:self action:@selector(segmentChanged:) forControlEvents:UIControlEventValueChanged];
     self.segControl.frame = CGRectMake(8, 6, bounds.size.width - 16, 30);
     self.segControl.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
     [self.view addSubview:self.segControl];
+    [self lt_applySegmentedFont];
 
     CGFloat tableY = 42.0f;
     self.tableView = [[LTThemedTableView alloc] initWithFrame:CGRectMake(0, tableY, bounds.size.width, bounds.size.height - tableY)
@@ -121,7 +148,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     [self reloadModels];
     [self reloadForSegment];
     // 3D Touch peek on playlist rows; a no-op below iOS 9.
-    __weak LTLibraryViewController *peekSelf = self;
+    __unsafe_unretained LTLibraryViewController *peekSelf = self;
     self.peekCoordinator = [[LTPeekCoordinator alloc] initWithOwner:self
                                                       sourceView:self.tableView
                                                    peekProvider:^UIViewController *(CGPoint point) {
@@ -139,6 +166,10 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     [self reloadForSegment];
 }
 
+- (void)reachabilityChanged:(NSNotification *)n {
+    [self reloadForSegment];
+}
+
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self name:@"LTLibraryReloadNeeded" object:nil];
 }
@@ -150,6 +181,12 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(storeDidChange:)
                                                  name:LTPlaylistsDidChangeNotification
+                                               object:nil];
+    // Hide smart playlists as soon as the connection drops, without waiting
+    // for the user to switch subtabs or revisit the library.
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(reachabilityChanged:)
+                                                 name:S6ReachabilityChangedNotification
                                                object:nil];
     // -viewDidLoad has already built the models and reloaded on the very first
     // appearance, and UIKit calls it immediately before this. Re-running the
@@ -172,7 +209,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
-- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+- (void)traitCollectionDidChange:(id)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     self.view.backgroundColor = [LTTheme background];
     self.tableView.backgroundColor = [LTTheme background];
@@ -243,8 +280,8 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 // of case-insensitive string compares just to draw a list. Switching to the
 // Artists or Albums subtab paid the full N+1 sorts before the first cell drew.
 - (void)rebuildSortedCache {
-    _sortedArtists = self.artists.count ? [self sortedByName:self.artists] : @[];
-    _sortedAlbums = self.albums.count ? [self sortedByName:self.albums] : @[];
+    _sortedArtists = self.artists.count ? [self sortedByName:self.artists] : [NSArray array];
+    _sortedAlbums = self.albums.count ? [self sortedByName:self.albums] : [NSArray array];
 }
 
 - (NSArray *)currentItems {
@@ -313,22 +350,34 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 }
 
 - (void)newStationTapped:(id)sender {
-    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"New Station"
-                                                    message:@"Enter a name for the station."
-                                                   delegate:self
-                                          cancelButtonTitle:@"Cancel"
-                                          otherButtonTitles:@"Create", nil];
-    alert.tag = 710;
-    alert.alertViewStyle = UIAlertViewStylePlainTextInput;
-    [alert show];
+    if (!LTModernLibraryFeaturesAllowed()) return;
+    __unsafe_unretained LTLibraryViewController *weakSelf = self;
+    [LTTextPrompt presentIn:self
+                      title:@"New Station"
+                    message:@"Enter a name for the station."
+                placeholder:@"Station name"
+                initialText:nil
+                 completion:^(NSString *text, BOOL cancelled) {
+        LTLibraryViewController *strongSelf = weakSelf;
+        if (!strongSelf || cancelled) return;
+        NSString *name = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (!name.length) name = @"New Station";
+        LTStation *station = [[LTPlaylistStore sharedStore] createStationWithName:name seeds:[NSArray array]];
+        [strongSelf reloadForSegment];
+        if (station) {
+            LTStationDetailViewController *detail = [[LTStationDetailViewController alloc] initWithStation:station];
+            [strongSelf.navigationController pushViewController:detail animated:YES];
 #if !__has_feature(objc_arc)
-    [alert release];
+            [detail release];
 #endif
+        }
+    }];
 }
 
 - (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
     // UIKit calls this automatically on tap; handle everything here.
     if (actionSheet.tag == 9999) {
+        if (!LTModernLibraryFeaturesAllowed()) return;
         NSString *seedType = nil;
         if (buttonIndex == 0) seedType = @"track";
         else if (buttonIndex == 1) seedType = @"artist";
@@ -341,7 +390,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
         return;
     }
     if (actionSheet.tag == 8888) {
-        NSArray *songs = self.songs ?: @[];
+        NSArray *songs = self.songs ?: [NSArray array];
         if (buttonIndex < 0 || buttonIndex >= (NSInteger)songs.count) return;
         LTTrack *t = [songs objectAtIndex:(NSUInteger)buttonIndex];
         LTStationSeed *seed = [[LTStationSeed alloc] init];
@@ -356,13 +405,11 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 #if !__has_feature(objc_arc)
         [seed release];
 #endif
-        self.currentSegment = LTLibrarySegmentStations;
-        [self.segControl setSelectedSegmentIndex:(NSInteger)LTLibrarySegmentStations];
-        [self reloadForSegment];
+        [self selectSegment:(NSInteger)LTLibrarySegmentStations];
         return;
     }
     if (actionSheet.tag == 7777) {
-        NSArray *artists = self.sortedArtists ?: @[];
+        NSArray *artists = self.sortedArtists ?: [NSArray array];
         if (buttonIndex < 0 || buttonIndex >= (NSInteger)artists.count) return;
         NSDictionary *a = [artists objectAtIndex:(NSUInteger)buttonIndex];
         NSString *aname = [a objectForKey:@"name"] ?: @"Unknown Artist";
@@ -384,13 +431,11 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 #if !__has_feature(objc_arc)
         [seed release];
 #endif
-        self.currentSegment = LTLibrarySegmentStations;
-        [self.segControl setSelectedSegmentIndex:(NSInteger)LTLibrarySegmentStations];
-        [self reloadForSegment];
+        [self selectSegment:(NSInteger)LTLibrarySegmentStations];
         return;
     }
     if (actionSheet.tag == 6666) {
-        NSArray *albums = self.sortedAlbums ?: @[];
+        NSArray *albums = self.sortedAlbums ?: [NSArray array];
         if (buttonIndex < 0 || buttonIndex >= (NSInteger)albums.count) return;
         NSDictionary *al = [albums objectAtIndex:(NSUInteger)buttonIndex];
         NSString *name = [al objectForKey:@"name"] ?: @"Album";
@@ -414,15 +459,14 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 #if !__has_feature(objc_arc)
         [seed release];
 #endif
-        self.currentSegment = LTLibrarySegmentStations;
-        [self.segControl setSelectedSegmentIndex:(NSInteger)LTLibrarySegmentStations];
-        [self reloadForSegment];
+        [self selectSegment:(NSInteger)LTLibrarySegmentStations];
         return;
     }
 }
 
 - (void)createStationFromSong {
-    NSArray *songs = self.songs ?: @[];
+    if (!LTModernLibraryFeaturesAllowed()) return;
+    NSArray *songs = self.songs ?: [NSArray array];
     if (songs.count == 0) {
         UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"No Songs" message:@"Add songs to your library first." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil];
         [alert show];
@@ -451,7 +495,8 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 }
 
 - (void)createStationFromArtist {
-    NSArray *artists = self.sortedArtists ?: @[];
+    if (!LTModernLibraryFeaturesAllowed()) return;
+    NSArray *artists = self.sortedArtists ?: [NSArray array];
     if (artists.count == 0) {
         UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"No Artists" message:@"Add songs to your library first." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil];
         [alert show];
@@ -478,7 +523,8 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 }
 
 - (void)createStationFromAlbum {
-    NSArray *albums = self.sortedAlbums ?: @[];
+    if (!LTModernLibraryFeaturesAllowed()) return;
+    NSArray *albums = self.sortedAlbums ?: [NSArray array];
     if (albums.count == 0) {
         UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"No Albums" message:@"Add songs to your library first." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil];
         [alert show];
@@ -551,20 +597,54 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 
 #pragma mark - Actions
 
-- (void)segmentChanged:(id)sender {
-    self.currentSegment = self.segControl.selectedSegmentIndex;
+// Stations need iOS 6+ and fetch their seeds and tracks from the network.
+// On old systems the tab is not offered at all; offline it is rejected with
+// an explanation. UIAlertView works unchanged on iOS 4 through iOS 9.
+- (BOOL)stationsAllowed {
+    if (!LTModernLibraryFeaturesAllowed()) return NO;
+    if ([S6Reachability online]) return YES;
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"Stations"
+                                                    message:@"Stations require an internet connection."
+                                                   delegate:nil
+                                          cancelButtonTitle:@"OK"
+                                          otherButtonTitles:nil];
+    [alert show];
+#if !__has_feature(objc_arc)
+    [alert release];
+#endif
+    return NO;
+}
+
+- (void)selectSegment:(NSInteger)index {
+    if (index == (NSInteger)LTLibrarySegmentStations && ![self stationsAllowed]) {
+        // Leave the control and the table on the subtab the user came from.
+        self.segControl.selectedSegmentIndex = self.currentSegment;
+        return;
+    }
+    self.currentSegment = index;
     [self reloadForSegment];
 }
 
+- (void)segmentChanged:(id)sender {
+    [self selectSegment:self.segControl.selectedSegmentIndex];
+}
+
 - (void)newPlaylistTapped:(id)sender {
-    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"New Playlist"
-                                                    message:@"Enter a name for the playlist."
-                                                   delegate:self
-                                          cancelButtonTitle:@"Cancel"
-                                          otherButtonTitles:@"Create", nil];
-    alert.tag = 700;
-    alert.alertViewStyle = UIAlertViewStylePlainTextInput;
-    [alert show];
+    __unsafe_unretained LTLibraryViewController *weakSelf = self;
+    [LTTextPrompt presentIn:self
+                      title:@"New Playlist"
+                    message:@"Enter a name for the playlist."
+                placeholder:@"Playlist name"
+                initialText:nil
+                 completion:^(NSString *text, BOOL cancelled) {
+        LTLibraryViewController *strongSelf = weakSelf;
+        if (!strongSelf || cancelled) return;
+        NSString *name = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (name.length) {
+            [[LTPlaylistStore sharedStore] createPlaylistWithName:name];
+            [strongSelf showToast:@"Playlist created"];
+        }
+    }];
 }
 
 - (void)storeDidChange:(NSNotification *)notification {
@@ -584,7 +664,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     label.clipsToBounds = YES;
     label.text = text;
     [self.view addSubview:label];
-    [UIView animateWithDuration:1.4 delay:1.0 options:UIViewAnimationOptionCurveEaseIn
+    [LTTransitionSettings animateWithDuration:1.4 delay:1.0 options:UIViewAnimationOptionCurveEaseIn
                      animations:^{ label.alpha = 0.0f; }
                      completion:^(BOOL finished) { [label removeFromSuperview]; }];
 }
@@ -612,39 +692,21 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
         }
         return;
     }
-    if (alertView.tag == 700 && buttonIndex == 1) {
-        NSString *name = [[alertView textFieldAtIndex:0] text];
-        name = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if (name.length) {
-            [[LTPlaylistStore sharedStore] createPlaylistWithName:name];
-            [self showToast:@"Playlist created"];
-        }
-        return;
-    }
-    if (alertView.tag == 710 && buttonIndex == 1) {
-        NSString *name = [[alertView textFieldAtIndex:0] text];
-        name = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if (!name.length) name = @"New Station";
-        LTStation *station = [[LTPlaylistStore sharedStore] createStationWithName:name seeds:@[]];
-        [self reloadForSegment];
-        if (station) {
-            LTStationDetailViewController *detail = [[LTStationDetailViewController alloc] initWithStation:station];
-            [self.navigationController pushViewController:detail animated:YES];
-#if !__has_feature(objc_arc)
-            [detail release];
-#endif
-        }
-    }
+    // Tags 700/710 (new playlist/station) are handled via LTTextPrompt.
 }
 
 #pragma mark - UITableViewDataSource
 
 - (BOOL)smartPlaylistsEnabled {
+    // Smart playlists need iOS 6+ and their recommendations need the network.
+    // Hide them on older systems and while offline, regardless of the setting.
+    if (!LTModernLibraryFeaturesAllowed()) return NO;
+    if (![S6Reachability online]) return NO;
     return ![[NSUserDefaults standardUserDefaults] boolForKey:@"LTDisableSmartPlaylists"];
 }
 
 - (NSArray *)smartPlaylists {
-    if (!self.smartPlaylistsEnabled) return @[];
+    if (!self.smartPlaylistsEnabled) return [NSArray array];
     return [LTSmartPlaylistDetailViewController smartPlaylistNames];
 }
 
@@ -787,13 +849,20 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
         cell.imageView.contentMode = UIViewContentModeScaleAspectFill;
         
         if (station.seeds.count > 0) {
-            LTStationSeed *seed = station.seeds[0];
+            LTStationSeed *seed = [station.seeds objectAtIndex:0];
             if (seed.thumbnailURL.length) {
-                __weak typeof(cell) weakCell = cell;
+                // Strong capture, plus a token: the cell can go away while the
+                // seed artwork is loading, and an unsafe-unretained pointer
+                // then writes into freed memory when the reply lands.
+                NSString *artToken = station.identifier ?: (station.name ?: @"");
+                objc_setAssociatedObject(cell, kLTStationCellArtTokenKey, artToken,
+                                         OBJC_ASSOCIATION_COPY_NONATOMIC);
                 NSString *artURL = [[LTYouTubeClient sharedClient] highResThumbnailURL:seed.thumbnailURL];
                 [[LTYouTubeClient sharedClient] loadImageWithURL:artURL completion:^(UIImage *seedImage) {
+                    NSString *current = objc_getAssociatedObject(cell, kLTStationCellArtTokenKey);
+                    if (![current isEqualToString:artToken]) return; // reused row
                     if (!seedImage) {
-                        weakCell.imageView.image = stationBase ?: [LTGraphics musicIcon];
+                        cell.imageView.image = stationBase ?: [LTGraphics musicIcon];
                         return;
                     }
                     
@@ -826,7 +895,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
                     UIImage *composite = UIGraphicsGetImageFromCurrentImageContext();
                     UIGraphicsEndImageContext();
                     
-                    weakCell.imageView.image = composite;
+                    cell.imageView.image = composite;
                 }];
             } else {
                 cell.imageView.image = stationBase ?: [LTGraphics musicIcon];
@@ -841,7 +910,12 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
         BOOL isArtist = (self.currentSegment == LTLibrarySegmentArtists);
         if (isArtist) {
             cell.textLabel.text = name;
-            cell.accessibilityIdentifier = name;
+            // -accessibilityIdentifier is iOS 5+, and sending it on iOS 4.1 is
+            // an unrecognised selector (it crashed on the first scroll of the
+            // Artists list). Nothing depends on it there.
+            if ([cell respondsToSelector:@selector(setAccessibilityIdentifier:)]) {
+                cell.accessibilityIdentifier = name;
+            }
             cell.detailTextLabel.text = [NSString stringWithFormat:@"%d song%@", (int)tracks.count, tracks.count == 1 ? @"" : @"s"];
         } else {
             cell.textLabel.text = name;
@@ -883,7 +957,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     [self.pendingAvatarRows addIndex:(NSUInteger)row];
     if (self.avatarReloadScheduled) return;
     self.avatarReloadScheduled = YES;
-    __weak LTLibraryViewController *weakSelf = self;
+    __unsafe_unretained LTLibraryViewController *weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
         LTLibraryViewController *strongSelf = weakSelf;
         if (!strongSelf) return;
@@ -914,7 +988,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     NSString *key = [name lowercaseString];
     if ([self.attemptedArtistAvatars containsObject:key]) return;
     [self.attemptedArtistAvatars addObject:key];
-    __weak LTLibraryViewController *weakSelf = self;
+    __unsafe_unretained LTLibraryViewController *weakSelf = self;
     [[LTYouTubeClient sharedClient] resolveArtistAvatarForName:name completion:^(NSString *avatarURL) {
         LTLibraryViewController *strongSelf = weakSelf;
         if (!strongSelf || !avatarURL.length) return;
@@ -1064,7 +1138,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
     }
     if (indexPath.row >= (NSInteger)self.playlists.count) return;
     LTLocalPlaylist *playlist = [self.playlists objectAtIndex:(NSUInteger)indexPath.row];
-    __weak LTLibraryViewController *weakSelf = self;
+    __unsafe_unretained LTLibraryViewController *weakSelf = self;
     [LTPlaylistStore confirmDeletePlaylist:playlist presenting:self completion:^(BOOL deleted) {
         if (!deleted) return;
         [weakSelf refreshEmptyState];
@@ -1339,6 +1413,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
 #pragma mark - LTSeedSearchViewControllerDelegate
 
 - (void)seedSearchViewController:(LTSeedSearchViewController *)controller didSelectSeed:(LTStationSeed *)seed {
+    if (!LTModernLibraryFeaturesAllowed()) return;
     NSString *name = @"Station";
     if ([seed.type isEqualToString:@"track"]) {
         name = seed.artist.length ? [NSString stringWithFormat:@"%@ Radio", seed.artist] : (seed.title.length ? seed.title : @"Station");
@@ -1348,9 +1423,7 @@ typedef NS_ENUM(NSInteger, LTLibrarySegment) {
         name = seed.artist.length ? [NSString stringWithFormat:@"%@ - %@ Radio", seed.artist, seed.album] : [NSString stringWithFormat:@"%@ Radio", seed.album.length ? seed.album : @"Station"];
     }
     [[LTPlaylistStore sharedStore] createStationWithName:name seeds:@[seed]];
-    self.currentSegment = LTLibrarySegmentStations;
-    [self.segControl setSelectedSegmentIndex:(NSInteger)LTLibrarySegmentStations];
-    [self reloadForSegment];
+    [self selectSegment:(NSInteger)LTLibrarySegmentStations];
 }
 
 - (void)replayLikedForStation:(LTStation *)station {

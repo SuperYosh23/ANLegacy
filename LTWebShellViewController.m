@@ -14,7 +14,7 @@ static const NSInteger kLTWebPort = 3614;
 
 @interface LTWebShellViewController ()
 @property (nonatomic, strong) LTWebServer *server;
-@property (nonatomic, strong) WKWebView *webView;
+@property (nonatomic, strong) id webView;
 @property (nonatomic, strong) LTWebAPI *api;
 @end
 
@@ -23,6 +23,18 @@ static const NSInteger kLTWebPort = 3614;
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = [UIColor blackColor];
+
+    // WKWebView is unavailable on iOS 4-7; the web shell is not available on those versions.
+    if (!NSClassFromString(@"WKWebView")) {
+        UILabel *label = [[UILabel alloc] initWithFrame:self.view.bounds];
+        label.text = @"Web view is not available on this version of iOS.";
+        label.textAlignment = NSTextAlignmentCenter;
+        label.textColor = [UIColor whiteColor];
+        label.numberOfLines = 0;
+        label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self.view addSubview:label];
+        return;
+    }
 
     self.api = [[LTWebAPI alloc] init];
 
@@ -49,21 +61,23 @@ static const NSInteger kLTWebPort = 3614;
         LTLog(@"WEB shell could not start server");
     }
 
-    WKWebViewConfiguration *config = [[WKWebViewConfiguration alloc] init];
+    Class configClass = NSClassFromString(@"WKWebViewConfiguration");
+    id config = configClass ? [[configClass alloc] init] : nil;
     // Media playback without a user gesture is blocked by default, and the
     // player starts a track as soon as it is chosen.
-    config.allowsInlineMediaPlayback = YES;
+    [config setValue:@YES forKey:@"allowsInlineMediaPlayback"];
     // iOS 10 and later only; setting it on iOS 9 would be an unrecognised
     // selector.
     SEL selector = @selector(setMediaTypesRequiringUserActionForPlayback:);
     if ([config respondsToSelector:selector]) {
-        config.mediaTypesRequiringUserActionForPlayback = LTWKAudiovisualMediaTypeNone;
+        [config setValue:@(LTWKAudiovisualMediaTypeNone) forKey:@"mediaTypesRequiringUserActionForPlayback"];
     }
 
-    self.webView = [[WKWebView alloc] initWithFrame:self.view.bounds configuration:config];
-    self.webView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    self.webView.backgroundColor = [UIColor blackColor];
-    self.webView.scrollView.bounces = NO;
+    Class webClass = NSClassFromString(@"WKWebView");
+    self.webView = webClass ? [[webClass alloc] initWithFrame:self.view.bounds configuration:config] : nil;
+    [self.webView setValue:@(UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight) forKey:@"autoresizingMask"];
+    [self.webView setValue:[UIColor blackColor] forKey:@"backgroundColor"];
+    [[self.webView valueForKey:@"scrollView"] setValue:@NO forKey:@"bounces"];
     [self.view addSubview:self.webView];
 
     // The page is told it is on a phone, and which theme it should use, with

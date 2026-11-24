@@ -51,6 +51,12 @@ extern NSString *const LTThemeDidChangeNotification;
 // runtime selector lookup on every single colour access.
 + (void)refreshAppearance;
 
+// Colours for a given theme, regardless of which one is active. Used for the
+// little palette previews in the theme picker.
++ (UIColor *)backgroundForTheme:(LTThemeStyle)theme;
++ (UIColor *)textForTheme:(LTThemeStyle)theme;
++ (UIColor *)accentForTheme:(LTThemeStyle)theme;
+
 + (UIColor *)background;         // page / table background
 + (UIColor *)groupedBackground;  // behind grouped (settings-style) content
 + (UIColor *)cellBackground;     // raised surface inside grouped content
@@ -60,6 +66,17 @@ extern NSString *const LTThemeDidChangeNotification;
 + (UIColor *)secondaryText;      // captions, detail text
 + (UIColor *)separator;
 + (UIColor *)accent;
+
+// Accent colour presets. Index 0 is "Theme Default", which keeps the classic
+// look (rose for the modern themes, blue for Native). Any other index overrides
+// the accent in every theme. The choice is persisted and applies on all iOS
+// versions, including those without a system tint colour.
++ (NSArray *)accentPresetNames;
++ (NSInteger)accentPresetIndex;
++ (void)setAccentPresetIndex:(NSInteger)index;
++ (NSString *)currentAccentLabel;
++ (UIColor *)accentSwatchForPresetIndex:(NSInteger)index;
+
 + (UIStatusBarStyle)statusBarStyle;
 + (UIColor *)statusBarBackgroundColor;
 
@@ -81,6 +98,21 @@ extern NSString *const LTThemeDidChangeNotification;
 // Sets a bar's background colour, where the platform has one. -barTintColor
 // is iOS 7, so it has to be checked.
 + (void)setBarTintColor:(UIColor *)color onBar:(UIView *)bar;
+
+// Sets a segmented control's title font on every supported iOS, and forces the
+// compact Bar style on the old systems that still honour it.
+//
+// -setTitleTextAttributes:forState: is iOS 5+. On iOS 4 there is no public way
+// to set the font, so the labels inside the control's private segment views are
+// set directly. Without both parts iOS 4 falls back to the tall Plain style and
+// draws its default (large) font in a short frame, so the text overflows the
+// button - the subtab problem seen on the 3GS.
++ (void)setTitleFont:(UIFont *)font forSegmentedControl:(UISegmentedControl *)control;
+
+// Forces the compact Bar style on the iOS versions that still honour it. Used
+// on its own where the caller also sets title colours and so cannot go through
+// -setTitleFont:forSegmentedControl: without replacing them.
++ (void)setCompactStyleForSegmentedControl:(UISegmentedControl *)control;
 
 // A colour scaled towards black (factor below 1) or towards white (above 1).
 // Used for the gradient stops, where an alpha cannot do the job: the stops have

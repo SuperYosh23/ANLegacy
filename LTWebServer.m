@@ -177,7 +177,7 @@
     if (!text.length) return;
 
     NSArray *lines = [text componentsSeparatedByString:@"\r\n"];
-    NSString *requestLine = [lines firstObject];
+    NSString *requestLine = [lines count] ? [lines objectAtIndex:0] : nil;
     if (!requestLine.length) return;
 
     NSArray *parts = [requestLine componentsSeparatedByString:@" "];
@@ -273,7 +273,7 @@
     if ([path hasSuffix:@"/"]) path = [path stringByAppendingString:@"index.html"];
 
     // Refuse anything that tries to climb out of the root.
-    if ([path containsString:@".."]) return nil;
+    if ([path rangeOfString:@".."].location != NSNotFound) return nil;
 
     NSString *full = [self.staticRoot stringByAppendingPathComponent:[path hasPrefix:@"/"] ? [path substringFromIndex:1] : path];
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -322,6 +322,25 @@
 }
 
 #pragma mark - Helpers
+
+- (NSDictionary *)queryParametersFromString:(NSString *)query {
+    NSMutableDictionary *params = [NSMutableDictionary dictionary];
+    if (!query.length) return params;
+    for (NSString *pair in [query componentsSeparatedByString:@"&"]) {
+        if (!pair.length) continue;
+        NSRange eq = [pair rangeOfString:@"="];
+        NSString *key = pair;
+        NSString *val = @"";
+        if (eq.location != NSNotFound) {
+            key = [pair substringToIndex:eq.location];
+            val = [pair substringFromIndex:eq.location + 1];
+        }
+        key = [self percentDecode:key] ?: @"";
+        val = [self percentDecode:val] ?: @"";
+        if (key.length) [params setObject:val forKey:key];
+    }
+    return params;
+}
 
 - (NSString *)percentDecode:(NSString *)value {
     if (!value.length) return value;

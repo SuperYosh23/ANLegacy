@@ -13,4 +13,8 @@
 //
 // The plain navigation bar is still used in the Native theme.
 @interface LTCardNavBar : UINavigationBar
+// Paints any navigation bar (including a standard UINavigationBar on iOS 9+,
+// where swapping the bar class after creation does not take effect) in the
+// modern top-app-bar style. No-op unless a modern theme is selected.
++ (void)applyModernStyleToNavigationBar:(UINavigationBar *)bar;
 @end

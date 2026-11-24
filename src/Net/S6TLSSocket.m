@@ -177,12 +177,16 @@ static void S6LoadCABundle(void)
 
 #define TW_DNS_CACHE_SIZE 64
 #define TW_DNS_MAX_ADDRS 8
-#define TW_DNS_SYSTEM_WAIT_MS 4000        // patience with the system resolver before asking elsewhere
-#define TW_DNS_FALLBACK_TIMEOUT_MS 3000   // per public resolver
-#define TW_DNS_BUDGET_MS 15000            // total time for one lookup
+// Legacy devices retry several YouTube clients in sequence, so a slow DNS or
+// handshake on each one adds up to a minute before anything appears. Keep each
+// individual attempt short; a working connection serves data well within these
+// budgets on the devices that use mbedTLS.
+#define TW_DNS_SYSTEM_WAIT_MS 1500        // patience with the system resolver before asking elsewhere
+#define TW_DNS_FALLBACK_TIMEOUT_MS 1000   // per public resolver
+#define TW_DNS_BUDGET_MS 4000             // total time for one lookup
 #define TW_DNS_DEFAULT_TTL 300
-#define TW_CONNECT_ATTEMPT_MS 6000        // per address when there are several
-#define TW_HANDSHAKE_TIMEOUT_MS 15000
+#define TW_CONNECT_ATTEMPT_MS 2500        // per address when there are several
+#define TW_HANDSHAKE_TIMEOUT_MS 4000
 
 typedef struct {
     char host[256];
@@ -276,7 +280,7 @@ static int S6CopyAddrinfo(struct addrinfo *res, struct sockaddr_storage *out, in
     int gai;
 }
 @property (nonatomic, copy) NSString *host;
-@property (nonatomic, strong) dispatch_semaphore_t done;
+@property (nonatomic, assign) dispatch_semaphore_t done;
 @end
 
 @implementation S6DNSJob

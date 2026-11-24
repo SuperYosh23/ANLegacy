@@ -15,7 +15,7 @@ static const NSUInteger S6MaxRecentSearches = 12;
     NSDictionary *old = [[NSUserDefaults standardUserDefaults] persistentDomainForName:@"com.samcejko.spot6"];
     if (old.count && ![DEF objectForKey:@"deviceId"]) {
         for (NSString *k in old) {
-            if (![DEF objectForKey:k]) [DEF setObject:old[k] forKey:k];
+            if (![DEF objectForKey:k]) [DEF setObject:[old objectForKey:k] forKey:k];
         }
         [DEF synchronize];
     }
@@ -28,7 +28,7 @@ static const NSUInteger S6MaxRecentSearches = 12;
         @"classicPlayer": @NO,
         @"darkTheme": @YES,
         @"verifyTLS": @YES,
-        @"recentSearches": @[],
+        @"recentSearches": [NSArray array],
     }];
 }
 
@@ -49,9 +49,9 @@ static const NSUInteger S6MaxRecentSearches = 12;
     return S6Dict([S6Utils JSONObjectFromData:[json dataUsingEncoding:NSUTF8StringEncoding]]);
 }
 
-+ (NSString *)username { return S6Str([self account][@"username"]); }
-+ (NSInteger)authType { return S6Int([self account][@"type"]); }
-+ (NSData *)authData { return [S6Utils base64Decode:S6Str([self account][@"data"]) ?: @""]; }
++ (NSString *)username { return S6Str([[self account] objectForKey:@"username"]); }
++ (NSInteger)authType { return S6Int([[self account] objectForKey:@"type"]); }
++ (NSData *)authData { return [S6Utils base64Decode:S6Str([[self account] objectForKey:@"data"]) ?: @""]; }
 + (BOOL)hasAccount { return [self username].length > 0 && [self authData].length > 0; }
 
 + (void)setUsername:(NSString *)username authType:(NSInteger)authType authData:(NSData *)authData
@@ -133,7 +133,7 @@ static const NSUInteger S6MaxRecentSearches = 12;
 
 #pragma mark - Recent searches
 
-+ (NSArray *)recentSearches { return S6Arr([DEF objectForKey:@"recentSearches"]) ?: @[]; }
++ (NSArray *)recentSearches { return S6Arr([DEF objectForKey:@"recentSearches"]) ?: [NSArray array]; }
 
 + (void)addRecentSearch:(NSString *)query
 {
@@ -141,13 +141,13 @@ static const NSUInteger S6MaxRecentSearches = 12;
     if (!q.length) return;
     NSMutableArray *list = [[self recentSearches] mutableCopy];
     for (NSInteger i = (NSInteger)list.count - 1; i >= 0; i--) {
-        if ([S6Str(list[(NSUInteger)i]) caseInsensitiveCompare:q] == NSOrderedSame) [list removeObjectAtIndex:(NSUInteger)i];
+        if ([S6Str([list objectAtIndex:(NSUInteger)i]) caseInsensitiveCompare:q] == NSOrderedSame) [list removeObjectAtIndex:(NSUInteger)i];
     }
     [list insertObject:q atIndex:0];
     while (list.count > S6MaxRecentSearches) [list removeLastObject];
     [DEF setObject:list forKey:@"recentSearches"];
 }
 
-+ (void)clearRecentSearches { [DEF setObject:@[] forKey:@"recentSearches"]; }
++ (void)clearRecentSearches { [DEF setObject:[NSArray array] forKey:@"recentSearches"]; }
 
 @end

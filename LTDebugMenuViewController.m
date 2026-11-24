@@ -34,7 +34,7 @@ typedef NS_ENUM(NSInteger, LTDebugSection) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     if ([self respondsToSelector:@selector(setEdgesForExtendedLayout:)]) {
-        self.edgesForExtendedLayout = UIRectEdgeNone;
+        [(id)self setValue:[NSNumber numberWithInteger:0] forKey:@"edgesForExtendedLayout"];
     }
     self.title = @"Debug";
     self.view.backgroundColor = [UIColor groupTableViewBackgroundColor];
@@ -121,7 +121,7 @@ typedef NS_ENUM(NSInteger, LTDebugSection) {
     if (!win) win = [(LTAppDelegate *)[[UIApplication sharedApplication] delegate] window];
     UIScreen *scr = [UIScreen mainScreen];
     CGSize native = CGSizeZero;
-    if ([scr respondsToSelector:@selector(nativeBounds)]) native = scr.nativeBounds.size;
+    if ([scr respondsToSelector:@selector(nativeBounds)]) { NSValue *v = [scr valueForKey:@"nativeBounds"]; native = [v CGRectValue].size; }
     UIEdgeInsets ins = UIEdgeInsetsZero;
 #if defined(__IPHONE_11_0) && __IPHONE_OS_VERSION_MAX_ALLOWED >= 110000
     if ([win respondsToSelector:@selector(safeAreaInsets)]) ins = win.safeAreaInsets;

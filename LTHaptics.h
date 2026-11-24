@@ -16,19 +16,18 @@ typedef NS_ENUM(NSInteger, LTHapticStrength) {
     LTHapticStrengthCount,
 };
 
-// A short tactile pulse from the vibration motor.
+// A short haptic pulse.
 //
-// The Taptic engine is deliberately unused. The feel this app wants is the
-// classic iPod click -- the motor's own buzz -- and the feedback generators
-// give the opposite of that: a synthetic tap from the actuator, crisp and
-// short. So modern hardware gets the same pulse the 3GS does instead of
-// something new. AudioServices is the only route to the motor and gives no way
-// to choose an actuator, so the motor is driven on every device.
+// On devices with a Taptic Engine, this prefers the Taptic Engine over the
+// vibration motor: iOS 10+ public UIFeedbackGenerator APIs when available,
+// otherwise a runtime-resolved private Taptic Engine fallback for older iOS
+// (e.g. iPhone 6s on iOS 9). On devices/OSes without Taptic Engine support, it
+// falls back to the vibration motor pulse (AudioServicesPlaySystemSoundWithVibration
+// when available, else the public vibrate sound). Vibration/haptics are disabled
+// on iOS 5 or lower.
 //
-// There is one private helper involved: AudioServicesPlaySystemSoundWithVibration
-// is absent from the SDK's link stub, so it is resolved with dlsym and a miss
-// falls back to the public vibrate sound. Both paths are resolved at runtime
-// because the app deploys back to iOS 6 and builds against the iOS 9 SDK.
+// All Taptic/motor APIs are resolved/guarded at runtime because the app deploys
+// back to iOS 4 and builds against older SDKs.
 @interface LTHaptics : NSObject
 
 // Short tap. Returns immediately; safe to call from a touch handler.

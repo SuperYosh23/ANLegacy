@@ -1,7 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 
-// Posted on the main thread when an image asked for with -imageForURL: has arrived (or failed); userInfo[@"url"].
+// Posted on the main thread when an image asked for with -imageForURL: has arrived (or failed); [userInfo objectForKey:@"url"].
 extern NSString * const S6ImageDidLoadNotification;
 
 // Remote images through the app's own network layer: memory cache, disk cache (Caches/images), at most a few

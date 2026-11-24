@@ -4,24 +4,24 @@
 
 - (NSDictionary *)dictionaryRepresentation {
     NSMutableDictionary *dict = [NSMutableDictionary dictionary];
-    if (self.title.length) dict[@"title"] = self.title;
-    if (self.artist.length) dict[@"artist"] = self.artist;
-    if (self.album.length) dict[@"album"] = self.album;
-    if (self.videoId.length) dict[@"videoId"] = self.videoId;
-    if (self.thumbnailURL.length) dict[@"thumbnail"] = self.thumbnailURL;
-    if (self.duration > 0) dict[@"duration"] = @(self.duration);
+    if (self.title.length) [dict setObject:self.title forKey:@"title"];
+    if (self.artist.length) [dict setObject:self.artist forKey:@"artist"];
+    if (self.album.length) [dict setObject:self.album forKey:@"album"];
+    if (self.videoId.length) [dict setObject:self.videoId forKey:@"videoId"];
+    if (self.thumbnailURL.length) [dict setObject:self.thumbnailURL forKey:@"thumbnail"];
+    if (self.duration > 0) [dict setObject:@(self.duration) forKey:@"duration"];
     return dict;
 }
 
 + (instancetype)trackWithDictionary:(NSDictionary *)dict {
     LTTrack *track = [[LTTrack alloc] init];
-    track.title = dict[@"title"];
-    track.artist = dict[@"artist"];
-    track.album = dict[@"album"];
-    track.videoId = dict[@"videoId"];
+    track.title = [dict objectForKey:@"title"];
+    track.artist = [dict objectForKey:@"artist"];
+    track.album = [dict objectForKey:@"album"];
+    track.videoId = [dict objectForKey:@"videoId"];
     // Desktop sync payloads use "thumbnail", our own format uses "thumbnailURL".
-    track.thumbnailURL = dict[@"thumbnailURL"] ?: dict[@"thumbnail"];
-    track.duration = [dict[@"duration"] doubleValue];
+    track.thumbnailURL = [dict objectForKey:@"thumbnailURL"] ?: [dict objectForKey:@"thumbnail"];
+    track.duration = [[dict objectForKey:@"duration"] doubleValue];
     return track;
 }
 
@@ -50,17 +50,17 @@
         @"name": self.name ?: @"",
         @"tracks": trackDicts,
     }];
-    if (self.coverPath.length) dict[@"coverPath"] = self.coverPath;
+    if (self.coverPath.length) [dict setObject:self.coverPath forKey:@"coverPath"];
     return dict;
 }
 
 + (instancetype)playlistWithDictionary:(NSDictionary *)dict {
     LTLocalPlaylist *playlist = [[LTLocalPlaylist alloc] init];
-    playlist.identifier = dict[@"identifier"];
-    playlist.name = dict[@"name"];
-    playlist.coverPath = dict[@"coverPath"];
+    playlist.identifier = [dict objectForKey:@"identifier"];
+    playlist.name = [dict objectForKey:@"name"];
+    playlist.coverPath = [dict objectForKey:@"coverPath"];
     [playlist.tracks removeAllObjects];
-    NSArray *trackDicts = dict[@"tracks"];
+    NSArray *trackDicts = [dict objectForKey:@"tracks"];
     if ([trackDicts isKindOfClass:[NSArray class]]) {
         for (NSDictionary *td in trackDicts) {
             LTTrack *track = [LTTrack trackWithDictionary:td];

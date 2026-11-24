@@ -1,4 +1,5 @@
 #import "LTStatsDetailViewController.h"
+#import "LTTraitCompat.h"
 #import "LTPlaylistStore.h"
 #import "LTPlayerController.h"
 #import "LTTabBarController.h"
@@ -38,7 +39,7 @@ static NSString *LTDetailFormatDuration(NSTimeInterval seconds) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     if ([self respondsToSelector:@selector(setEdgesForExtendedLayout:)]) {
-        self.edgesForExtendedLayout = UIRectEdgeNone;
+        [(id)self setValue:[NSNumber numberWithInteger:0] forKey:@"edgesForExtendedLayout"];
     }
     self.title = (_type == LTStatsDetailTypeTracks) ? @"Most Played" : @"Top Artists";
     self.view.backgroundColor = [LTTheme groupedBackground];
@@ -53,7 +54,7 @@ static NSString *LTDetailFormatDuration(NSTimeInterval seconds) {
     [self.view addSubview:_tableView];
 }
 
-- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+- (void)traitCollectionDidChange:(id)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     self.view.backgroundColor = [LTTheme groupedBackground];
     _tableView.backgroundColor = [LTTheme groupedBackground];

@@ -1,4 +1,5 @@
 #import "LTArtistSongsViewController.h"
+#import "LTTraitCompat.h"
 #import "LTYouTubeClient.h"
 #import "LTModel.h"
 #import "LTMediaCell.h"
@@ -31,7 +32,7 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     if ([self respondsToSelector:@selector(setEdgesForExtendedLayout:)]) {
-        self.edgesForExtendedLayout = UIRectEdgeNone;
+        [(id)self setValue:[NSNumber numberWithInteger:0] forKey:@"edgesForExtendedLayout"];
     }
     self.view.backgroundColor = [LTTheme background];
 
@@ -55,7 +56,7 @@
     self.tableView.tableHeaderView = header;
 }
 
-- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+- (void)traitCollectionDidChange:(id)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     self.view.backgroundColor = [LTTheme background];
     self.tableView.backgroundColor = [LTTheme background];

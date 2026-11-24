@@ -30,8 +30,8 @@
     if ((self = [super init])) {
         _smartIndex = index;
         _smartName = name;
-        _tracks = @[];
-        _seedTracks = @[];
+        _tracks = [NSArray array];
+        _seedTracks = [NSArray array];
     }
     return self;
 }
@@ -40,8 +40,8 @@
     if ((self = [super init])) {
         _smartName = name;
         _smartIndex = -1;
-        _tracks = @[];
-        _seedTracks = tracks ?: @[];
+        _tracks = [NSArray array];
+        _seedTracks = tracks ?: [NSArray array];
         // map legacy name to index
         NSArray *names = [LTSmartPlaylistDetailViewController smartPlaylistNames];
         _smartIndex = [names indexOfObject:name];
@@ -65,19 +65,19 @@
     if (index == 0) {
         NSArray *seeds = [store topPlayedTracks:5];
         if (!seeds.count) seeds = [store recentTracks];
-        return seeds ?: @[];
+        return seeds ?: [NSArray array];
     }
     if (index == 2) {
         NSArray *seeds = [store recentlyPlayedTracks:8];
         if (!seeds.count) seeds = [store topPlayedTracks:5];
-        return seeds ?: @[];
+        return seeds ?: [NSArray array];
     }
     // index 1 is artist-based, handled separately
-    return @[];
+    return [NSArray array];
 }
 
 - (NSArray *)artistNamesForIndex:(NSInteger)index {
-    if (index != 1) return @[];
+    if (index != 1) return [NSArray array];
     LTPlaylistStore *store = [LTPlaylistStore sharedStore];
     NSArray *artists = [store topArtists];
     NSMutableArray *names = [NSMutableArray array];
@@ -88,7 +88,7 @@
             if (n.length && ![n isEqualToString:@"Unknown Artist"]) [names addObject:n];
         }
     }
-    return names ?: @[];
+    return names ?: [NSArray array];
 }
 
 - (void)viewDidLoad {
@@ -120,7 +120,7 @@
     [header addSubview:detail];
     self.detailLabel = detail;
 
-    UIButton *saveBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIButton *saveBtn = [UIButton buttonWithType:UIButtonTypeRoundedRect];
     saveBtn.frame = CGRectMake(12, 50, self.view.bounds.size.width-24, 36);
     [saveBtn setTitle:@"Save to Library" forState:UIControlStateNormal];
     saveBtn.backgroundColor = [LTTheme fill];
@@ -218,7 +218,7 @@
     // Track-seed based (0 and 2)
     NSArray *seeds = [self seedTracksForIndex:self.smartIndex];
     if (!seeds.count) {
-        [self finishLoadingWithTracks:@[] fallback:NO];
+        [self finishLoadingWithTracks:[NSArray array] fallback:NO];
         return;
     }
     self.seedTracks = seeds;
@@ -281,14 +281,14 @@
     }
     // handle case where seeds contain non-track (should not happen)
     if (total == 0) {
-        [self finishLoadingWithTracks:@[] fallback:NO];
+        [self finishLoadingWithTracks:[NSArray array] fallback:NO];
     }
 }
 
 - (void)finishLoadingWithTracks:(NSArray *)tracks fallback:(BOOL)fallback {
     self.isLoading = NO;
     [self.spinner stopAnimating];
-    self.tracks = tracks ?: @[];
+    self.tracks = tracks ?: [NSArray array];
     if (self.tracks.count) {
         self.trackCountLabel.text = [NSString stringWithFormat:@"%@ • %lu tracks",
                                      fallback ? @"From your history" : @"Recommendations",
