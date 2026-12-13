@@ -68,8 +68,15 @@ static BOOL LTIsDarkCached = NO;
 static BOOL LTIsDarkCacheValid = NO;
 
 + (LTThemeStyle)currentTheme {
-    NSInteger raw = [[NSUserDefaults standardUserDefaults] integerForKey:(NSString *)kLTThemeKey];
-    if (raw < 0 || raw > LTThemeStyleModernDark) return LTThemeStyleNative;
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    if ([ud objectForKey:(NSString *)kLTThemeKey] == nil) {
+        if ([self supportsModernThemes]) {
+            return LTThemeStyleModernLight;
+        }
+        return LTThemeStyleNative;
+    }
+    NSInteger raw = [ud integerForKey:(NSString *)kLTThemeKey];
+    if (raw < 0 || raw > LTThemeStyleModernBlack) return LTThemeStyleNative;
     // A modern theme that was chosen on a newer device must not be carried
     // onto one that cannot run it: the stored choice is kept, but the app
     // falls back to the native theme here.
@@ -78,7 +85,7 @@ static BOOL LTIsDarkCacheValid = NO;
 }
 
 + (void)setCurrentTheme:(LTThemeStyle)theme {
-    if (theme < 0 || theme > LTThemeStyleModernDark) theme = LTThemeStyleNative;
+    if (theme < 0 || theme > LTThemeStyleModernBlack) theme = LTThemeStyleNative;
     // Belt and braces: the theme row is hidden where the modern themes cannot
     // run, but nothing should be able to select one here either.
     if (theme != LTThemeStyleNative && ![self supportsModernThemes]) theme = LTThemeStyleNative;
@@ -108,6 +115,7 @@ static BOOL LTIsDarkCacheValid = NO;
     switch (theme) {
         case LTThemeStyleModernLight: return @"Modern Light";
         case LTThemeStyleModernDark: return @"Modern Dark";
+        case LTThemeStyleModernBlack: return @"Modern Black";
         case LTThemeStyleNative:
         default: return @"Native";
     }
@@ -133,7 +141,7 @@ static BOOL LTIsDarkCacheValid = NO;
 + (BOOL)resolveIsDark {
     LTThemeStyle theme = [self currentTheme];
     if (theme == LTThemeStyleModernLight) return NO;
-    if (theme == LTThemeStyleModernDark) return YES;
+    if (theme == LTThemeStyleModernDark || theme == LTThemeStyleModernBlack) return YES;
     // Native: follow the OS (iOS 13+ trait collection). Unavailable on iOS 4/5.
     id traits = nil;
     UIWindow *window = [[UIApplication sharedApplication] keyWindow];
@@ -182,7 +190,7 @@ static UIColor *LTRGB(int hex) {
 
 + (UIStatusBarStyle)statusBarStyle {
     LTThemeStyle t = [self currentTheme];
-    if (t == LTThemeStyleModernDark) {
+    if (t == LTThemeStyleModernDark || t == LTThemeStyleModernBlack) {
         return (UIStatusBarStyle)1; /* UIStatusBarStyleLightContent */
     }
     return UIStatusBarStyleDefault;
@@ -190,7 +198,7 @@ static UIColor *LTRGB(int hex) {
 
 + (UIColor *)statusBarBackgroundColor {
     LTThemeStyle t = [self currentTheme];
-    if (t == LTThemeStyleModernDark) {
+    if (t == LTThemeStyleModernDark || t == LTThemeStyleModernBlack) {
         return [UIColor blackColor];
     }
     return [UIColor whiteColor];
@@ -199,6 +207,7 @@ static UIColor *LTRGB(int hex) {
 + (UIColor *)backgroundForTheme:(LTThemeStyle)t {
     if (t == LTThemeStyleModernLight) return LTRGB(0xFFFBFE);
     if (t == LTThemeStyleModernDark) return LTRGB(0x1C1B1F);
+    if (t == LTThemeStyleModernBlack) return [UIColor blackColor];
     return [self isDark] ? [UIColor blackColor] : [UIColor whiteColor];
 }
 
@@ -210,6 +219,7 @@ static UIColor *LTRGB(int hex) {
     LTThemeStyle t = [self currentTheme];
     if (t == LTThemeStyleModernLight) return LTRGB(0xFEF7FF);   // surface-dim
     if (t == LTThemeStyleModernDark) return LTRGB(0x141218);    // surface-dim
+    if (t == LTThemeStyleModernBlack) return [UIColor blackColor];
     return [self isDark] ? [UIColor blackColor] : [UIColor colorWithWhite:0.937f alpha:1.0f];
 }
 
@@ -217,6 +227,7 @@ static UIColor *LTRGB(int hex) {
     LTThemeStyle t = [self currentTheme];
     if (t == LTThemeStyleModernLight) return LTRGB(0xF0E9F1);   // surface-container
     if (t == LTThemeStyleModernDark) return LTRGB(0x211F26);    // surface-container
+    if (t == LTThemeStyleModernBlack) return [UIColor blackColor];
     return [self isDark] ? [UIColor colorWithWhite:0.11f alpha:1.0f] : [UIColor whiteColor];
 }
 
@@ -224,6 +235,7 @@ static UIColor *LTRGB(int hex) {
     LTThemeStyle t = [self currentTheme];
     if (t == LTThemeStyleModernLight) return LTRGB(0xE6E0E9);   // surface-container-high
     if (t == LTThemeStyleModernDark) return LTRGB(0x2B2930);    // surface-container-high
+    if (t == LTThemeStyleModernBlack) return [UIColor blackColor];
     return [self isDark] ? [UIColor colorWithWhite:0.17f alpha:1.0f] : [UIColor colorWithWhite:0.95f alpha:1.0f];
 }
 
@@ -231,12 +243,13 @@ static UIColor *LTRGB(int hex) {
     LTThemeStyle t = [self currentTheme];
     if (t == LTThemeStyleModernLight) return LTRGB(0xDCD6DE);   // surface-container-highest
     if (t == LTThemeStyleModernDark) return LTRGB(0x36343B);    // surface-container-highest
+    if (t == LTThemeStyleModernBlack) return [UIColor blackColor];
     return [self isDark] ? [UIColor colorWithWhite:0.18f alpha:1.0f] : [UIColor colorWithWhite:0.92f alpha:1.0f];
 }
 
 + (UIColor *)textForTheme:(LTThemeStyle)t {
     if (t == LTThemeStyleModernLight) return LTRGB(0x1D1B20);   // on-surface
-    if (t == LTThemeStyleModernDark) return LTRGB(0xE6E0E9);    // on-surface
+    if (t == LTThemeStyleModernDark || t == LTThemeStyleModernBlack) return LTRGB(0xE6E0E9);    // on-surface
     return [self isDark] ? [UIColor whiteColor] : [UIColor blackColor];
 }
 
@@ -247,14 +260,14 @@ static UIColor *LTRGB(int hex) {
 + (UIColor *)secondaryText {
     LTThemeStyle t = [self currentTheme];
     if (t == LTThemeStyleModernLight) return LTRGB(0x49454F);   // on-surface-variant
-    if (t == LTThemeStyleModernDark) return LTRGB(0xCAC4D0);    // on-surface-variant
+    if (t == LTThemeStyleModernDark || t == LTThemeStyleModernBlack) return LTRGB(0xCAC4D0);    // on-surface-variant
     return [self isDark] ? [UIColor colorWithWhite:0.92f alpha:0.6f] : [UIColor colorWithWhite:0.24f alpha:0.6f];
 }
 
 + (UIColor *)separator {
     LTThemeStyle t = [self currentTheme];
     if (t == LTThemeStyleModernLight) return LTRGB(0xCAC4D0);   // outline-variant
-    if (t == LTThemeStyleModernDark) return LTRGB(0x49454F);    // outline-variant
+    if (t == LTThemeStyleModernDark || t == LTThemeStyleModernBlack) return LTRGB(0x49454F);    // outline-variant
     return [self isDark] ? [UIColor colorWithWhite:0.33f alpha:0.6f] : [UIColor colorWithWhite:0.24f alpha:0.29f];
 }
 
@@ -403,7 +416,7 @@ static UIColor *LTRGB(int hex) {
         // Show the theme's own default in the Default row.
         LTThemeStyle t = [self currentTheme];
         if (t == LTThemeStyleModernLight) return LTRGB(0xB8475E);
-        if (t == LTThemeStyleModernDark) return LTRGB(0xFF8A9B);
+        if (t == LTThemeStyleModernDark || t == LTThemeStyleModernBlack) return LTRGB(0xFF8A9B);
         return [UIColor colorWithRed:0.1f green:0.4f blue:0.85f alpha:1.0f];
     }
     int hex = [self isDark] ? LTAccentDarkHex(index) : LTAccentLightHex(index);
@@ -417,13 +430,13 @@ static UIColor *LTRGB(int hex) {
     if (t != LTThemeStyleNative) {
         NSInteger index = [self accentPresetIndex];
         if (index > 0) {
-            int hex = (t == LTThemeStyleModernDark) ? LTAccentDarkHex(index) : LTAccentLightHex(index);
+            int hex = (t == LTThemeStyleModernDark || t == LTThemeStyleModernBlack) ? LTAccentDarkHex(index) : LTAccentLightHex(index);
             if (!hex) hex = LTAccentLightHex(index);
             if (hex) return LTRGB(hex);
         }
     }
     if (t == LTThemeStyleModernLight) return LTRGB(0xB8475E);   // primary
-    if (t == LTThemeStyleModernDark) return LTRGB(0xFF8A9B);    // primary
+    if (t == LTThemeStyleModernDark || t == LTThemeStyleModernBlack) return LTRGB(0xFF8A9B);    // primary
     return [UIColor colorWithRed:0.1f green:0.4f blue:0.85f alpha:1.0f];
 }
 

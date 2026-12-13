@@ -4,13 +4,14 @@
 // dark appearance. The app ships against old SDKs (iOS 9.3 / 11.2), so it cannot
 // use the iOS 13 dynamic system colors: dark mode is detected at runtime and the
 // matching plain color is returned. On iOS 12 and older -isDark is always NO.
-// Three looks. Native is what the app has always shipped: the standard UIKit
-// palette, only going dark when the OS says so. The modern pair is a rounded,
-// card-based look; Modern Dark is the same chrome on a dark canvas.
+// Looks. Native is what the app has always shipped: the standard UIKit
+// palette, only going dark when the OS says so. The modern themes are a rounded,
+// card-based look; Modern Dark is dark chrome, Modern Black is OLED black.
 typedef NS_ENUM(NSInteger, LTThemeStyle) {
     LTThemeStyleNative = 0,
     LTThemeStyleModernLight = 1,
     LTThemeStyleModernDark = 2,
+    LTThemeStyleModernBlack = 3,
 };
 
 // Posted after the theme changes, so the UI can rebuild itself. The app

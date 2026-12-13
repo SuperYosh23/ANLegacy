@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """Build every distributable in one go, all sharing a single version.
 
-Produces four artifacts that between them cover every supported device:
+Produces five artifacts that between them cover every supported device:
 
-  * rootful .deb   iphoneos-arm     armv7+arm64, iOS 6+   (Cydia/Sileo, rootful)
+  * rootful .deb   iphoneos-arm     armv7, iOS 6-10        (Cydia/Sileo, rootful)
   * rootless .deb  iphoneos-arm64   arm64, iOS 15+        (/var/jb, Dopamine etc.)
   * modern .ipa    arm64, iOS 11+, sdk 14.0               (16e and modern sideloads)
   * legacy .ipa    armv7, iOS 6+                          (old 32-bit sideloads)
+  * ios4 .deb      iphoneos-arm     armv7, iOS 4.0-5.x    (old rootful jailbreaks)
 
-The .deb is built by Theos and defines the version (e.g. 10-9+debug); the
-other three are derived from that same version so a release is always
-internally consistent.
+The rootful .deb is built by Theos and defines the version (e.g. 14). The other
+artifacts are derived from that same version so a release is internally
+consistent.
 
-Every run also copies all four files into versions/<version>/ so each build
-is kept as an immutable, self-contained snapshot.
+Every run also copies artifacts into versions/<version>/ as an immutable snapshot.
 
 Usage:
     ./make_release.py                 # make package, then build everything
@@ -40,8 +40,9 @@ import make_legacy_ipa  # noqa: E402
 import make_modern_ipa  # noqa: E402
 import make_rootless_deb  # noqa: E402
 
-THEOS = Path("/home/superyosh23/theos")
+THEOS = Path(os.environ.get("THEOS", str(Path.home() / "theos")))
 PACKAGE = "com.legacymusic.app"
+TOOLCHAIN = THEOS / "toolchain/linux/iphone/bin"
 
 
 def newest_rootful_deb() -> Path:
@@ -54,7 +55,7 @@ def newest_rootful_deb() -> Path:
     return debs[-1]
 
 
-LIPO = Path("/home/superyosh23/theos/toolchain/linux/iphone/bin/lipo")
+LIPO = TOOLCHAIN / "lipo"
 
 
 def armv7_only_deb(deb_path: Path) -> None:
@@ -62,60 +63,47 @@ def armv7_only_deb(deb_path: Path) -> None:
 
     Done after packaging rather than by changing ARCHS, because the rootless deb
     and the modern ipa are derived from the same fat binary and both need arm64.
-    Uses the system `ar` rather than writing the archive by hand.
     """
     work = Path(tempfile.mkdtemp(prefix="armv7only_"))
     try:
         subprocess.run(["ar", "x", str(deb_path)], cwd=str(work), check=True)
 
-        data_tar = next((p for p in work.iterdir()
-                         if p.name.startswith("data.tar")), None)
+        data_tar = next((p for p in work.iterdir() if p.name.startswith("data.tar")), None)
         if data_tar is None:
             raise SystemExit(f"no data.tar in {deb_path}")
         ext = data_tar.name[len("data.tar"):]
 
         extract_dir = work / "x"
         extract_dir.mkdir()
-        subprocess.run(["tar", "-xf", str(data_tar), "-C", str(extract_dir)],
-                       check=True)
+        subprocess.run(["tar", "-xf", str(data_tar), "-C", str(extract_dir)], check=True)
 
         exe = next(extract_dir.glob("Applications/*.app/LegacyMusic"), None)
         if exe is None:
             raise SystemExit(f"executable not found in {deb_path}")
-        subprocess.run([str(LIPO), str(exe), "-thin", "armv7",
-                        "-output", str(exe) + ".thin"], check=True)
-        (Path(str(exe) + ".thin")).replace(exe)
+        thin = Path(str(exe) + ".thin")
+        subprocess.run([str(LIPO), str(exe), "-thin", "armv7", "-output", str(thin)], check=True)
+        thin.replace(exe)
 
-        # Recompress with the same extension dm.pl used.
         inner = work / ("new.tar" + ext)
-        subprocess.run(["tar", "-cf", str(inner), "-C", str(extract_dir),
-                        "Applications"], check=True)
+        subprocess.run(["tar", "-cf", str(inner), "-C", str(extract_dir), "Applications"], check=True)
+        payload = work / ("data.tar" + ext)
         if ext == ".lzma":
-            subprocess.run(["xz", "--format=lzma", "-c", str(inner)],
-                           stdout=open(work / "payload", "wb"), check=True)
+            with payload.open("wb") as f:
+                subprocess.run(["xz", "--format=lzma", "-c", str(inner)], stdout=f, check=True)
         elif ext == ".gz":
-            subprocess.run(["gzip", "-c", str(inner)],
-                           stdout=open(work / "payload", "wb"), check=True)
+            with payload.open("wb") as f:
+                subprocess.run(["gzip", "-c", str(inner)], stdout=f, check=True)
+        elif ext == ".xz":
+            with payload.open("wb") as f:
+                subprocess.run(["xz", "-c", str(inner)], stdout=f, check=True)
         else:
-            inner.rename(work / "payload")
+            inner.replace(payload)
 
-        # Rebuild the .deb: debian-binary, control.tar.*, data.tar.*
         rebuild = work / "rebuilt.deb"
-        subprocess.run(["ar", "rcs", str(rebuild),
-                        "debian-binary",
-                        *sorted(p.name for p in work.iterdir()
-                                if p.name.startswith("control.tar")),
-                        "data.tar" + ext], cwd=str(work), check=True)
-        if (work / "payload").exists():
-            payload = (work / "payload").read_bytes()
-        else:
-            payload = (work / ("data.tar" + ext)).read_bytes()
-        (work / ("data.tar" + ext)).write_bytes(payload)
-        subprocess.run(["ar", "rcs", str(rebuild),
-                        "debian-binary",
-                        *sorted(p.name for p in work.iterdir()
-                                if p.name.startswith("control.tar")),
-                        "data.tar" + ext], cwd=str(work), check=True)
+        parts = ["debian-binary"] + sorted(
+            p.name for p in work.iterdir() if p.name.startswith("control.tar")
+        ) + ["data.tar" + ext]
+        subprocess.run(["ar", "rcs", str(rebuild), *parts], cwd=str(work), check=True)
         shutil.copyfile(rebuild, deb_path)
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -208,12 +196,25 @@ def verify_shipped_version(deb_path: Path) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(["ar", "x", str(deb_path)], cwd=tmp, check=True)
         data = next(Path(tmp).glob("data.tar.*"))
-        # tarfile's default mode transparently handles gz/xz/bz2.
         with tarfile.open(data) as tar:
-            plist = tar.extractfile("Applications/LegacyMusic.app/Info.plist")
-            if plist is None:
+            member = None
+            for name in ("./Applications/LegacyMusic.app/Info.plist", "Applications/LegacyMusic.app/Info.plist"):
+                try:
+                    member = tar.getmember(name)
+                    break
+                except KeyError:
+                    pass
+            if member is None:
+                for m in tar.getmembers():
+                    if m.name.endswith("LegacyMusic.app/Info.plist"):
+                        member = m
+                        break
+            if member is None:
                 raise SystemExit(f"{deb_path.name} has no Applications/LegacyMusic.app/Info.plist")
-            info = plistlib.loads(plist.read())
+            fh = tar.extractfile(member)
+            if fh is None:
+                raise SystemExit(f"{deb_path.name} has no readable Info.plist")
+            info = plistlib.loads(fh.read())
 
     for key in ("CFBundleVersion", "CFBundleShortVersionString"):
         got = info.get(key)
@@ -236,6 +237,30 @@ def run_make_package() -> None:
     # here aborts the release rather than shipping a binary that crashes on
     # launch for anyone still on iOS 6.
     run_ios6_gate()
+
+
+def build_ios4_deb(version: str, out: Path) -> Path:
+    """Build the iOS 4.0-5.x armv7 rootful deb from Makefile.ios4.
+
+    This is a separate binary (iOS 4.3 SDK/deployment 4.0, ARCLite shim) and
+    cannot be derived from the main iOS 6+ build.
+    """
+    env = os.environ.copy()
+    env["THEOS"] = str(THEOS)
+    env["PATH"] = f"{THEOS}/bin:" + env.get("PATH", "")
+    before = {p.resolve() for p in (HERE / "packages").glob(f"{PACKAGE}_*_iphoneos-arm.deb")}
+    print(f"==> make -f Makefile.ios4 package ({THEOS})")
+    subprocess.run(["make", "-f", "Makefile.ios4", "TARGET=iphone:clang:6.1:4.0", "package"], cwd=str(HERE), env=env, check=True)
+    after = sorted((HERE / "packages").glob(f"{PACKAGE}_*_iphoneos-arm.deb"), key=lambda p: p.stat().st_mtime)
+    new = [p for p in after if p.resolve() not in before]
+    src = new[-1] if new else (after[-1] if after else None)
+    if src is None:
+        raise SystemExit("iOS 4 package build produced no iphoneos-arm .deb")
+    out = Path(out).resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, out)
+    print(f"   [ios4] {src.name} -> {out.name}")
+    return out
 
 
 def archive(version: str, built: list) -> Path:
@@ -268,9 +293,15 @@ def main() -> None:
                         help="skip `make package`, reuse the newest rootful .deb")
     parser.add_argument("--no-armv7-only", action="store_true",
                         help="keep both slices in the rootful deb (unsafe on iOS < 11)")
-    parser.add_argument("--skip-debs", action="store_true", help="only build the .ipas")
-    parser.add_argument("--skip-ipas", action="store_true", help="only build the .debs")
+    parser.add_argument("--skip-debs", action="store_true", help="(ignored) all artifacts are always built")
+    parser.add_argument("--skip-ipas", action="store_true", help="(ignored) all artifacts are always built")
+    parser.add_argument("--ios4", action="store_true",
+                        help="(default) also build an extra iOS 4.0-5.x rootful deb from Makefile.ios4")
     args = parser.parse_args()
+    # Always build the full release set.
+    args.skip_debs = False
+    args.skip_ipas = False
+    args.ios4 = True
 
     if args.deb:
         rootful = Path(args.deb).resolve()
@@ -332,6 +363,12 @@ def main() -> None:
         make_rootless_deb.build_rootless_deb(source, rootless, version)
         built.append(("rootless deb", rootless, "iphoneos-arm64, /var/jb, iOS 15+",
                       f"ANLegacy-r{rel}-rootless.deb"))
+
+    if args.ios4:
+        ios4_out = HERE / "packages" / f"{PACKAGE}_{version}_iphoneos-arm-ios4.deb"
+        build_ios4_deb(version, ios4_out)
+        built.append(("ios4 deb    ", ios4_out, "iphoneos-arm, armv7, iOS 4.0-5.x",
+                      f"ANLegacy-r{rel}-ios4-rootful.deb"))
 
     # Strip arm64 from the rootful deb last: the ipa builders and the rootless
     # deb above all read the arm64 slice out of it, so thinning earlier would

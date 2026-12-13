@@ -22,6 +22,7 @@ static NSString *const kAuthBaseURL = @"https://listenbrainz.org/api/auth/";
 @property (nonatomic, copy) NSString *username;
 @property (nonatomic, strong) LTTrack *currentTrack;
 @property (nonatomic, assign) NSTimeInterval trackStartTime;
+@property (nonatomic, assign) BOOL flushing;
 @end
 
 @implementation LTListenBrainzScrobbler
@@ -157,23 +158,43 @@ static NSString *const kAuthBaseURL = @"https://listenbrainz.org/api/auth/";
 }
 
 - (void)flushPendingScrobbles {
-    if (!self.isConnected) return;
-    NSArray *pending = [self pendingScrobbles];
+    if (!self.isConnected || self.flushing) return;
+    NSMutableArray *pending = [self pendingScrobbles];
     if (!pending.count) return;
+    self.flushing = YES;
     LTLog(@"LB flushing %lu pending scrobbles", (unsigned long)pending.count);
-    NSMutableArray *remaining = [NSMutableArray array];
-    for (NSDictionary *d in pending) {
-        __block BOOL done = NO;
-        dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-        [self postMethod:@"track.scrobble" params:[d mutableCopy] completion:^(NSDictionary *json, NSError *err) {
-            if (err) { [remaining addObject:d]; LTLog(@"LB flush fail: %@", err); }
-            else LTLog(@"LB flushed %@ - %@", [d objectForKey:@"artist"], [d objectForKey:@"track"]);
-            done = YES;
-            dispatch_semaphore_signal(sem);
-        }];
-        dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+    [self flushPendingScrobbles:pending atIndex:0];
+}
+
+- (void)flushPendingScrobbles:(NSMutableArray *)pending atIndex:(NSUInteger)index {
+    if (!self.isConnected) {
+        self.flushing = NO;
+        [self savePendingScrobbles:pending];
+        return;
     }
-    [self savePendingScrobbles:remaining];
+    while (index < pending.count) {
+        NSDictionary *d = [pending objectAtIndex:index];
+        if (![d isKindOfClass:[NSDictionary class]]) { index++; continue; }
+        NSUInteger current = index;
+        __unsafe_unretained LTListenBrainzScrobbler *weakSelf = self;
+        [self postMethod:@"track.scrobble" params:[d mutableCopy] completion:^(NSDictionary *json, NSError *err) {
+            LTListenBrainzScrobbler *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            if (err) {
+                LTLog(@"LB flush fail: %@", err);
+                [strongSelf savePendingScrobbles:pending];
+                strongSelf.flushing = NO;
+                return;
+            }
+            LTLog(@"LB flushed %@ - %@", [d objectForKey:@"artist"], [d objectForKey:@"track"]);
+            [pending removeObjectAtIndex:current];
+            [strongSelf savePendingScrobbles:pending];
+            [strongSelf flushPendingScrobbles:pending atIndex:current];
+        }];
+        return;
+    }
+    [self savePendingScrobbles:pending];
+    self.flushing = NO;
 }
 
 - (void)scrobbleTrack:(LTTrack *)track timestamp:(NSTimeInterval)ts {

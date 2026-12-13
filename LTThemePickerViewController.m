@@ -47,7 +47,7 @@ static void LTRoundChip(UIView *view, CGFloat radius) {
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 1; }
 
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return 3; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return 4; }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     return @"The swatch shows each theme's background, text and accent colour. Accent Color appears in Appearance when a Modern theme is selected.";

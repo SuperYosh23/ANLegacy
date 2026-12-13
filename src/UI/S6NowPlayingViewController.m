@@ -556,7 +556,11 @@ enum { S6QueueNow, S6QueueUser, S6QueueNext, S6QueueSectionCount };
 
 - (BOOL)prefersStatusBarHidden { return YES; }
 - (BOOL)shouldAutorotate { return YES; }
-- (NSUInteger)supportedInterfaceOrientations { return S6IsPad() ? UIInterfaceOrientationMaskAll : UIInterfaceOrientationMaskPortrait; }
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 70000
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+#else
+- (NSUInteger)supportedInterfaceOrientations {
+#endif return S6IsPad() ? UIInterfaceOrientationMaskAll : UIInterfaceOrientationMaskPortrait; }
 
 - (void)viewWillLayoutSubviews
 {

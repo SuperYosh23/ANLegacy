@@ -23,6 +23,9 @@ LegacyMusic_FILES = main.m \
 	LTGraphics.m \
 	LTHaptics.m \
 	LTHapticStrengthViewController.m \
+	LTSleepTimerPickerViewController.m \
+	LTLoadingTimePickerViewController.m \
+	LTAppIconPickerViewController.m \
 	LTLog.m \
 	LTTextPrompt.m \
 	LTAppIcon.m \

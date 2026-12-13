@@ -1154,7 +1154,7 @@ static UIImage *LTTintedImage(UIImage *image, UIColor *color) {
 - (void)applyCircleToButton:(UIButton *)button diameter:(CGFloat)diameter {
     if (diameter <= 0.0f) return;
     button.layer.cornerRadius = diameter / 2.0f;
-    button.layer.backgroundColor = [UIColor whiteColor].CGColor;
+    button.layer.backgroundColor = ([LTTheme isModern] ? [LTTheme cellBackground] : [UIColor whiteColor]).CGColor;
     // In the modern themes the main play key gets a thin accent ring, making
     // it the clear focal point of the row. The other discs stay plain.
     if (button == self.playButton && [LTTheme isModern]) {
@@ -1250,11 +1250,12 @@ static const CGFloat transportRowButtonSize = 36.0f;
     CGFloat size = 30.0f;
     // The pill keeps the same margin from the top and the right as the rest
     // of the screen's furniture.
-    const CGFloat margin = 10.0f;
+    const CGFloat topMargin = 0.0f;
+    const CGFloat sideMargin = 8.0f;
     // A small pill just behind the pair, matching the transport bar's treatment.
     const CGFloat pad = 5.0f;
-    CGFloat y = LTSafeAreaTop(self.view) + margin;
-    CGFloat right = width - margin - pad;
+    CGFloat y = LTSafeAreaTop(self.view) + topMargin;
+    CGFloat right = width - sideMargin - pad;
     CGFloat left = right - size * 2.0f - 4.0f;
     self.airPlayButton.frame = CGRectMake(left, y, size, size);
     self.playlistButton.frame = CGRectMake(right - size, y, size, size);
@@ -1806,6 +1807,9 @@ static const CGFloat transportRowButtonSize = 36.0f;
         [self applyCircleToButton:self.shuffleButton diameter:sideSize];
         [self applyCircleToButton:self.repeatButton diameter:sideSize];
         [self useTransportCircles];
+        self.airPlayButton.hidden = NO;
+        self.playlistButton.hidden = NO;
+        [self layoutUtilityButtonsTopRight];
     } else {
         // Shuffle and loop get the same size as the transport keys, so all five
         // glyphs line up on the one white pill below them.
@@ -2508,8 +2512,12 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
     return YES;
 }
 
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 70000
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+#else
 - (NSUInteger)supportedInterfaceOrientations {
-    return (NSUInteger)UIInterfaceOrientationMaskAll;
+#endif
+    return UIInterfaceOrientationMaskAll;
 }
 
 #pragma mark - Refresh
@@ -2925,21 +2933,27 @@ static NSString * const kLTDrawerGlossName = @"LTDrawerGloss";
         UIImage *repeatSelected = [LTGraphics repeatIconOfSize:smallGlyph color:highlighted];
         UIImage *repeatOneNormal = [LTGraphics repeatOneIconOfSize:smallGlyph color:normal];
         UIImage *repeatOneSelected = [LTGraphics repeatOneIconOfSize:smallGlyph color:highlighted];
-        if (!repeatNormal) {
+        BOOL repeatFromBitmap = !repeatNormal;
+        BOOL repeatOneFromBitmap = !repeatOneNormal;
+        if (repeatFromBitmap) {
             repeatNormal = [UIImage imageNamed:@"IcoRepeat"];
             repeatSelected = [UIImage imageNamed:@"IcoRepeatBlue"];
         }
-        if (!repeatOneNormal) {
+        if (repeatOneFromBitmap) {
             repeatOneNormal = [UIImage imageNamed:@"IcoRepeatOne"];
             repeatOneSelected = [UIImage imageNamed:@"IcoRepeatOneBlue"];
         }
         // The bundled bitmaps are in one fixed colour, so the modern themes
         // recolour them the same way they recolour the Lucide glyphs.
         if ([LTTheme isModern]) {
-            repeatNormal = LTTintedImage(repeatNormal, normal);
-            repeatSelected = LTTintedImage(repeatSelected, highlighted);
-            repeatOneNormal = LTTintedImage(repeatOneNormal, normal);
-            repeatOneSelected = LTTintedImage(repeatOneSelected, highlighted);
+            if (repeatFromBitmap) {
+                repeatNormal = LTTintedImage(repeatNormal, normal);
+                repeatSelected = LTTintedImage(repeatSelected, highlighted);
+            }
+            if (repeatOneFromBitmap) {
+                repeatOneNormal = LTTintedImage(repeatOneNormal, normal);
+                repeatOneSelected = LTTintedImage(repeatOneSelected, highlighted);
+            }
         }
         BOOL repeatOne = (controller.repeatMode == LTRepeatModeOne);
         [self.repeatButton setImage:(repeatOne ? repeatOneNormal : repeatNormal) forState:UIControlStateNormal];

@@ -1,6 +1,7 @@
 ﻿#import "S6Player.h"
 #import <objc/message.h>
 #import "S6PlaybackEngine.h"
+#import "S6AudioFile.h"
 #import "S6Models.h"
 #import "S6SpClient.h"
 #import "S6Catalog.h"
@@ -264,6 +265,35 @@ static void S6Shuffle(NSMutableArray *a)
     dispatch_async(_loadQueue, ^{
         NSError *error = nil;
         S6PlaybackItem *item = [S6PlaybackItem loadTrack:track quality:quality error:&error];
+        if (item) {
+            NSInteger bufSeconds = [S6Settings streamBufferSeconds];
+            NSTimeInterval waitStart = [NSDate timeIntervalSinceReferenceDate];
+            // Wait for the chosen pre-buffer before starting playback.
+            while (token == self->_loadToken && !item.file.finished && !item.file.error) {
+                if (bufSeconds != 0 && [NSDate timeIntervalSinceReferenceDate] - waitStart > 30.0) break;
+                NSUInteger length = item.file.length;
+                if (bufSeconds == 0) {
+                    // Molasses: whole song before it starts.
+                    if (length > 0) [item.file waitForBytes:length timeout:0.25];
+                    else [item.file waitForBytes:item.file.available + 16384 timeout:0.25];
+                } else {
+                    if (length == 0 || item.durationMs <= 0) {
+                        // Unknown size/duration yet; give it a moment to arrive.
+                        [item.file waitForBytes:item.file.available + 16384 timeout:0.25];
+                        if (item.file.finished || item.file.error) break;
+                        continue;
+                    }
+                    double frac = (double)(bufSeconds * 1000) / (double)item.durationMs;
+                    if (frac > 1.0) frac = 1.0;
+                    NSUInteger want = (NSUInteger)((double)length * frac);
+                    if (want < 1) want = 1;
+                    if (want > length) want = length;
+                    if (item.file.available >= want) break;
+                    [item.file waitForBytes:want timeout:0.25];
+                }
+                if (bufSeconds == 0 && item.file.finished) break;
+            }
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (token != self->_loadToken) { [item cancel]; return; }
             self.loading = NO;

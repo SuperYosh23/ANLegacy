@@ -18,6 +18,18 @@ static const CGFloat LTCardPadding = 12.0f;
 // The gap between an indicator in the margin and the card beside it.
 static const CGFloat LTIndicatorGap = 8.0f;
 
+// The cell's original background colour, kept so Native can put it back
+// untouched.
+static const void *kLTCellOriginalBackgroundKey = &kLTCellOriginalBackgroundKey;
+// The cell's own accessory type, so it can be put back.
+static const void *kLTCellAccessoryTypeKey = &kLTCellAccessoryTypeKey;
+// The accessory the screen last set, and the one we have taken into the card.
+static const void *kLTAccessoryWantedKey = &kLTAccessoryWantedKey;
+static const void *kLTAccessoryHeldKey = &kLTAccessoryHeldKey;
+// Set while we are taking the accessory for ourselves, so that our own
+// change is not mistaken for the screen's.
+static const void *kLTAccessoryTakingKey = &kLTAccessoryTakingKey;
+
 // One row of the list, drawn by us.
 //
 // The content is taken from the cell the table view handed us - the title, the
@@ -37,6 +49,7 @@ static const CGFloat LTIndicatorGap = 8.0f;
 // which is outside the card, so the themed table moves them into the card and
 // places them by hand.
 @property (nonatomic, strong) UIView *accessoryControl;
+@property (nonatomic, assign) CGFloat accessoryReservedWidth;
 // Where the cell's content view is, in the row's own coordinates. The
 // platform moves it aside when the cell is in editing mode, and the row's
 // contents follow it so they clear the editing controls.
@@ -75,13 +88,23 @@ static const CGFloat LTIndicatorGap = 8.0f;
 
 - (void)setAccessoryControl:(UIView *)accessoryControl {
     if (_accessoryControl == accessoryControl) {
-        // Something took the control out of the row - emptying the cell's
-        // accessory view does exactly that - so it goes back in.
         if (accessoryControl && accessoryControl.superview != self) {
+            if ([accessoryControl.superview isKindOfClass:[LTCardRowView class]]) {
+                LTCardRowView *oldRow = (LTCardRowView *)accessoryControl.superview;
+                if (oldRow != self) oldRow->_accessoryControl = nil;
+            }
             [self addSubview:accessoryControl];
             [self setNeedsLayout];
         }
         return;
+    }
+    if (accessoryControl && [accessoryControl.superview isKindOfClass:[LTCardRowView class]]) {
+        LTCardRowView *oldRow = (LTCardRowView *)accessoryControl.superview;
+        if (oldRow != self) oldRow->_accessoryControl = nil;
+    }
+    if (_accessoryControl && [_accessoryControl.superview isKindOfClass:[LTCardRowView class]]) {
+        LTCardRowView *oldRow = (LTCardRowView *)_accessoryControl.superview;
+        if (oldRow != self) oldRow->_accessoryControl = nil;
     }
     [_accessoryControl removeFromSuperview];
     _accessoryControl = accessoryControl;
@@ -267,6 +290,9 @@ static const CGFloat LTIndicatorGap = 8.0f;
     if (self.accessoryControl) {
         accessoryWidth = CGRectGetWidth(self.accessoryControl.frame) + 8.0f;
         textWidth -= accessoryWidth;
+    } else if (self.accessoryReservedWidth > 0.0f) {
+        accessoryWidth = self.accessoryReservedWidth + 8.0f;
+        textWidth -= accessoryWidth;
     }
     if (textWidth < 20.0f) textWidth = 20.0f;
 
@@ -334,18 +360,6 @@ static const CGFloat LTIndicatorGap = 8.0f;
 
 @end
 
-// The cell's original background colour, kept so Native can put it back
-// untouched.
-static const void *kLTCellOriginalBackgroundKey = &kLTCellOriginalBackgroundKey;
-// The cell's own accessory type, so it can be put back.
-static const void *kLTCellAccessoryTypeKey = &kLTCellAccessoryTypeKey;
-// The accessory the screen last set, and the one we have taken into the card.
-static const void *kLTAccessoryWantedKey = &kLTAccessoryWantedKey;
-static const void *kLTAccessoryHeldKey = &kLTAccessoryHeldKey;
-// Set while we are taking the accessory for ourselves, so that our own
-// change is not mistaken for the screen's.
-static const void *kLTAccessoryTakingKey = &kLTAccessoryTakingKey;
-
 // The screen sets the cell's accessory view in -tableView:cellForRowAtIndexPath:,
 // and the themed table takes it into the card afterwards. Once the table has
 // taken it the cell's own accessory view is empty, so the two can no longer be
@@ -379,6 +393,7 @@ static void LTSwizzleAccessoryRecording(void) {
 
 @implementation LTThemedTableView {
     BOOL _loggedGeometry;
+    BOOL _appliedModernRows;
 }
 
 - (id)initWithFrame:(CGRect)frame style:(UITableViewStyle)style {
@@ -392,12 +407,17 @@ static void LTSwizzleAccessoryRecording(void) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    [self applySeparatorStyle];
     if (![LTTheme isModern]) {
-        [self restoreNativeCells];
+        if (self->_appliedModernRows) {
+            [self restoreNativeCells];
+            [self applySeparatorStyle];
+            self->_appliedModernRows = NO;
+        }
         return;
     }
+    [self applySeparatorStyle];
     [self applyModernRows];
+    self->_appliedModernRows = YES;
 }
 
 // Turns the platform's separators off.
@@ -539,6 +559,22 @@ static void LTSwizzleAccessoryRecording(void) {
 // The screen's choice is compared with the one we are holding, so that a row
 // which gains, loses or changes its accessory is picked up.
 - (void)takeAccessoryFromCell:(UITableViewCell *)cell intoRow:(LTCardRowView *)row {
+    UIView *wanted = objc_getAssociatedObject(cell, kLTAccessoryWantedKey);
+
+    // On iOS 11+, stock UISwitch renders/taps unreliably when reparented out of
+    // the cell into our custom row. Leave it as the cell's accessoryView.
+    if (wanted && [wanted isKindOfClass:[UISwitch class]] &&
+        [[[UIDevice currentDevice] systemVersion] integerValue] >= 11) {
+        UIView *held = objc_getAssociatedObject(cell, kLTAccessoryHeldKey);
+        if (wanted != held) {
+            objc_setAssociatedObject(cell, kLTAccessoryHeldKey, wanted, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [self themeAccessory:wanted];
+        }
+        row.accessoryControl = nil;
+        row.accessoryReservedWidth = CGRectGetWidth(wanted.frame) > 0 ? CGRectGetWidth(wanted.frame) : 51.0f;
+        return;
+    }
+
     // The cell must not keep the accessory, whatever it was set to. The
     // platform lays an accessory out against the cell's own edge, which is
     // outside the card, and it narrows the cell's content view to make room
@@ -559,12 +595,13 @@ static void LTSwizzleAccessoryRecording(void) {
         objc_setAssociatedObject(cell, kLTAccessoryTakingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
 
-    UIView *wanted = objc_getAssociatedObject(cell, kLTAccessoryWantedKey);
+    wanted = objc_getAssociatedObject(cell, kLTAccessoryWantedKey);
     UIView *held = objc_getAssociatedObject(cell, kLTAccessoryHeldKey);
     if (wanted != held) {
         objc_setAssociatedObject(cell, kLTAccessoryHeldKey, wanted, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (wanted) [self themeAccessory:wanted];
     }
+    row.accessoryReservedWidth = 0.0f;
     // The control has to be in the row, whatever happened above: emptying the
     // cell's accessory view takes the view out of the row, and nothing puts
     // it back unless the row is told to.

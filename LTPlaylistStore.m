@@ -1602,11 +1602,29 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     self.downloadingTrack = track;
     [self postProgressStatus:@"fetching"];
     __unsafe_unretained LTPlaylistStore *weakSelf = self;
-    [[LTYouTubeClient sharedClient] streamURLForVideo:track.videoId completion:^(NSString *streamURL, BOOL muxedStream, NSInteger audioBitrateKbps, NSError *error) {
+    NSString *videoId = track.videoId ?: @"";
+    [[LTYouTubeClient sharedClient] streamURLForVideo:videoId completion:^(NSString *streamURL, BOOL muxedStream, NSInteger audioBitrateKbps, NSError *error) {
         LTPlaylistStore *strongSelf = weakSelf;
         if (!strongSelf) return;
+        if (strongSelf.activeItem != item || ![strongSelf.downloadingVideoId isEqualToString:videoId]) return;
+        if (strongSelf.downloadCancelled || strongSelf.downloadCancelling) {
+            LTLog(@"STORE DL stream resolved but download was cancelled for %@", videoId);
+            strongSelf.downloadingVideoId = nil;
+            strongSelf.downloadingTrack = nil;
+            LTDownloadItem *cancelledItem = strongSelf.activeItem;
+            strongSelf.activeItem = nil;
+            if (strongSelf.downloadCancelling) {
+                [strongSelf releaseItem:cancelledItem];
+            } else {
+                if (cancelledItem) [strongSelf.downloadQueue insertObject:cancelledItem atIndex:0];
+            }
+            [strongSelf saveDownloadQueue];
+            [strongSelf postDownloadQueueChanged];
+            [strongSelf finishDownloads];
+            return;
+        }
         if (error || !streamURL.length) {
-            LTLog(@"STORE DL stream error %@ for %@", error, track.videoId);
+            LTLog(@"STORE DL stream error %@ for %@", error, videoId);
             strongSelf.downloadingVideoId = nil;
             strongSelf.downloadingTrack = nil;
             strongSelf.downloadIndex += 1;
@@ -1617,8 +1635,8 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
             return;
         }
         strongSelf.downloadingMuxed = muxedStream;
-        [strongSelf recordBitrateKbps:audioBitrateKbps forVideoId:track.videoId];
-        [strongSelf startDownloadURL:streamURL videoId:track.videoId];
+        [strongSelf recordBitrateKbps:audioBitrateKbps forVideoId:videoId];
+        [strongSelf startDownloadURL:streamURL videoId:videoId];
     }];
 }
 

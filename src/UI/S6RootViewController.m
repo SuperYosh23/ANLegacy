@@ -103,7 +103,11 @@ static __unsafe_unretained S6RootViewController *S6RootShared;
 - (void)remoteControlReceivedWithEvent:(UIEvent *)event { [[S6Player shared] handleRemoteEvent:event]; }
 
 - (BOOL)shouldAutorotate { return YES; }
-- (NSUInteger)supportedInterfaceOrientations { return S6IsPad() ? UIInterfaceOrientationMaskAll : UIInterfaceOrientationMaskPortrait; }
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 70000
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+#else
+- (NSUInteger)supportedInterfaceOrientations {
+#endif return S6IsPad() ? UIInterfaceOrientationMaskAll : UIInterfaceOrientationMaskPortrait; }
 - (BOOL)shouldAutorotateToInterfaceOrientation:(UIInterfaceOrientation)o { return S6IsPad() || o == UIInterfaceOrientationPortrait; }
 
 #pragma mark - Layout

@@ -1639,7 +1639,11 @@ typedef NS_ENUM(NSInteger, LTiPodWheelButton) {
     return NO;
 }
 
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 70000
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+#else
 - (NSUInteger)supportedInterfaceOrientations {
+#endif
     return UIInterfaceOrientationMaskPortrait;
 }
 

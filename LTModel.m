@@ -13,15 +13,24 @@
     return dict;
 }
 
+static NSString *LTStringFromDict(NSDictionary *dict, NSString *key) {
+    id v = [dict objectForKey:key];
+    return [v isKindOfClass:[NSString class]] ? v : @"";
+}
+
 + (instancetype)trackWithDictionary:(NSDictionary *)dict {
+    if (![dict isKindOfClass:[NSDictionary class]]) return nil;
     LTTrack *track = [[LTTrack alloc] init];
-    track.title = [dict objectForKey:@"title"];
-    track.artist = [dict objectForKey:@"artist"];
-    track.album = [dict objectForKey:@"album"];
-    track.videoId = [dict objectForKey:@"videoId"];
+    track.title = LTStringFromDict(dict, @"title");
+    track.artist = LTStringFromDict(dict, @"artist");
+    track.album = LTStringFromDict(dict, @"album");
+    track.videoId = LTStringFromDict(dict, @"videoId");
     // Desktop sync payloads use "thumbnail", our own format uses "thumbnailURL".
-    track.thumbnailURL = [dict objectForKey:@"thumbnailURL"] ?: [dict objectForKey:@"thumbnail"];
-    track.duration = [[dict objectForKey:@"duration"] doubleValue];
+    NSString *thumb = LTStringFromDict(dict, @"thumbnailURL");
+    if (!thumb.length) thumb = LTStringFromDict(dict, @"thumbnail");
+    track.thumbnailURL = thumb;
+    id dur = [dict objectForKey:@"duration"];
+    track.duration = [dur respondsToSelector:@selector(doubleValue)] ? [dur doubleValue] : 0;
     return track;
 }
 
@@ -55,14 +64,16 @@
 }
 
 + (instancetype)playlistWithDictionary:(NSDictionary *)dict {
+    if (![dict isKindOfClass:[NSDictionary class]]) return nil;
     LTLocalPlaylist *playlist = [[LTLocalPlaylist alloc] init];
-    playlist.identifier = [dict objectForKey:@"identifier"];
-    playlist.name = [dict objectForKey:@"name"];
-    playlist.coverPath = [dict objectForKey:@"coverPath"];
+    playlist.identifier = LTStringFromDict(dict, @"identifier");
+    playlist.name = LTStringFromDict(dict, @"name");
+    playlist.coverPath = LTStringFromDict(dict, @"coverPath");
     [playlist.tracks removeAllObjects];
     NSArray *trackDicts = [dict objectForKey:@"tracks"];
     if ([trackDicts isKindOfClass:[NSArray class]]) {
-        for (NSDictionary *td in trackDicts) {
+        for (id td in trackDicts) {
+            if (![td isKindOfClass:[NSDictionary class]]) continue;
             LTTrack *track = [LTTrack trackWithDictionary:td];
             if (track.videoId.length) [playlist.tracks addObject:track];
         }
@@ -85,14 +96,15 @@
     return d;
 }
 + (instancetype)seedWithDictionary:(NSDictionary *)dict {
+    if (![dict isKindOfClass:[NSDictionary class]]) return nil;
     LTStationSeed *s = [[LTStationSeed alloc] init];
-    s.type = [dict objectForKey:@"type"];
-    s.videoId = [dict objectForKey:@"videoId"];
-    s.artist = [dict objectForKey:@"artist"];
-    s.album = [dict objectForKey:@"album"];
-    s.title = [dict objectForKey:@"title"];
-    s.thumbnailURL = [dict objectForKey:@"thumbnailURL"];
-    s.browseId = [dict objectForKey:@"browseId"];
+    s.type = LTStringFromDict(dict, @"type");
+    s.videoId = LTStringFromDict(dict, @"videoId");
+    s.artist = LTStringFromDict(dict, @"artist");
+    s.album = LTStringFromDict(dict, @"album");
+    s.title = LTStringFromDict(dict, @"title");
+    s.thumbnailURL = LTStringFromDict(dict, @"thumbnailURL");
+    s.browseId = LTStringFromDict(dict, @"browseId");
     return s;
 }
 @end
@@ -111,18 +123,18 @@
     return d;
 }
 + (instancetype)stationWithDictionary:(NSDictionary *)dict {
+    if (![dict isKindOfClass:[NSDictionary class]]) return nil;
     LTStation *st = [[LTStation alloc] init];
-    st.identifier = [dict objectForKey:@"identifier"];
-    st.name = [dict objectForKey:@"name"];
-    st.coverPath = [dict objectForKey:@"coverPath"];
+    st.identifier = LTStringFromDict(dict, @"identifier");
+    st.name = LTStringFromDict(dict, @"name");
+    st.coverPath = LTStringFromDict(dict, @"coverPath");
     NSMutableArray *arr = [NSMutableArray array];
     NSArray *seeds = [dict objectForKey:@"seeds"];
     if ([seeds isKindOfClass:[NSArray class]]) {
         for (id s in seeds) {
-            if ([s isKindOfClass:[NSDictionary class]]) {
-                LTStationSeed *seed = [LTStationSeed seedWithDictionary:s];
-                if (seed) [arr addObject:seed];
-            }
+            if (![s isKindOfClass:[NSDictionary class]]) continue;
+            LTStationSeed *seed = [LTStationSeed seedWithDictionary:s];
+            if (seed) [arr addObject:seed];
         }
     }
     st.seeds = arr;

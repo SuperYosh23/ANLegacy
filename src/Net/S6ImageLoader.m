@@ -157,7 +157,11 @@ static UIImage *S6DecodeImage(NSData *data, CGFloat maxPixels, BOOL animate, NSU
 @property (nonatomic, strong) NSMutableArray *queue;          // jobs not started yet, the newest last
 @property (nonatomic, strong) NSMutableDictionary *failed;    // url -> NSDate
 @property (nonatomic) NSInteger running;
+#if OS_OBJECT_USE_OBJC
+@property (nonatomic, strong) dispatch_queue_t workQueue;
+#else
 @property (nonatomic, assign) dispatch_queue_t workQueue;
+#endif
 @property (nonatomic, copy) NSString *directory;
 @end
 
@@ -181,7 +185,10 @@ static UIImage *S6DecodeImage(NSData *data, CGFloat maxPixels, BOOL animate, NSU
         _queue = [NSMutableArray array];
         _failed = [NSMutableDictionary dictionary];
         _animationAllowed = YES;
-        self.workQueue = dispatch_queue_create("com.samcejko.sixify.images", NULL /* was DISPATCH_QUEUE_CONCURRENT */);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-unsafe-retained-assign"
+self.workQueue = dispatch_queue_create("com.samcejko.sixify.images", NULL /* was DISPATCH_QUEUE_CONCURRENT */);
+#pragma clang diagnostic pop
         _directory = [[S6Utils cachesPath] stringByAppendingPathComponent:@"images"];
         [[NSFileManager defaultManager] createDirectoryAtPath:_directory withIntermediateDirectories:YES attributes:nil error:NULL];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(clearMemory)

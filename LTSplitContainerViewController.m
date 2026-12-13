@@ -202,8 +202,12 @@ typedef NS_ENUM(NSInteger, LTSidebarMode) {
 }
 #endif
 
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 70000
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+#else
 - (NSUInteger)supportedInterfaceOrientations {
-    return (NSUInteger)UIInterfaceOrientationMaskAll;
+#endif
+    return UIInterfaceOrientationMaskAll;
 }
 
 - (BOOL)shouldAutorotate {
