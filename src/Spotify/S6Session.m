@@ -15,7 +15,11 @@ static const NSTimeInterval S6ReadTimeout = 150;      // no Ping for this long: 
 static const NSTimeInterval S6MaxRetryDelay = 60;
 
 @interface S6PendingKey : NSObject
+#if OS_OBJECT_USE_OBJC
+@property (nonatomic, strong) dispatch_semaphore_t done;
+#else
 @property (nonatomic, assign) dispatch_semaphore_t done;
+#endif
 @property (nonatomic, strong) NSData *key;
 @property (nonatomic, strong) NSError *error;
 @end
@@ -23,7 +27,11 @@ static const NSTimeInterval S6MaxRetryDelay = 60;
 @end
 
 @interface S6PendingMercury : NSObject
+#if OS_OBJECT_USE_OBJC
+@property (nonatomic, strong) dispatch_semaphore_t done;
+#else
 @property (nonatomic, assign) dispatch_semaphore_t done;
+#endif
 @property (nonatomic, strong) NSMutableArray *parts;
 @property (nonatomic, strong) NSData *partial;
 @property (nonatomic) NSInteger status;
@@ -429,7 +437,10 @@ static const NSTimeInterval S6MaxRetryDelay = 60;
     for (int attempt = 0; attempt < 3; attempt++) {
         if (![self waitUntilReady:20 error:error]) return nil;
         S6PendingKey *pending = [[S6PendingKey alloc] init];
-        pending.done = dispatch_semaphore_create(0);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-unsafe-retained-assign"
+pending.done = dispatch_semaphore_create(0);
+#pragma clang diagnostic pop
         uint32_t seq;
         S6AccessPoint *ap;
         @synchronized (self) {
@@ -488,7 +499,10 @@ static NSData *S6U16(NSUInteger v)
 {
     if (![self waitUntilReady:20 error:error]) return nil;
     S6PendingMercury *pending = [[S6PendingMercury alloc] init];
-    pending.done = dispatch_semaphore_create(0);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-unsafe-retained-assign"
+pending.done = dispatch_semaphore_create(0);
+#pragma clang diagnostic pop
     pending.parts = [NSMutableArray array];
     uint64_t n;
     S6AccessPoint *ap;

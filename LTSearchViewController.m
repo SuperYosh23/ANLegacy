@@ -227,9 +227,10 @@
 
 - (id)itemAtIndexPath:(NSIndexPath *)indexPath {
     if ([self hasLocalSection] && indexPath.section == 0) {
-        if (indexPath.row >= (NSInteger)self.localResults.count) return nil;
+        if (indexPath.row < 0 || indexPath.row >= (NSInteger)self.localResults.count) return nil;
         return [self.localResults objectAtIndex:(NSUInteger)indexPath.row];
     }
+    if (indexPath.row < 0 || indexPath.row >= (NSInteger)self.results.count) return nil;
     return [self.results objectAtIndex:(NSUInteger)indexPath.row];
 }
 
@@ -647,7 +648,7 @@
             cell.textLabel.textColor = [LTTheme text];
         }
         cell.textLabel.textAlignment = NSTextAlignmentLeft;
-        cell.textLabel.text = [history objectAtIndex:(NSUInteger)indexPath.row];
+        cell.textLabel.text = (indexPath.row < (NSInteger)history.count) ? [history objectAtIndex:(NSUInteger)indexPath.row] : @"";
         cell.textLabel.textColor = [LTTheme text];
         cell.imageView.image = [LTGraphics searchIcon];
         cell.accessoryView = nil;
@@ -755,6 +756,7 @@
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (self.showingHistory) {
         NSArray *history = [[LTPlaylistStore sharedStore] searchHistory];
+        if (indexPath.row < 0 || indexPath.row >= (NSInteger)history.count) return;
         self.searchBar.text = [history objectAtIndex:(NSUInteger)indexPath.row];
         [self performSearch];
         return;

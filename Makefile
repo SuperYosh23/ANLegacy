@@ -34,7 +34,11 @@ LegacyMusic_FILES = main.m \
 	LTGraphics.m \
 	LTHaptics.m \
 	LTHapticStrengthViewController.m \
+	LTSleepTimerPickerViewController.m \
+	LTLoadingTimePickerViewController.m \
+	LTAppIconPickerViewController.m \
 	LTLog.m \
+	LTTextPrompt.m \
 	LTAppIcon.m \
 	LTSleepTimer.m \
 	LTLyricsOffsetViewController.m \
@@ -74,6 +78,7 @@ LegacyMusic_FILES = main.m \
 	LTWebAPI.m \
 	LTWebShellViewController.m \
 	LTThemePickerViewController.m \
+	LTAccentPickerViewController.m \
 	LTSafeArea.m \
 	LTSimpleCell.m \
 	LTHeaderView.m \

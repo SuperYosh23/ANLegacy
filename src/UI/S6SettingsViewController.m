@@ -211,7 +211,7 @@ enum { S6SetAccount, S6SetPlayback, S6SetDevice, S6SetStorage, S6SetAbout, S6Set
 {
     switch (section) {
         case S6SetAccount: return 3;
-        case S6SetPlayback: return 6;
+        case S6SetPlayback: return 7;
         case S6SetDevice: return 3;
         case S6SetStorage: return 1;
         case S6SetAbout: return 3;
@@ -235,7 +235,7 @@ enum { S6SetAccount, S6SetPlayback, S6SetDevice, S6SetStorage, S6SetAbout, S6Set
 - (NSString *)footerFor:(NSInteger)section
 {
     switch (section) {
-        case S6SetPlayback: return L(@"Data saver: on mobile data songs play in Normal quality (96 kbit/s). Crossfade blends the end of a song into the next one. Autoplay: when your music runs out, similar songs keep playing. Classic player: iOS 6 graphite design for Now Playing.");
+        case S6SetPlayback: return L(@"Data saver: on mobile data songs play in Normal quality (96 kbit/s). Crossfade blends the end of a song into the next one. Loading time: how much of a song to buffer before it starts. Autoplay: when your music runs out, similar songs keep playing. Classic player: iOS 6 graphite design for Now Playing.");
         case S6SetDevice: return L(@"The name of this device in the Spotify apps of your account: pick it on your phone to log in, to play here, and to control what plays here (Spotify Connect). While Sixify is open, your devices can see it.");
         case S6SetAbout: return L(@"Sixify is an unofficial app. It is not made, endorsed or supported by Spotify.");
     }
@@ -324,6 +324,16 @@ enum { S6SetAccount, S6SetPlayback, S6SetDevice, S6SetStorage, S6SetAbout, S6Set
             }
             if (row == 4) { cell.textLabel.text = L(@"Autoplay"); cell.accessoryView = [self switchOn:[S6Settings autoplay] action:@selector(autoplayChanged:)]; }
             if (row == 5) { cell.textLabel.text = L(@"Classic player"); cell.accessoryView = [self switchOn:[S6Settings classicPlayer] action:@selector(classicPlayerChanged:)]; }
+            if (row == 6) {
+                cell.textLabel.text = L(@"Loading time");
+                NSInteger buf = [S6Settings streamBufferSeconds];
+                NSString *label = nil;
+                if (buf == 0) label = L(@"Whole song");
+                else label = [NSString stringWithFormat:L(@"%ld s"), (long)buf];
+                cell.detailTextLabel.text = label;
+                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+                cell.selectionStyle = UITableViewCellSelectionStyleGray;
+            }
             break;
         case S6SetDevice:
             if (row == 0) {
@@ -383,6 +393,25 @@ enum { S6SetAccount, S6SetPlayback, S6SetDevice, S6SetStorage, S6SetAbout, S6Set
                     NSInteger seconds = [n integerValue];
                     [sheet addButton:seconds ? [NSString stringWithFormat:L(@"%ld s"), (long)seconds] : L(@"Off") action:^{
                         [S6Settings setCrossfadeSeconds:seconds];
+                        [self.tableView reloadData];
+                    }];
+                }
+                [sheet showFromView:[tableView cellForRowAtIndexPath:indexPath] inController:self];
+            }
+            if (indexPath.row == 6) {
+                S6ActionSheet *sheet = [[S6ActionSheet alloc] initWithTitle:L(@"Loading time")];
+                NSArray *opts = @[
+                    @[ @3, L(@"Ultrafast (3s)") ],
+                    @[ @5, L(@"Fast (5s)") ],
+                    @[ @10, L(@"Normal (10s)") ],
+                    @[ @20, L(@"Slow (20s)") ],
+                    @[ @0, L(@"Molasses (whole song)") ],
+                ];
+                for (NSArray *opt in opts) {
+                    NSInteger seconds = [[opt objectAtIndex:0] integerValue];
+                    NSString *label = [opt objectAtIndex:1];
+                    [sheet addButton:label action:^{
+                        [S6Settings setStreamBufferSeconds:seconds];
                         [self.tableView reloadData];
                     }];
                 }

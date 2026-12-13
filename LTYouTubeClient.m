@@ -2725,15 +2725,17 @@ static const void *kLTArtworkCellTokenKey = &kLTArtworkCellTokenKey;
         });
     };
 
-    // Use NSURLSession on iOS 7+ (NSURLConnection is deprecated and silently fails on iOS 10+)
-    Class sessionClass = NSClassFromString(@"NSURLSession");
-    if (sessionClass) {
+    // Use NSURLSession on iOS 10+ (NSURLConnection can silently fail on iOS 10+).
+    // On iOS 9, prefer NSURLConnection: simpler and avoids NSURLSession dispatch
+    // source churn during heavy image-loading bursts.
+    float sysVer = [[[UIDevice currentDevice] systemVersion] floatValue];
+    if (sysVer >= 10.0f && NSClassFromString(@"NSURLSession")) {
+        Class sessionClass = NSClassFromString(@"NSURLSession");
         id session = [sessionClass performSelector:@selector(sharedSession)];
         id task = nil;
         if (session) {
             SEL sel = @selector(dataTaskWithRequest:completionHandler:);
             if ([session respondsToSelector:sel]) {
-                // performSelector supports up to 2 object args; use NSInvocation for 2+.
                 NSMethodSignature *sig = [session methodSignatureForSelector:sel];
                 NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
                 [inv setSelector:sel];
@@ -2744,7 +2746,9 @@ static const void *kLTArtworkCellTokenKey = &kLTArtworkCellTokenKey;
                 };
                 [inv setArgument:&handler atIndex:3];
                 [inv invoke];
-                [inv getReturnValue:&task];
+                __unsafe_unretained id tmpTask = nil;
+                [inv getReturnValue:&tmpTask];
+                task = tmpTask;
             }
         }
         if (task) { [task performSelector:@selector(resume)]; }

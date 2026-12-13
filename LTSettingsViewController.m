@@ -30,8 +30,12 @@
 #import "LTiPodViewController.h"
 #import "LTHaptics.h"
 #import "LTHapticStrengthViewController.h"
+#import "LTSleepTimerPickerViewController.h"
+#import "LTLoadingTimePickerViewController.h"
+#import "LTAppIconPickerViewController.h"
 #import "LTLog.h"
 #import "LTThemedTableView.h"
+#import "S6Settings.h"
 
 typedef NS_ENUM(NSInteger, LTSettingsTab) {
     LTSettingsTabPlayback = 0,
@@ -127,7 +131,13 @@ static BOOL LTSmartPlaylistsSupported(void) {
 // it draws, and a platform switch that has been re-parented that way stops
 // answering taps: the touch lands on it and nothing happens.
 - (id<LTToggleControl>)makeSwitch {
-    if ([LTTheme isModern]) return [[LTCardSwitch alloc] init];
+    if ([LTTheme isModern]) {
+        // Stock switch on notched/modern-iOS devices; custom drawn switch on older iOS.
+        if ([[[UIDevice currentDevice] systemVersion] integerValue] >= 11) {
+            return [[UISwitch alloc] init];
+        }
+        return [[LTCardSwitch alloc] init];
+    }
     return [[UISwitch alloc] init];
 }
 
@@ -456,12 +466,31 @@ static BOOL LTSmartPlaylistsSupported(void) {
     [sheet show];
 }
 
+- (void)presentLoadingTimePicker {
+    UIAlertView *sheet = [[UIAlertView alloc] initWithTitle:@"Loading Time"
+                                                   message:@"How much of a song to buffer before it starts."
+                                                  delegate:self
+                                         cancelButtonTitle:@"Cancel"
+                                         otherButtonTitles:@"Ultrafast (3s)", @"Fast (5s)", @"Normal (10s)", @"Slow (20s)", @"Molasses (whole song)", nil];
+    sheet.tag = 952;
+    [sheet show];
+}
+
 - (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)buttonIndex {
     if (alertView.tag == 951) {
         // Buttons: 0 Cancel, then Off / 15 / 30 / 45 / 60 / 90 minutes.
         static const NSInteger minutes[] = {0, 15, 30, 45, 60, 90};
         if (buttonIndex >= 1 && buttonIndex <= 6) {
             [[LTSleepTimer shared] startWithMinutes:minutes[buttonIndex - 1]];
+            [self.tableView reloadData];
+        }
+        return;
+    }
+    if (alertView.tag == 952) {
+        // Buttons: 0 Cancel, then Ultrafast/Fast/Normal/Slow/Molasses.
+        static const NSInteger secs[] = {3, 5, 10, 20, 0};
+        if (buttonIndex >= 1 && buttonIndex <= 5) {
+            [S6Settings setStreamBufferSeconds:secs[buttonIndex - 1]];
             [self.tableView reloadData];
         }
         return;
@@ -613,7 +642,7 @@ static BOOL LTSmartPlaylistsSupported(void) {
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (self.currentTab) {
-        case LTSettingsTabPlayback: return 5;
+        case LTSettingsTabPlayback: return 6;
         case LTSettingsTabAppearance: return [self appearanceRowCount];
         case LTSettingsTabLibrary: return LTSmartPlaylistsSupported() ? 3 : 2;
         case LTSettingsTabData: return (section == 1) ? 4 : 6;
@@ -654,9 +683,19 @@ static BOOL LTSmartPlaylistsSupported(void) {
                 cell.detailTextLabel.text = [self lyricsOffsetLabel];
                 cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
                 cell.selectionStyle = UITableViewCellSelectionStyleBlue;
-            } else {
+            } else if (indexPath.row == 4) {
                 cell.textLabel.text = @"Haptic Strength";
                 cell.detailTextLabel.text = [LTHaptics currentStrengthLabel];
+                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+                cell.selectionStyle = UITableViewCellSelectionStyleBlue;
+            } else {
+                cell.textLabel.text = @"Loading Time";
+                NSInteger buf = [S6Settings streamBufferSeconds];
+                if (buf == 0) cell.detailTextLabel.text = @"Molasses (whole song)";
+                else if (buf == 3) cell.detailTextLabel.text = @"Ultrafast (3s)";
+                else if (buf == 5) cell.detailTextLabel.text = @"Fast (5s)";
+                else if (buf == 20) cell.detailTextLabel.text = @"Slow (20s)";
+                else cell.detailTextLabel.text = @"Normal (10s)";
                 cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
                 cell.selectionStyle = UITableViewCellSelectionStyleBlue;
             }
@@ -817,7 +856,7 @@ static BOOL LTSmartPlaylistsSupported(void) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (self.currentTab == LTSettingsTabPlayback && indexPath.row == 2) {
-        [self presentSleepTimerPicker];
+        [self.navigationController pushViewController:[[LTSleepTimerPickerViewController alloc] init] animated:YES];
         return;
     }
     if (self.currentTab == LTSettingsTabPlayback && indexPath.row == 3) {
@@ -826,6 +865,10 @@ static BOOL LTSmartPlaylistsSupported(void) {
     }
     if (self.currentTab == LTSettingsTabPlayback && indexPath.row == 4) {
         [self.navigationController pushViewController:[[LTHapticStrengthViewController alloc] init] animated:YES];
+        return;
+    }
+    if (self.currentTab == LTSettingsTabPlayback && indexPath.row == 5) {
+        [self.navigationController pushViewController:[[LTLoadingTimePickerViewController alloc] init] animated:YES];
         return;
     }
     if (self.currentTab == LTSettingsTabAbout) {
@@ -843,7 +886,7 @@ static BOOL LTSmartPlaylistsSupported(void) {
             LTThemePickerViewController *vc = [[LTThemePickerViewController alloc] init];
             [self.navigationController pushViewController:vc animated:YES];
         } else if (indexPath.row == [self appIconRowIndex]) {
-            [self presentIconPicker];
+            [self.navigationController pushViewController:[[LTAppIconPickerViewController alloc] init] animated:YES];
         } else if (indexPath.row == 2) {
             LTTransitionSpeedViewController *vc = [[LTTransitionSpeedViewController alloc] init];
             [self.navigationController pushViewController:vc animated:YES];

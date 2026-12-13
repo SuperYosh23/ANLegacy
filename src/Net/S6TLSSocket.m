@@ -280,7 +280,11 @@ static int S6CopyAddrinfo(struct addrinfo *res, struct sockaddr_storage *out, in
     int gai;
 }
 @property (nonatomic, copy) NSString *host;
+#if OS_OBJECT_USE_OBJC
+@property (nonatomic, strong) dispatch_semaphore_t done;
+#else
 @property (nonatomic, assign) dispatch_semaphore_t done;
+#endif
 @end
 
 @implementation S6DNSJob
@@ -459,7 +463,10 @@ static int S6ResolveHost(NSString *host, struct sockaddr_storage *out, int maxOu
     CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
     S6DNSJob *job = [[S6DNSJob alloc] init];
     job.host = host;
-    job.done = dispatch_semaphore_create(0);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-unsafe-retained-assign"
+job.done = dispatch_semaphore_create(0);
+#pragma clang diagnostic pop
     S6SystemLookupStart(job);
 
     // 1. the system resolver, briefly

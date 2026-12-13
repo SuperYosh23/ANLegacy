@@ -95,12 +95,16 @@
     return YES;
 }
 
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 70000
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+#else
 - (NSUInteger)supportedInterfaceOrientations {
+#endif
     NSInteger playerIndex = (NSInteger)(self.viewControllers.count - 1);
     if ((NSInteger)self.selectedIndex == playerIndex) {
-        return (NSUInteger)UIInterfaceOrientationMaskAll;
+        return UIInterfaceOrientationMaskAll;
     }
-    return (NSUInteger)UIInterfaceOrientationMaskPortrait;
+    return UIInterfaceOrientationMaskPortrait;
 }
 
 // On the iPad the split container parks the tab bar away in landscape. Even so,
@@ -334,19 +338,20 @@ static BOOL LTPhoneDockKeepsTabBarVisible(void) {
     // FALLBACK: drawViewHierarchyInRect:afterScreenUpdates: requires the view to
     // be in a visible window. If it returns nil (e.g. view is being torn down),
     // we fall back to renderInContext: which works on any layer.
-    SEL hierarchySel = @selector(drawViewHierarchyInRect:afterScreenUpdates:);
-    BOOL gpuBacked = [view respondsToSelector:hierarchySel];
+    BOOL gpuBacked = [view respondsToSelector:@selector(drawViewHierarchyInRect:afterScreenUpdates:)];
     if (gpuBacked) {
-        NSMethodSignature *sig = [view methodSignatureForSelector:@selector(drawViewHierarchyInRect:afterScreenUpdates:)];
-        if (sig) {
-            NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
-            [inv setSelector:@selector(drawViewHierarchyInRect:afterScreenUpdates:)];
-            [inv setTarget:view];
-            CGRect r = rect;
-            BOOL after = NO;
-            [inv setArgument:&r atIndex:2];
-            [inv setArgument:&after atIndex:3];
-            [inv invoke];
+        if ([view respondsToSelector:@selector(drawViewHierarchyInRect:afterScreenUpdates:)]) {
+            NSMethodSignature *sig = [view methodSignatureForSelector:@selector(drawViewHierarchyInRect:afterScreenUpdates:)];
+            if (sig && [view respondsToSelector:@selector(drawViewHierarchyInRect:afterScreenUpdates:)]) {
+                NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+                [inv setSelector:@selector(drawViewHierarchyInRect:afterScreenUpdates:)];
+                [inv setTarget:view];
+                CGRect r = rect;
+                BOOL after = NO;
+                [inv setArgument:&r atIndex:2];
+                [inv setArgument:&after atIndex:3];
+                [inv invoke];
+            }
         }
         // If the GPU path failed (returns nil), fall back to the CPU path.
         UIImage *gpuImage = UIGraphicsGetImageFromCurrentImageContext();
@@ -434,13 +439,15 @@ static BOOL LTPhoneDockKeepsTabBarVisible(void) {
     if ([view respondsToSelector:@selector(drawViewHierarchyInRect:afterScreenUpdates:)]) {
         NSMethodSignature *sig = [view methodSignatureForSelector:@selector(drawViewHierarchyInRect:afterScreenUpdates:)];
         NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
-        [inv setSelector:@selector(drawViewHierarchyInRect:afterScreenUpdates:)];
-        [inv setTarget:view];
-        CGRect rect = view.bounds;
-        BOOL after = NO;
-        [inv setArgument:&rect atIndex:2];
-        [inv setArgument:&after atIndex:3];
-        [inv invoke];
+        if ([view respondsToSelector:@selector(drawViewHierarchyInRect:afterScreenUpdates:)]) {
+            [inv setSelector:@selector(drawViewHierarchyInRect:afterScreenUpdates:)];
+            [inv setTarget:view];
+            CGRect rect = view.bounds;
+            BOOL after = NO;
+            [inv setArgument:&rect atIndex:2];
+            [inv setArgument:&after atIndex:3];
+            [inv invoke];
+        }
     } else {
         // iOS 6 and earlier: the layer can still be rendered into the context.
         [view.layer renderInContext:UIGraphicsGetCurrentContext()];

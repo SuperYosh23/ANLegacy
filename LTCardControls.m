@@ -18,6 +18,7 @@
     if (self) {
         self.backgroundColor = [UIColor clearColor];
         self.opaque = NO;
+        self.contentMode = UIViewContentModeRedraw;
         _on = NO;
         // A control used as a cell's accessory view is laid out from its frame,
         // and a zero-sized one is simply not drawn. The platform's switch got
@@ -27,6 +28,11 @@
         }
     }
     return self;
+}
+
+- (CGSize)sizeThatFits:(CGSize)size {
+    (void)size;
+    return CGSizeMake(51.0f, 31.0f);
 }
 
 - (void)setOn:(BOOL)on {
@@ -50,10 +56,14 @@
     UIBezierPath *trackPath = [UIBezierPath bezierPathWithRoundedRect:track cornerRadius:radius];
     if (self.on) {
         [[LTTheme accent] setFill];
+        [trackPath fill];
     } else {
-        [[LTTheme fill] setFill];
+        [[[LTTheme secondaryText] colorWithAlphaComponent:0.55f] setFill];
+        [trackPath fill];
+        [[LTTheme separator] setStroke];
+        trackPath.lineWidth = 1.0f;
+        [trackPath stroke];
     }
-    [trackPath fill];
 
     // The thumb: a filled circle on the off side, and on the on side a filled
     // circle with a check mark in the accent colour, which is Material 3's
@@ -80,7 +90,7 @@
         [[LTTheme accent] setStroke];
         [tick stroke];
     } else {
-        [[LTTheme placeholder] setFill];
+        [[LTTheme text] setFill];
         [thumbPath fill];
     }
 }

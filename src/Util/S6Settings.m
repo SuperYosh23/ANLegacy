@@ -23,6 +23,7 @@ static const NSUInteger S6MaxRecentSearches = 12;
         @"quality": @(S6QualityVeryHigh),
         @"normalize": @YES,
         @"crossfade": @0,
+        @"streamBuffer": @10,
         @"dataSaver": @YES,
         @"autoplay": @YES,
         @"classicPlayer": @NO,
@@ -114,6 +115,21 @@ static const NSUInteger S6MaxRecentSearches = 12;
 
 + (NSInteger)crossfadeSeconds { return MAX(0, MIN(12, [DEF integerForKey:@"crossfade"])); }
 + (void)setCrossfadeSeconds:(NSInteger)value { [DEF setInteger:MAX(0, MIN(12, value)) forKey:@"crossfade"]; [self notify]; }
+
++ (NSInteger)streamBufferSeconds
+{
+    NSInteger v = [DEF integerForKey:@"streamBuffer"];
+    // 0 = whole song; otherwise one of the supported presets
+    if (v == 0 || v == 3 || v == 5 || v == 10 || v == 20) return v;
+    return 10;
+}
++ (void)setStreamBufferSeconds:(NSInteger)value
+{
+    if (!(value == 0 || value == 3 || value == 5 || value == 10 || value == 20)) value = 10;
+    [DEF setInteger:value forKey:@"streamBuffer"];
+    [self notify];
+}
+
 + (BOOL)dataSaver { return [DEF boolForKey:@"dataSaver"]; }
 + (void)setDataSaver:(BOOL)value { [DEF setBool:value forKey:@"dataSaver"]; [self notify]; }
 

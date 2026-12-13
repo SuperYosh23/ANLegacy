@@ -33,6 +33,8 @@ typedef NS_ENUM(NSInteger, S6Quality) {
 + (void)setNormalize:(BOOL)value;
 + (NSInteger)crossfadeSeconds;           // 0 = off
 + (void)setCrossfadeSeconds:(NSInteger)value;
++ (NSInteger)streamBufferSeconds;         // 0 = whole song before start; otherwise seconds to buffer
++ (void)setStreamBufferSeconds:(NSInteger)value;
 + (BOOL)dataSaver;                       // on mobile data the Normal quality (96 kbit/s) whatever is chosen
 + (void)setDataSaver:(BOOL)value;
 + (BOOL)autoplay;                        // when the music runs out, similar songs follow
