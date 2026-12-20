@@ -1,6 +1,6 @@
 Package: com.legacymusic.app
 Name: audioNINJA mobile
-Version: 15
+Version: 16
 Architecture: iphoneos-arm
 Description: YouTube Music client for legacy iOS devices
 Maintainer: superyosh23
