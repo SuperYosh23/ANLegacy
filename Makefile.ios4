@@ -26,6 +26,12 @@ LegacyMusic_FILES = main.m \
 	LTSleepTimerPickerViewController.m \
 	LTLoadingTimePickerViewController.m \
 	LTAppIconPickerViewController.m \
+	LTSabrClient.m \
+	YTProto.m \
+	LTPOToken.m \
+	LTYouTubeAuth.m \
+	LTYouTubeLoginViewController.m \
+	LTStreamRelay.m \
 	LTLog.m \
 	LTTextPrompt.m \
 	LTAppIcon.m \

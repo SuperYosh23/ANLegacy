@@ -37,6 +37,12 @@ LegacyMusic_FILES = main.m \
 	LTSleepTimerPickerViewController.m \
 	LTLoadingTimePickerViewController.m \
 	LTAppIconPickerViewController.m \
+	LTSabrClient.m \
+	YTProto.m \
+	LTPOToken.m \
+	LTYouTubeAuth.m \
+	LTYouTubeLoginViewController.m \
+	LTStreamRelay.m \
 	LTLog.m \
 	LTTextPrompt.m \
 	LTAppIcon.m \
@@ -101,6 +107,8 @@ LegacyMusic_FILES = main.m \
 	LTiPodViewController.m
 LegacyMusic_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore MediaPlayer WebKit CoreImage
 LegacyMusic_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-objc-interface-ivars -Isrc -Isrc/Net -Isrc/Spotify -Isrc/Audio -Isrc/UI -Isrc/Util -Ivendor -Ivendor/mbedtls/include -Ivendor/mbedtls/library
+ADDITIONAL_CFLAGS += -DLT_HAS_QUICKJS=1 -Wno-unused-function
+ADDITIONAL_OBJCFLAGS += -DLT_HAS_QUICKJS=1
 LegacyMusic_LDFLAGS = -Wl,-U,_memcpy -Wl,-U,__Unwind_Resume -lz
 
 # Sixify (spotify-ios6) protocol sources — MIT licensed, see THIRD-PARTY-NOTICES.
@@ -110,6 +118,7 @@ LegacyMusic_FILES += $(wildcard src/*.m) \
                     $(wildcard src/Util/*.m) $(wildcard src/Util/*.c) \
                     $(wildcard src/Audio/*.m) $(wildcard src/Audio/*.c) \
                     vendor/mbedtls_glue.c vendor/s6_stb_vorbis.c vendor/qrcodegen/qrcodegen.c \
+                    vendor/quickjs/quickjs-amalgam.c \
                     $(wildcard vendor/mbedtls/library/*.c)
 
 # WebKit is weak-linked on purpose. The framework itself has existed since

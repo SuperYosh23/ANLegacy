@@ -6,6 +6,9 @@
 // For LTDataDirectory(), the root of all app storage.
 #import "LTFilePaths.h"
 #import <objc/runtime.h>
+#import <AVFoundation/AVFoundation.h>
+#import "LTStreamRelay.h"
+#import "LTPOToken.h"
 
 // Per-cell marker of which playlist a row is showing, so a late artwork reply
 // for one row cannot be written onto another. See +providePlaylistArtwork:.
@@ -56,7 +59,14 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
 @property (nonatomic, copy) NSString *downloadingVideoId;
 @property (nonatomic, strong) LTTrack *downloadingTrack;
 @property (nonatomic, assign) BOOL downloadingMuxed;
+@property (nonatomic, assign) BOOL downloadingHLS;
 @property (nonatomic, assign) NSInteger downloadHTTPStatus;
+@property (nonatomic, assign) NSInteger downloadStreamRetries;
+@property (nonatomic, assign) NSInteger downloadSliceTotal;
+@property (nonatomic, assign) NSUInteger downloadSliceStart;
+@property (nonatomic, assign) NSInteger downloadCurrentItag;
+@property (nonatomic, copy) NSString *downloadSliceURL;
+@property (nonatomic, assign) BOOL downloadSliceRetrying;
 @property (nonatomic, assign) NSInteger downloadTotal;
 @property (nonatomic, assign) NSInteger downloadIndex;
 @property (nonatomic, assign) NSInteger downloadRunTotal;
@@ -901,6 +911,8 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     NSString *m4a = [self localFilePathForVideoId:videoId];
     if (m4a.length && [[NSFileManager defaultManager] fileExistsAtPath:m4a]) return m4a;
     if (!videoId.length) return nil;
+    NSString *ts = [[self audioDirectory] stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.ts", videoId]];
+    if ([[NSFileManager defaultManager] fileExistsAtPath:ts]) return ts;
     NSString *mp4 = [[self audioDirectory] stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.mp4", videoId]];
     if ([[NSFileManager defaultManager] fileExistsAtPath:mp4]) return mp4;
     return nil;
@@ -1603,7 +1615,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     [self postProgressStatus:@"fetching"];
     __unsafe_unretained LTPlaylistStore *weakSelf = self;
     NSString *videoId = track.videoId ?: @"";
-    [[LTYouTubeClient sharedClient] streamURLForVideo:videoId completion:^(NSString *streamURL, BOOL muxedStream, NSInteger audioBitrateKbps, NSError *error) {
+    [[LTYouTubeClient sharedClient] streamURLForVideo:videoId forDownload:YES completion:^(NSString *streamURL, BOOL muxedStream, NSInteger audioBitrateKbps, NSError *error) {
         LTPlaylistStore *strongSelf = weakSelf;
         if (!strongSelf) return;
         if (strongSelf.activeItem != item || ![strongSelf.downloadingVideoId isEqualToString:videoId]) return;
@@ -1636,21 +1648,89 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
         }
         strongSelf.downloadingMuxed = muxedStream;
         [strongSelf recordBitrateKbps:audioBitrateKbps forVideoId:videoId];
-        [strongSelf startDownloadURL:streamURL videoId:videoId];
+        // For downloads, prefer raw byte download for progressive/muxed media (itag 18 etc.).
+        // Same as streaming: fetch whole file through local relay (relay handles UA/range/403 refresh),
+        // then save to a local file.
+        if (muxedStream && [streamURL rangeOfString:@".m3u8"].location == NSNotFound) {
+            NSString *ua = [[LTYouTubeClient sharedClient] lastStreamUserAgent] ?: LTBrowserUserAgent;
+            NSString *local = [[LTStreamRelay sharedRelay] relayURLForRemote:streamURL userAgent:ua contentType:@"video/mp4" refreshBlock:^NSString *(NSString **outUA) {
+                __block NSString *fresh = nil;
+                __block NSString *freshUA = nil;
+                dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+                [[LTYouTubeClient sharedClient] streamURLForVideo:videoId forDownload:YES completion:^(NSString *s, BOOL m, NSInteger k, NSError *e) {
+                    fresh = [s copy];
+                    freshUA = [[[LTYouTubeClient sharedClient] lastStreamUserAgent] copy];
+                    dispatch_semaphore_signal(sem);
+                }];
+                dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20 * NSEC_PER_SEC)));
+                if (outUA) *outUA = freshUA;
+                return fresh;
+            }];
+            NSString *src = local.length ? local : streamURL;
+            LTLog(@"STORE DL using relay byte download for %@ %@ muxed=1", videoId, src);
+            [strongSelf startRelayByteDownloadURL:src videoId:videoId];
+            return;
+        }
+        // HLS: download segments and concatenate to a local file.
+        if ([streamURL rangeOfString:@".m3u8"].location != NSNotFound) {
+            LTLog(@"STORE DL using HLS segment download for %@", videoId);
+            [strongSelf startHLSDownloadURL:streamURL videoId:videoId];
+            return;
+        }
+        // Audio-only/direct: download raw bytes through relay and save.
+        {
+            NSString *ua = [[LTYouTubeClient sharedClient] lastStreamUserAgent] ?: LTBrowserUserAgent;
+            NSString *local = [[LTStreamRelay sharedRelay] relayURLForRemote:streamURL userAgent:ua contentType:(muxedStream ? @"video/mp4" : @"audio/mp4") refreshBlock:^NSString *(NSString **outUA) {
+                __block NSString *fresh = nil;
+                __block NSString *freshUA = nil;
+                dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+                [[LTYouTubeClient sharedClient] streamURLForVideo:videoId forDownload:YES completion:^(NSString *s, BOOL m, NSInteger k, NSError *e) {
+                    fresh = [s copy];
+                    freshUA = [[[LTYouTubeClient sharedClient] lastStreamUserAgent] copy];
+                    dispatch_semaphore_signal(sem);
+                }];
+                dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20 * NSEC_PER_SEC)));
+                if (outUA) *outUA = freshUA;
+                return fresh;
+            }];
+            NSString *src = local.length ? local : streamURL;
+            LTLog(@"STORE DL using relay byte download for %@ %@ muxed=%d", videoId, src, muxedStream);
+            [strongSelf startRelayByteDownloadURL:src videoId:videoId];
+            return;
+        }
     }];
 }
 
 - (void)startDownloadURL:(NSString *)urlString videoId:(NSString *)videoId {
     self.downloadData = [NSMutableData data];
     self.downloadHTTPStatus = 0;
+    self.downloadStreamRetries = 0;
+    self.downloadSliceTotal = 0;
+    self.downloadSliceRetrying = NO;
+    self.downloadCurrentItag = [[[[LTYouTubeClient sharedClient] lastFormatInfo] objectForKey:@"itag"] integerValue];
+    [self startDownloadSliceWithURL:urlString];
+}
+
+// One bounded slice of the file. googlevideo refuses full-file and
+// open-ended requests for URLs minted without a PO token, but answers
+// 512 KiB Range slices; on 403 the URL is re-resolved for a fresh serving
+// budget (see retryDownloadSliceAfter403).
+- (void)startDownloadSliceWithURL:(NSString *)urlString {
+    self.downloadSliceURL = urlString;
+    self.downloadSliceStart = self.downloadData.length;
+    self.downloadHTTPStatus = 0;
+    const NSUInteger sliceSize = 524288;
+    NSUInteger start = self.downloadSliceStart;
+    NSString *rangeValue = [NSString stringWithFormat:@"bytes=%lu-%lu", (unsigned long)start, (unsigned long)(start + sliceSize - 1)];
+    NSString *ua = [[LTYouTubeClient sharedClient] lastStreamUserAgent] ?: LTBrowserUserAgent;
 
     // iOS 6.x system HTTPS often cannot negotiate with googlevideo CDNs; use
     // mbedTLS there for compatibility.
     if ([[[UIDevice currentDevice] systemVersion] floatValue] < 7.0f) {
         NSURL *url = [NSURL URLWithString:urlString];
         S6HTTPRequest *req = [[S6HTTPRequest alloc] initWithMethod:@"GET" URL:url];
-        req.headers = @{ @"Range": @"bytes=0-",
-                         @"User-Agent": LTBrowserUserAgent ?: @"" };
+        req.headers = @{ @"Range": rangeValue,
+                         @"User-Agent": ua ?: @"" };
         req.connectTimeout = 30;
         req.readTimeout = 120;
         req.noCompression = YES;
@@ -1661,7 +1741,19 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
                 LTPlaylistStore *strongSelf = weakSelf;
                 if (!strongSelf || strongSelf.downloadS6Request != weakReq) return;
                 strongSelf.downloadHTTPStatus = status;
-                [strongSelf.downloadData setLength:0];
+                if (status == 200 && strongSelf.downloadSliceStart > 0) {
+                    [strongSelf.downloadData setLength:0];
+                    strongSelf.downloadSliceTotal = (NSInteger)[[headers objectForKey:@"content-length"] longLongValue];
+                } else {
+                    if (strongSelf.downloadSliceStart == 0) [strongSelf.downloadData setLength:0];
+                    NSString *range = [headers objectForKey:@"content-range"] ?: [headers objectForKey:@"Content-Range"];
+                    NSRange slash = [range rangeOfString:@"/"];
+                    if (slash.location != NSNotFound) {
+                        strongSelf.downloadSliceTotal = (NSInteger)[[range substringFromIndex:slash.location + 1] longLongValue];
+                    } else if (status == 200) {
+                        strongSelf.downloadSliceTotal = (NSInteger)[[headers objectForKey:@"content-length"] longLongValue];
+                    }
+                }
                 LTLog(@"STORE DL_RESPONSE status=%d (mbedTLS)", (int)status);
             });
         };
@@ -1688,7 +1780,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
             });
         };
         self.downloadS6Request = req;
-        LTLog(@"STORE DL start %@ (mbedTLS)", videoId);
+        LTLog(@"STORE DL slice start=%lu (mbedTLS)", (unsigned long)start);
         [req start];
         return;
     }
@@ -1696,10 +1788,295 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlString]
                                                             cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                         timeoutInterval:120.0];
-    [request setValue:@"bytes=0-" forHTTPHeaderField:@"Range"];
-    [request setValue:LTBrowserUserAgent forHTTPHeaderField:@"User-Agent"];
+    [request setValue:rangeValue forHTTPHeaderField:@"Range"];
+    [request setValue:ua forHTTPHeaderField:@"User-Agent"];
     self.downloadConnection = [[NSURLConnection alloc] initWithRequest:request delegate:self startImmediately:YES];
-    LTLog(@"STORE DL start %@", videoId);
+    LTLog(@"STORE DL slice start=%lu", (unsigned long)start);
+}
+
+// The current slice was refused (403). Re-resolve a fresh URL -- each URL
+// carries its own serving budget -- and refetch the same byte range. The
+// caller has already bumped downloadStreamRetries.
+- (void)retryDownloadSliceAfter403 {
+    self.downloadSliceRetrying = YES;
+    S6HTTPRequest *s6req = self.downloadS6Request;
+    self.downloadS6Request = nil;
+    [s6req cancel];
+    [self.downloadConnection cancel];
+    self.downloadConnection = nil;
+    __unsafe_unretained LTPlaylistStore *weakSelf = self;
+    NSString *videoId = self.downloadingVideoId;
+    LTLog(@"STORE DL slice 403, re-resolving for %@", videoId);
+    [[LTYouTubeClient sharedClient] streamURLForVideo:videoId forDownload:YES completion:^(NSString *freshURL, BOOL muxed, NSInteger kbps, NSError *error) {
+        LTPlaylistStore *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.downloadSliceRetrying = NO;
+        if (![strongSelf.downloadingVideoId isEqualToString:videoId]) return;
+        if (strongSelf.downloadCancelled) return;
+        if (error || !freshURL.length || [freshURL rangeOfString:@".m3u8"].location != NSNotFound) {
+            strongSelf.downloadHTTPStatus = 403;
+            [strongSelf handleDownloadDidFinishLoading];
+            return;
+        }
+        NSInteger itag = [[[[LTYouTubeClient sharedClient] lastFormatInfo] objectForKey:@"itag"] integerValue];
+        if (itag != strongSelf.downloadCurrentItag) {
+            // Encoding changed under us: restart the file from zero rather
+            // than splicing two different encodes together.
+            strongSelf.downloadCurrentItag = itag;
+            strongSelf.downloadingMuxed = muxed;
+            [strongSelf.downloadData setLength:0];
+            strongSelf.downloadSliceTotal = 0;
+            strongSelf.downloadStreamRetries = 0;
+        }
+        NSString *ua = [[LTYouTubeClient sharedClient] lastStreamUserAgent] ?: LTBrowserUserAgent;
+        NSString *local = [[LTStreamRelay sharedRelay] relayURLForRemote:freshURL userAgent:ua contentType:(muxed ? @"video/mp4" : @"audio/mp4") refreshBlock:nil];
+        [strongSelf startDownloadSliceWithURL:(local.length ? local : freshURL)];
+    }];
+}
+
+- (void)startRelayByteDownloadURL:(NSString *)urlString videoId:(NSString *)videoId {
+    // Fallback: byte download through relay.
+    [self postProgressStatus:@"downloading"];
+    self.downloadData = [NSMutableData data];
+    self.downloadHTTPStatus = 0;
+    self.downloadStreamRetries = 0;
+    self.downloadSliceTotal = 0;
+    self.downloadSliceStart = 0;
+    self.downloadSliceRetrying = NO;
+    self.downloadSliceURL = nil;
+    [self.downloadConnection cancel];
+    self.downloadConnection = nil;
+    [self.downloadS6Request cancel];
+    self.downloadS6Request = nil;
+    __unsafe_unretained LTPlaylistStore *weakSelf = self;
+    LTLog(@"STORE relay byte download start %@ url=%@", videoId, urlString);
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlString ?: @""]
+                                                       cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                   timeoutInterval:300.0];
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *response, NSData *data, NSError *error) {
+        LTPlaylistStore *ss = weakSelf;
+        if (!ss) return;
+        if (![ss.downloadingVideoId isEqualToString:videoId]) return;
+        NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
+        NSInteger status = http ? (NSInteger)http.statusCode : 0;
+        if (error || data.length == 0 || (status >= 400)) {
+            LTLog(@"STORE relay byte download failed %@ status=%d err=%@ len=%lu", videoId, (int)status, error, (unsigned long)data.length);
+            ss.downloadHTTPStatus = status;
+            [ss handleDownloadDidFailWithError:error ?: [NSError errorWithDomain:NSURLErrorDomain code:status ?: -1 userInfo:@{NSLocalizedDescriptionKey:@"Download failed"}]];
+            return;
+        }
+        ss.downloadData = [NSMutableData dataWithData:data];
+        ss.downloadHTTPStatus = status ?: 200;
+        ss.downloadSliceTotal = (NSInteger)ss.downloadData.length; // full file, no slicing
+        ss.downloadSliceURL = nil;
+        LTLog(@"STORE relay byte download got %lu bytes for %@", (unsigned long)data.length, videoId);
+        [ss handleDownloadDidFinishLoading];
+    }];
+}
+
+- (void)startHLSDownloadURL:(NSString *)m3u8URL videoId:(NSString *)videoId {
+    [self postProgressStatus:@"downloading"];
+    self.downloadingHLS = YES;
+    __unsafe_unretained LTPlaylistStore *weakSelf = self;
+    NSString *initialURL = [m3u8URL copy];
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        @autoreleasepool {
+            NSString *currentM3U8 = initialURL ?: @"";
+            NSError *err = nil;
+            NSURLResponse *resp = nil;
+            NSURLRequest *req = [NSURLRequest requestWithURL:[NSURL URLWithString:currentM3U8] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:30.0];
+            NSData *manifestData = [NSURLConnection sendSynchronousRequest:req returningResponse:&resp error:&err];
+            NSString *manifest = [[NSString alloc] initWithData:manifestData encoding:NSUTF8StringEncoding];
+            if (!manifest.length) {
+                dispatch_async(dispatch_get_main_queue(), ^{ LTPlaylistStore *ss=weakSelf; if(ss&&[ss.downloadingVideoId isEqualToString:videoId]) [ss handleDownloadDidFailWithError:err ?: [NSError errorWithDomain:NSURLErrorDomain code:-1 userInfo:@{NSLocalizedDescriptionKey:@"HLS manifest failed"}]]; });
+                return;
+            }
+            // If master playlist, pick first media playlist URL
+            NSMutableArray *lines = [NSMutableArray array];
+            for (NSString *l in [manifest componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
+                NSString *t = [l stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                if (t.length) [lines addObject:t];
+            }
+            NSString *mediaURL = nil;
+            for (NSString *l in lines) {
+                if ([l hasPrefix:@"#EXT-X-STREAM-INF"]) { mediaURL = @""; continue; }
+                if (mediaURL != nil && mediaURL.length == 0 && ![l hasPrefix:@"#"]) { mediaURL = l; break; }
+            }
+            if (mediaURL.length) {
+                if ([mediaURL rangeOfString:@"://"].location == NSNotFound) {
+                    NSURL *base = [NSURL URLWithString:currentM3U8];
+                    NSURL *u = [NSURL URLWithString:mediaURL relativeToURL:base];
+                    mediaURL = [u absoluteString] ?: mediaURL;
+                }
+                NSURLRequest *req2 = [NSURLRequest requestWithURL:[NSURL URLWithString:mediaURL] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:30.0];
+                manifestData = [NSURLConnection sendSynchronousRequest:req2 returningResponse:&resp error:&err];
+                manifest = [[NSString alloc] initWithData:manifestData encoding:NSUTF8StringEncoding];
+                lines = [NSMutableArray array];
+                for (NSString *l in [manifest componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
+                    NSString *t = [l stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                    if (t.length) [lines addObject:t];
+                }
+                currentM3U8 = mediaURL;
+            }
+            NSMutableArray *segURLs = [NSMutableArray array];
+            // Include EXT-X-MAP init segment (required for fMP4 HLS).
+            for (NSString *l in lines) {
+                if ([l hasPrefix:@"#EXT-X-MAP:"]) {
+                    NSRange r = [l rangeOfString:@"URI=\""];
+                    if (r.location != NSNotFound) {
+                        NSString *rest = [l substringFromIndex:r.location + r.length];
+                        NSRange q = [rest rangeOfString:@"\""];
+                        if (q.location != NSNotFound) {
+                            NSString *u = [rest substringToIndex:q.location];
+                            if ([u rangeOfString:@"://"].location == NSNotFound) {
+                                NSURL *base = [NSURL URLWithString:currentM3U8];
+                                u = [[NSURL URLWithString:u relativeToURL:base] absoluteString] ?: u;
+                            }
+                            if (u.length) [segURLs addObject:u];
+                        }
+                    }
+                }
+            }
+            for (NSString *l in lines) {
+                if ([l hasPrefix:@"#"]) continue;
+                NSString *u = l;
+                if ([u rangeOfString:@"://"].location == NSNotFound) {
+                    NSURL *base = [NSURL URLWithString:currentM3U8];
+                    u = [[NSURL URLWithString:u relativeToURL:base] absoluteString] ?: u;
+                }
+                [segURLs addObject:u];
+            }
+            if (segURLs.count == 0) {
+                dispatch_async(dispatch_get_main_queue(), ^{ LTPlaylistStore *ss=weakSelf; if(ss&&[ss.downloadingVideoId isEqualToString:videoId]) [ss handleDownloadDidFailWithError:[NSError errorWithDomain:NSURLErrorDomain code:-1 userInfo:@{NSLocalizedDescriptionKey:@"No HLS segments"}]]; });
+                return;
+            }
+            NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"lm_hls_%@.ts", videoId ?: @"dl"]];
+            [[NSFileManager defaultManager] removeItemAtPath:tmp error:nil];
+            [[NSFileManager defaultManager] createFileAtPath:tmp contents:[NSData data] attributes:nil];
+            NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:tmp];
+            NSUInteger total = 0;
+            BOOL ok = YES;
+            for (NSUInteger i = 0; i < segURLs.count; i++) {
+                @autoreleasepool {
+                    LTPlaylistStore *ss = weakSelf;
+                    if (!ss || ![ss.downloadingVideoId isEqualToString:videoId]) { ok = NO; break; }
+                    NSURLRequest *sreq = [NSURLRequest requestWithURL:[NSURL URLWithString:[segURLs objectAtIndex:i]] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:60.0];
+                    NSData *seg = [NSURLConnection sendSynchronousRequest:sreq returningResponse:&resp error:&err];
+                    if (!seg.length) { ok = NO; break; }
+                    [fh writeData:seg];
+                    total += seg.length;
+                }
+            }
+            [fh closeFile];
+            if (!ok || total == 0) {
+                [[NSFileManager defaultManager] removeItemAtPath:tmp error:nil];
+                dispatch_async(dispatch_get_main_queue(), ^{ LTPlaylistStore *ss=weakSelf; if(ss&&[ss.downloadingVideoId isEqualToString:videoId]) [ss handleDownloadDidFailWithError:err ?: [NSError errorWithDomain:NSURLErrorDomain code:-1 userInfo:@{NSLocalizedDescriptionKey:@"HLS segment download failed"}]]; });
+                return;
+            }
+            NSData *data = [NSData dataWithContentsOfFile:tmp];
+            [[NSFileManager defaultManager] removeItemAtPath:tmp error:nil];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                LTPlaylistStore *ss = weakSelf;
+                if (!ss || ![ss.downloadingVideoId isEqualToString:videoId]) return;
+                ss.downloadData = [NSMutableData dataWithData:data ?: [NSData data]];
+                ss.downloadHTTPStatus = 200;
+                ss.downloadSliceTotal = (NSInteger)ss.downloadData.length;
+                ss.downloadSliceURL = nil;
+                ss.downloadingMuxed = NO;
+                [ss handleDownloadDidFinishLoading];
+            });
+        }
+    });
+}
+
+- (void)startAVExportDownloadURL:(NSString *)urlString videoId:(NSString *)videoId muxed:(BOOL)muxed {
+    // Reuse the streaming path (AVPlayer/AVFoundation) by exporting to a local file.
+    // For direct googlevideo URLs, pass a local relay URL so AVFoundation gets the
+    // correct signed User-Agent/Range behavior (same fix as playback).
+    [self postProgressStatus:@"downloading"];
+    __unsafe_unretained LTPlaylistStore *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        @autoreleasepool {
+            NSURL *url = [NSURL URLWithString:urlString ?: @""];
+            AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
+            // Audio-only DASH (common) isn't passthrough-export friendly; use AppleM4A.
+            NSString *preset = muxed ? AVAssetExportPresetPassthrough : AVAssetExportPresetAppleM4A;
+            NSArray *presets = [AVAssetExportSession exportPresetsCompatibleWithAsset:asset];
+            if (![presets containsObject:preset]) {
+                preset = [presets containsObject:AVAssetExportPresetPassthrough] ? AVAssetExportPresetPassthrough : ([presets count] ? [presets objectAtIndex:0] : AVAssetExportPresetAppleM4A);
+            }
+            AVAssetExportSession *exporter = [[AVAssetExportSession alloc] initWithAsset:asset presetName:preset];
+            NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"lm_dl_%@.m4a", videoId ?: @"dl"]];
+            [[NSFileManager defaultManager] removeItemAtPath:tmp error:nil];
+            exporter.outputURL = [NSURL fileURLWithPath:tmp];
+            if ([[exporter supportedFileTypes] containsObject:AVFileTypeAppleM4A]) {
+                exporter.outputFileType = AVFileTypeAppleM4A;
+            } else if ([[exporter supportedFileTypes] containsObject:AVFileTypeMPEG4]) {
+                exporter.outputFileType = AVFileTypeMPEG4;
+            } else {
+                exporter.outputFileType = [exporter.supportedFileTypes count] ? [exporter.supportedFileTypes objectAtIndex:0] : AVFileTypeAppleM4A;
+            }
+            dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+            __block NSError *exportErr = nil;
+            [exporter exportAsynchronouslyWithCompletionHandler:^{
+                exportErr = exporter.error;
+                dispatch_semaphore_signal(sem);
+            }];
+            while (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC))) != 0) {
+                LTPlaylistStore *ss = weakSelf;
+                if (!ss || ![ss.downloadingVideoId isEqualToString:videoId]) {
+                    [exporter cancelExport];
+                    break;
+                }
+            }
+            NSError *err = exportErr;
+            NSData *data = err ? nil : [NSData dataWithContentsOfFile:tmp];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                LTPlaylistStore *ss = weakSelf;
+                if (!ss) return;
+                if (![ss.downloadingVideoId isEqualToString:videoId]) return;
+                if (err || data.length == 0) {
+                    LTLog(@"STORE AV export download failed %@ err=%@ muxed=%d", videoId, err, muxed);
+                    // Raw-byte fallback is only safe for progressive/muxed media. DASH audio-only
+                    // bytes save but are not locally playable on legacy iOS.
+                    if (muxed) {
+                        NSString *ua = [[LTYouTubeClient sharedClient] lastStreamUserAgent] ?: LTBrowserUserAgent;
+                        NSString *local = [[LTStreamRelay sharedRelay] relayURLForRemote:urlString userAgent:ua contentType:@"video/mp4" refreshBlock:^NSString *(NSString **outUA) {
+                            __block NSString *fresh = nil;
+                            __block NSString *freshUA = nil;
+                            dispatch_semaphore_t sem2 = dispatch_semaphore_create(0);
+                            [[LTYouTubeClient sharedClient] streamURLForVideo:videoId forDownload:YES completion:^(NSString *surl, BOOL m, NSInteger k, NSError *e) {
+                                fresh = [surl copy];
+                                freshUA = [[[LTYouTubeClient sharedClient] lastStreamUserAgent] copy];
+                                dispatch_semaphore_signal(sem2);
+                            }];
+                            dispatch_semaphore_wait(sem2, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20 * NSEC_PER_SEC)));
+                            if (outUA) *outUA = freshUA;
+                            return fresh;
+                        }];
+                        [ss startDownloadURL:(local.length ? local : urlString) videoId:videoId];
+                        return;
+                    }
+                    ss.downloadHTTPStatus = 0;
+                    [ss handleDownloadDidFailWithError:err ?: [NSError errorWithDomain:NSURLErrorDomain code:-1 userInfo:@{NSLocalizedDescriptionKey:@"Download export failed"}]];
+                    return;
+                }
+                [ss.downloadData setLength:0];
+                [ss.downloadData appendData:data];
+                ss.downloadHTTPStatus = 200;
+                ss.downloadSliceTotal = (NSInteger)data.length;
+                [[NSFileManager defaultManager] removeItemAtPath:tmp error:nil];
+                // Clean up local source temp (e.g. HLS TS remux input).
+                if ([urlString hasPrefix:@"file://"]) {
+                    NSString *srcPath = [[NSURL URLWithString:urlString] path];
+                    if (srcPath.length && [srcPath hasPrefix:NSTemporaryDirectory()]) {
+                        [[NSFileManager defaultManager] removeItemAtPath:srcPath error:nil];
+                    }
+                }
+                [ss handleDownloadDidFinishLoading];
+            });
+        }
+    });
 }
 
 - (void)finishDownloads {
@@ -1857,10 +2234,29 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
 #pragma mark - NSURLConnectionDataDelegate
 
 - (void)connection:(NSURLConnection *)connection didReceiveResponse:(NSURLResponse *)response {
-    [self.downloadData setLength:0];
     NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
     LTLog(@"STORE DL_RESPONSE status=%d expected=%lld", (int)[http statusCode], [response expectedContentLength]);
     self.downloadHTTPStatus = [http statusCode];
+    if (self.downloadHTTPStatus == 403 && !self.downloadCancelled) {
+        if (self.downloadStreamRetries < 2) {
+            self.downloadStreamRetries++;
+            [self retryDownloadSliceAfter403];
+        }
+        return;
+    }
+    if (self.downloadHTTPStatus == 200 && self.downloadSliceStart > 0) {
+        [self.downloadData setLength:0];
+        self.downloadSliceTotal = (NSInteger)[response expectedContentLength];
+    } else {
+        if (self.downloadSliceStart == 0) [self.downloadData setLength:0];
+        NSString *range = [[http allHeaderFields] objectForKey:@"Content-Range"] ?: [[http allHeaderFields] objectForKey:@"content-range"];
+        NSRange slash = [range rangeOfString:@"/"];
+        if (slash.location != NSNotFound) {
+            self.downloadSliceTotal = (NSInteger)[[range substringFromIndex:slash.location + 1] longLongValue];
+        } else if (self.downloadHTTPStatus == 200) {
+            self.downloadSliceTotal = (NSInteger)[response expectedContentLength];
+        }
+    }
 }
 
 - (void)connection:(NSURLConnection *)connection didReceiveData:(NSData *)data {
@@ -1868,6 +2264,10 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
 }
 
 - (void)handleDownloadDidFailWithError:(NSError *)error {
+    if ([error code] == NSURLErrorCancelled && self.downloadSliceRetrying) {
+        self.downloadSliceRetrying = NO;
+        return;
+    }
     LTLog(@"STORE DL_ERROR %@ for %@", error, self.downloadingVideoId);
     NSString *videoId = self.downloadingVideoId;
     [self postTrackChanged:videoId];
@@ -1900,6 +2300,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
         [self postDownloadQueueChanged];
         return;
     }
+    self.downloadStreamRetries = 0;
     [self settleItem:self.activeItem failed:YES];
     self.activeItem = nil;
     [self postProgressStatus:@"error"];
@@ -1914,13 +2315,33 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
 - (void)handleDownloadDidFinishLoading {
     LTLog(@"STORE DL_FINISH bytes=%d status=%d for %@", (int)self.downloadData.length, (int)self.downloadHTTPStatus, self.downloadingVideoId);
     NSString *videoId = self.downloadingVideoId;
-    BOOL ok = (videoId.length && self.downloadData.length && self.downloadHTTPStatus < 400);
+    // 403 on this slice: re-resolve a fresh URL for the same byte range.
+    if (self.downloadHTTPStatus == 403 && !self.downloadCancelled && self.downloadStreamRetries < 2) {
+        self.downloadStreamRetries++;
+        [self retryDownloadSliceAfter403];
+        return;
+    }
+    // Slice complete but file is not: fetch the next slice.
+    if (self.downloadHTTPStatus < 400 && !self.downloadCancelled && self.downloadSliceTotal > 0 &&
+        self.downloadData.length < (NSUInteger)self.downloadSliceTotal) {
+        self.downloadStreamRetries = 0;
+        [self startDownloadSliceWithURL:self.downloadSliceURL];
+        return;
+    }
+    BOOL ok = (videoId.length && self.downloadData.length && self.downloadHTTPStatus < 400 &&
+               (self.downloadSliceTotal <= 0 || self.downloadData.length >= (NSUInteger)self.downloadSliceTotal));
+    self.downloadStreamRetries = 0;
     if (ok) {
-        NSString *path = self.downloadingMuxed
-            ? [[self audioDirectory] stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.mp4", videoId]]
-            : [self localFilePathForVideoId:videoId];
+        NSString *path = nil;
+        if (self.downloadingHLS) {
+            path = [[self audioDirectory] stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.ts", videoId]];
+        } else if (self.downloadingMuxed) {
+            path = [[self audioDirectory] stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.mp4", videoId]];
+        } else {
+            path = [self localFilePathForVideoId:videoId];
+        }
         BOOL wrote = [self.downloadData writeToFile:path atomically:YES];
-        LTLog(@"STORE saved offline %@ muxed=%d ok=%d", videoId, self.downloadingMuxed, wrote);
+        LTLog(@"STORE saved offline %@ muxed=%d hls=%d ok=%d", videoId, self.downloadingMuxed, self.downloadingHLS, wrote);
         if (wrote) [self addTrackToLibrary:self.downloadingTrack];
         [self postTrackChanged:videoId];
     } else {
@@ -1928,6 +2349,7 @@ NSString *const LTRecentsDidChangeNotification = @"LTRecentsDidChangeNotificatio
     }
     self.downloadingVideoId = nil;
     self.downloadingTrack = nil;
+    self.downloadingHLS = NO;
     self.downloadIndex += 1;
     [self settleItem:self.activeItem failed:!ok];
     self.activeItem = nil;

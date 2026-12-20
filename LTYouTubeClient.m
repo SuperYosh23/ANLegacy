@@ -1,5 +1,7 @@
 #import "LTYouTubeClient.h"
+#import "LTYouTubeAuth.h"
 #import "S6JSON.h"
+#import "LTPOToken.h"
 #import "S6HTTPRequest.h"
 #import "LTPlaylistStore.h"
 #import "LTLog.h"
@@ -8,6 +10,16 @@
 
 NSString *const LTAPIKey = @"AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
 NSString *const LTBrowserUserAgent = @"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
+
+// Each player client signs its own URLs with a `c=<client>` parameter. The
+// CDN checks that the fetching User-Agent matches that client.
+static NSString *const LTAndroidVRUserAgent =
+    @"com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
+static NSString *const LTIOSUserAgent =
+    @"com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
+static NSString *const LTAndroidUserAgent =
+    @"com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip";
+
 
 // Narrower than this and the image is YouTube's "missing artwork" placeholder
 // (120x90) rather than real cover art. See loadArtworkFromCandidates:.
@@ -289,7 +301,10 @@ static NSOperationQueue *LTNetworkCallbackQueue(void) {
 
 - (void)postToHost:(NSString *)host path:(NSString *)path body:(NSDictionary *)body
         completion:(void (^)(id json, NSError *error))completion {
-    [self postToHost:host path:path body:body ingestingVisitorData:YES completion:completion];
+    BOOL ingest = YES;
+    NSString *cn = LTPath(body, @"context", @"client", @"clientName", nil);
+    if ([cn isKindOfClass:[NSString class]] && ([cn isEqualToString:@"TVHTML5"] || [cn isEqualToString:@"IOS"])) ingest = NO;
+    [self postToHost:host path:path body:body ingestingVisitorData:ingest completion:completion];
 }
 
 // ingestingVisitorData must be NO for any request whose client differs from the
@@ -313,6 +328,18 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     [request setValue:LTBrowserUserAgent forHTTPHeaderField:@"User-Agent"];
     [request setValue:[NSString stringWithFormat:@"https://%@/", host] forHTTPHeaderField:@"Referer"];
+
+    // Signed-in TVHTML5 player requests need Bearer auth (like Troubadour).
+    NSString *clientName = LTPath(body, @"context", @"client", @"clientName", nil);
+    if ([clientName isKindOfClass:[NSString class]] && [clientName isEqualToString:@"TVHTML5"] && [LTYouTubeAuth isSignedIn]) {
+        NSString *token = [LTYouTubeAuth accessToken];
+        if (token.length) {
+            [request setValue:[@"Bearer " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
+            [request setValue:@"85" forHTTPHeaderField:@"X-YouTube-Client-Name"];
+            [request setValue:LTPath(body, @"context", @"client", @"clientVersion", nil) ?: @"7.20250209.19.00" forHTTPHeaderField:@"X-YouTube-Client-Version"];
+            [request setValue:@"Mozilla/5.0 (SMART-TV; LINUX; Tizen 5.0) AppleWebKit/537.36 (KHTML, like Gecko) Version/5.0 TV Safari/537.36" forHTTPHeaderField:@"User-Agent"];
+        }
+    }
 
     NSError *serializeError = nil;
     NSData *payload = [S6JSON dataWithObject:body error:&serializeError];
@@ -636,14 +663,40 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
 }
 
 - (NSDictionary *)webContext {
-    return @{
-        @"client": @{
-            @"clientName": @"WEB",
-            @"clientVersion": @"2.20241112.00.00",
-            @"gl": @"US",
-            @"hl": @"en",
-        }
-    };
+    NSMutableDictionary *client = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+        @"WEB", @"clientName",
+        @"2.20241112.00.00", @"clientVersion",
+        @"US", @"gl",
+        @"en", @"hl",
+        nil];
+    if (self.visitorData.length) [client setObject:self.visitorData forKey:@"visitorData"];
+    return @{@"client": client};
+}
+
+- (NSDictionary *)mwebContext {
+    return @{@"client": @{
+        @"clientName": @"MWEB",
+        @"clientVersion": @"2.20241202.07.00",
+        @"hl": @"en",
+        @"gl": @"US",
+        @"platform": @"MOBILE",
+    }};
+}
+
+- (NSDictionary *)visionContext {
+    NSMutableDictionary *client = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+        @"VISIONOS", @"clientName",
+        @"1.02", @"clientVersion",
+        @"Apple", @"deviceMake",
+        @"RealityDevice14,1", @"deviceModel",
+        @"visionOS", @"osName",
+        @"1.0.2.21O209", @"osVersion",
+        @"Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15", @"userAgent",
+        @"en", @"hl",
+        @"US", @"gl",
+        nil];
+    if (self.visitorData.length) [client setObject:self.visitorData forKey:@"visitorData"];
+    return @{@"client": client};
 }
 
 - (LTTrack *)trackFromVideoRenderer:(NSDictionary *)renderer {
@@ -1448,132 +1501,943 @@ ingestingVisitorData:(BOOL)ingest completion:(void (^)(id json, NSError *error))
 
 - (void)streamURLForVideo:(NSString *)videoId
                completion:(void (^)(NSString *streamURL, BOOL muxedStream, NSInteger audioBitrateKbps, NSError *error))completion {
+    [self streamURLForVideo:videoId forDownload:NO completion:completion];
+}
+
+// yt-dlp-style stream resolution, replacing the old trust-the-first-URL chain.
+//
+// YouTube now SABR-gates most clients: ANDROID returns URL-less adaptive
+// formats (only the muxed itag 18 carries a direct URL), ANDROID_VR returns
+// direct URLs that stop answering with 403 once a request touches bytes past
+// the first megabyte unless a PO token is attached, and IOS returns an HLS
+// manifest instead of files. Downloads therefore only accept URLs probed to
+// serve past 1 MiB (the ANDROID muxed URL does), playback may also fall back
+// to the HLS manifest (AVPlayer plays it) and finally to a capped VR URL,
+// which at least plays the opening minute. Every direct candidate is probed
+// with a bounded Range request before it is handed out, mirroring yt-dlp's
+// format validation, instead of trusting the player response blindly.
+- (void)streamURLForVideo:(NSString *)videoId
+              forDownload:(BOOL)forDownload
+               completion:(void (^)(NSString *streamURL, BOOL muxedStream, NSInteger audioBitrateKbps, NSError *error))completion {
     if (!videoId.length) {
-        if (completion) completion(nil, NO, 0, [self errorWithCode:1 message:@"Missing video id"]);
+        if (completion) {
+            NSError *err = [self errorWithCode:1 message:@"Missing video id"];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                completion(nil, NO, 0, err);
+            });
+        }
         return;
     }
+    // Downloads make two passes: uncapped URLs first, then (only if none was
+    // found) capped ones, which the downloader fetches slice by slice with
+    // re-resolution. Playback accepts the first valid candidate either way.
+    // Don't force TVHTML5 SABR first (SABR POST currently 403). Use normal chain;
+    // TVHTML5 remains in chain as a candidate.
+    NSInteger firstStep = 0;
+    [self resolveStreamStep:firstStep allowCapped:!forDownload videoId:videoId forDownload:forDownload completion:completion];
+}
+
+// Ordered candidate steps. Index 0 is ANDROID, 1 is ANDROID_VR, 2 is IOS/HLS;
+// playback puts HLS ahead of the capped VR URLs on iOS 7+, where AVPlayer
+// plays manifests reliably, and behind them below iOS 7.
+- (NSDictionary *)tvSignedInContext {
+    NSDictionary *client = @{
+        @"clientName": @"TVHTML5",
+        @"clientVersion": @"7.20250209.19.00",
+        @"hl": @"en",
+        @"gl": @"US",
+        @"platform": @"TV",
+        @"deviceMake": @"Samsung",
+        @"deviceModel": @"SmartTV",
+        @"osName": @"Tizen",
+        @"osVersion": @"5.0",
+    };
+    return @{@"client": client};
+}
+
+- (NSDictionary *)streamStepContext:(NSInteger)step {
+    switch (step) {
+        case 0: return [self androidContext];
+        case 1: return [self androidVRContext];
+        case 3: return [self webContext];
+        case 5: return [self mwebContext];
+        case 6: return [self visionContext];
+        case 9: return [self tvSignedInContext];
+        default: return [self iosContext];
+    }
+}
+
+- (NSString *)streamStepName:(NSInteger)step {
+    switch (step) {
+        case 0: return @"ANDROID";
+        case 1: return @"ANDROID_VR";
+        case 3: return @"WEB";
+        case 5: return @"MWEB";
+        case 6: return @"VISIONOS";
+        case 9: return @"TVHTML5";
+        default: return @"IOS";
+    }
+}
+
+- (NSInteger)streamStepAfter:(NSInteger)step forDownload:(BOOL)forDownload {
+    BOOL legacyHLS = ([[[UIDevice currentDevice] systemVersion] floatValue] < 7.0f);
+    if (forDownload) {
+        // TVHTML5_AUTH (signed in) -> ANDROID -> VISIONOS -> MWEB -> WEB -> INVIDIOUS -> ANDROID_VR
+        if (step == 9) return 0;
+        if (step == 0) return 6;
+        if (step == 6) return 5;
+        if (step == 5) return 3;
+        if (step == 3) return 4;
+        if (step == 4) return 1;
+        return -1;
+    }
+    if (legacyHLS) {
+        if (step == 9) return 0;
+        if (step == 0) return 6;
+        if (step == 6) return 5;
+        if (step == 5) return 1;
+        if (step == 1) return 3;
+        if (step == 3) return 4;
+        if (step == 4) return 2;
+        return -1;
+    }
+    // iOS 7+: TVHTML5_AUTH (signed in) -> ANDROID -> IOS(HLS) -> VISIONOS -> MWEB -> WEB -> INVIDIOUS -> ANDROID_VR
+    if (step == 9) return 0;
+    if (step == 0) return 2;
+    if (step == 2) return 6;
+    if (step == 6) return 5;
+    if (step == 5) return 3;
+    if (step == 3) return 4;
+    if (step == 4) return 1;
+    return -1;
+}
+
+- (void)tryPipedHosts:(NSArray *)hosts
+                index:(NSUInteger)index
+              videoId:(NSString *)videoId
+           completion:(void (^)(NSString *streamURL, BOOL muxedStream, NSInteger audioBitrateKbps, NSError *error))completion {
+    if (index >= hosts.count) { if (completion) completion(nil, NO, 0, nil); return; }
+    NSString *host = [hosts objectAtIndex:index];
+    NSString *urlStr = [NSString stringWithFormat:@"https://%@/streams/%@", host, videoId];
     __unsafe_unretained LTYouTubeClient *weakSelf = self;
-    // ANDROID first: it is the only client whose stream URLs googlevideo
-    // still accepts (ANDROID_VR URLs now 403 from PO-token enforcement, and
-    // IOS only returns URL-less SABR formats). VR stays as a later fallback.
-    [self fetchStreamURLWithContext:[self androidContext]
-                         clientName:@"ANDROID"
-                            videoId:videoId
-                         completion:^(NSString *streamURL, BOOL muxed, NSInteger kbps, NSError *androidError) {
-        if (streamURL.length) {
-            if (completion) completion(streamURL, muxed, kbps, nil);
-            return;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        NSURL *url = [NSURL URLWithString:urlStr];
+        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
+        [req setValue:@"LegacyMusic/1.0" forHTTPHeaderField:@"User-Agent"];
+        NSURLResponse *resp = nil; NSError *err = nil;
+        NSData *data = [NSURLConnection sendSynchronousRequest:req returningResponse:&resp error:&err];
+        id json = nil;
+        if (data.length) {
+            Class cls = NSClassFromString(@"NSJSONSerialization");
+            if (cls && [cls respondsToSelector:@selector(JSONObjectWithData:options:error:)]) {
+                json = [cls JSONObjectWithData:data options:0 error:nil];
+            }
         }
-        LTLog(@"STREAM falling back to ANDROID_VR client for %@", videoId);
-        [weakSelf fetchStreamURLWithContext:[weakSelf androidVRContext]
-                                 clientName:@"ANDROID_VR"
-                                    videoId:videoId
-                                 completion:^(NSString *vrURL, BOOL vrMuxed, NSInteger vrKbps, NSError *vrError) {
-            if (vrURL.length) {
-                if (completion) completion(vrURL, vrMuxed, vrKbps, nil);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LTYouTubeClient *ss = weakSelf;
+            if (!ss) return;
+            NSDictionary *d = [json isKindOfClass:[NSDictionary class]] ? (NSDictionary *)json : nil;
+            if (!d) { LTLog(@"STREAM Piped %@ no json for %@", host, videoId); [ss tryPipedHosts:hosts index:index+1 videoId:videoId completion:completion]; return; }
+            NSString *hls = [d objectForKey:@"hls"];
+            if ([hls isKindOfClass:[NSString class]] && hls.length > 0) {
+                LTLog(@"STREAM Piped %@ gave HLS for %@", host, videoId);
+                if (completion) completion(hls, YES, 128, nil);
                 return;
             }
-            LTLog(@"STREAM falling back to IOS client for %@", videoId);
-            [weakSelf fetchStreamURLWithContext:[weakSelf iosContext]
-                                     clientName:@"IOS"
-                                        videoId:videoId
-                                     completion:^(NSString *iosURL, BOOL iosMuxed, NSInteger iosKbps, NSError *iosError) {
-                if (iosURL.length) {
-                    if (completion) completion(iosURL, iosMuxed, iosKbps, nil);
-                    return;
+            NSArray *audio = [d objectForKey:@"audioStreams"];
+            NSString *bestUrl = nil; NSInteger bestKbps = 0;
+            if ([audio isKindOfClass:[NSArray class]]) {
+                for (NSDictionary *f in audio) {
+                    NSString *u = [f objectForKey:@"url"];
+                    if (![u isKindOfClass:[NSString class]] || !u.length) continue;
+                    NSInteger br = [[f objectForKey:@"bitrate"] integerValue] / 1000;
+                    if (!bestUrl || (br > 0 && br <= 192 && (bestKbps == 0 || br > bestKbps)) ) { bestUrl = u; bestKbps = br ?: 128; }
                 }
-                NSError *last = iosError ?: vrError ?: androidError;
-                NSString *msg = [NSString stringWithFormat:@"All playback sources failed.\nLast error: %@",
-                                 last.localizedDescription ?: @"unknown"];
-                if (completion) completion(nil, NO, 0, [weakSelf errorWithCode:2 message:msg]);
-            }];
+                if (!bestUrl) {
+                    for (NSDictionary *f in audio) {
+                        NSString *u = [f objectForKey:@"url"];
+                        if ([u isKindOfClass:[NSString class]] && u.length) { bestUrl = u; bestKbps = [[f objectForKey:@"bitrate"] integerValue]/1000 ?: 128; break; }
+                    }
+                }
+            }
+            if (bestUrl.length) {
+                LTLog(@"STREAM Piped %@ gave audio url for %@ kbps=%ld", host, videoId, (long)bestKbps);
+                if (completion) completion(bestUrl, NO, bestKbps, nil);
+                return;
+            }
+            LTLog(@"STREAM Piped %@ no usable url for %@", host, videoId);
+            [ss tryPipedHosts:hosts index:index+1 videoId:videoId completion:completion];
+        });
+    });
+}
+
+- (void)tryCobaltHosts:(NSArray *)hosts
+                 index:(NSUInteger)index
+               videoId:(NSString *)videoId
+            completion:(void (^)(NSString *streamURL, BOOL muxedStream, NSInteger audioBitrateKbps, NSError *error))completion {
+    if (index >= hosts.count) { if (completion) completion(nil, NO, 0, nil); return; }
+    NSString *host = [hosts objectAtIndex:index];
+    NSString *api = [NSString stringWithFormat:@"https://%@/", host];
+    NSString *yt = [NSString stringWithFormat:@"https://www.youtube.com/watch?v=%@", videoId];
+    __unsafe_unretained LTYouTubeClient *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        NSURL *url = [NSURL URLWithString:api];
+        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:15.0];
+        [req setHTTPMethod:@"POST"];
+        [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+        [req setValue:@"application/json" forHTTPHeaderField:@"Accept"];
+        [req setValue:@"LegacyMusic/1.0" forHTTPHeaderField:@"User-Agent"];
+        NSDictionary *body = @{@"url": yt, @"downloadMode": @"audio", @"audioFormat": @"mp3", @"youtubeVideoCodec": @"h264"};
+        NSData *bodyData = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
+        [req setHTTPBody:bodyData];
+        NSURLResponse *resp = nil; NSError *err = nil;
+        NSData *data = [NSURLConnection sendSynchronousRequest:req returningResponse:&resp error:&err];
+        id json = nil;
+        if (data.length) {
+            Class cls = NSClassFromString(@"NSJSONSerialization");
+            if (cls && [cls respondsToSelector:@selector(JSONObjectWithData:options:error:)]) {
+                json = [cls JSONObjectWithData:data options:0 error:nil];
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LTYouTubeClient *ss = weakSelf; if (!ss) return;
+            NSDictionary *d = [json isKindOfClass:[NSDictionary class]] ? (NSDictionary *)json : nil;
+            NSString *u = [d objectForKey:@"url"];
+            NSString *status = [d objectForKey:@"status"];
+            if ([u isKindOfClass:[NSString class]] && u.length && ([status isEqualToString:@"tunnel"] || [status isEqualToString:@"redirect"] || status == nil)) {
+                LTLog(@"STREAM Cobalt %@ gave url for %@", host, videoId);
+                if (completion) completion(u, NO, 128, nil);
+                return;
+            }
+            // some instances return picker
+            if ([status isEqualToString:@"picker"]) {
+                NSArray *picker = [d objectForKey:@"picker"];
+                if ([picker isKindOfClass:[NSArray class]]) {
+                    for (NSDictionary *p in picker) {
+                        NSString *pu = [p objectForKey:@"url"];
+                        if ([pu isKindOfClass:[NSString class]] && pu.length) {
+                            LTLog(@"STREAM Cobalt %@ gave picker url for %@", host, videoId);
+                            if (completion) completion(pu, NO, 128, nil);
+                            return;
+                        }
+                    }
+                }
+            }
+            LTLog(@"STREAM Cobalt %@ no url for %@ status=%@", host, videoId, status);
+            [ss tryCobaltHosts:hosts index:index+1 videoId:videoId completion:completion];
+        });
+    });
+}
+
+- (void)tryInvidiousForVideoId:(NSString *)videoId
+                   forDownload:(BOOL)forDownload
+                    completion:(void (^)(NSString *streamURL, BOOL muxedStream, NSInteger audioBitrateKbps, NSError *error))completion {
+    NSArray *hosts = @[@"inv.nadeko.net", @"invidious.nerdvpn.de", @"yewtu.be", @"invidious.privacyredirect.com", @"iteroni.com", @"invidious.fdn.fr"];
+    __unsafe_unretained LTYouTubeClient *weakSelf = self;
+    [self tryInvidiousHosts:hosts index:0 videoId:videoId forDownload:forDownload completion:^(NSString *streamURL, BOOL muxedStream, NSInteger audioBitrateKbps, NSError *error) {
+        if (streamURL.length) { if (completion) completion(streamURL, muxedStream, audioBitrateKbps, error); return; }
+        LTYouTubeClient *ss = weakSelf; if (!ss) return;
+        NSArray *piped = @[@"pipedapi.kavin.rocks", @"pipedapi.adminforge.de", @"api.piped.private.coffee", @"pipedapi.in.projectsegfau.lt", @"pipedapi.darkness.services"];
+        [ss tryPipedHosts:piped index:0 videoId:videoId completion:^(NSString *s2, BOOL m2, NSInteger k2, NSError *e2) {
+            if (s2.length) { if (completion) completion(s2, m2, k2, e2); return; }
+            LTYouTubeClient *ss2 = weakSelf; if (!ss2) return;
+            NSArray *cobalt = @[@"api.cobalt.tools", @"cobalt-api.meowing.de", @"cobalt-backend.canine.tools"];
+            [ss2 tryCobaltHosts:cobalt index:0 videoId:videoId completion:completion];
         }];
     }];
 }
 
-- (void)fetchStreamURLWithContext:(NSDictionary *)context
-                         clientName:(NSString *)clientName
-                            videoId:(NSString *)videoId
-                         completion:(void (^)(NSString *streamURL, BOOL muxedStream, NSInteger audioBitrateKbps, NSError *error))completion {
-    if (!videoId.length) {
-        if (completion) completion(nil, NO, 0, [self errorWithCode:1 message:@"Missing video id"]);
+- (void)tryInvidiousHosts:(NSArray *)hosts
+                    index:(NSUInteger)index
+                  videoId:(NSString *)videoId
+              forDownload:(BOOL)forDownload
+               completion:(void (^)(NSString *streamURL, BOOL muxedStream, NSInteger audioBitrateKbps, NSError *error))completion {
+    if (index >= hosts.count) {
+        if (completion) completion(nil, NO, 0, nil);
         return;
     }
-    NSDictionary *body = @{
-        @"context": context,
+    NSString *host = [hosts objectAtIndex:index];
+    NSString *urlStr = [NSString stringWithFormat:@"https://%@/api/v1/videos/%@?fields=adaptiveFormats,formatStreams,hlsUrl", host, videoId];
+    __unsafe_unretained LTYouTubeClient *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        NSURL *url = [NSURL URLWithString:urlStr];
+        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
+        [req setValue:@"LegacyMusic/1.0" forHTTPHeaderField:@"User-Agent"];
+        NSURLResponse *resp = nil; NSError *err = nil;
+        NSData *data = [NSURLConnection sendSynchronousRequest:req returningResponse:&resp error:&err];
+        id json = nil;
+        if (data.length) {
+            Class cls = NSClassFromString(@"NSJSONSerialization");
+            if (cls && [cls respondsToSelector:@selector(JSONObjectWithData:options:error:)]) {
+                json = [cls JSONObjectWithData:data options:0 error:nil];
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LTYouTubeClient *ss = weakSelf;
+            if (!ss) return;
+            NSDictionary *d = [json isKindOfClass:[NSDictionary class]] ? (NSDictionary *)json : nil;
+            if (!d) { LTLog(@"STREAM Invidious %@ no json for %@", host, videoId); }
+            NSString *hls = [d objectForKey:@"hlsUrl"];
+            if ([hls isKindOfClass:[NSString class]] && hls.length > 0) {
+                LTLog(@"STREAM Invidious %@ gave HLS for %@", host, videoId);
+                if (completion) completion(hls, YES, 128, nil);
+                return;
+            }
+            NSArray *adaptive = [d objectForKey:@"adaptiveFormats"];
+            NSString *bestUrl = nil; NSInteger bestKbps = 0;
+            if ([adaptive isKindOfClass:[NSArray class]]) {
+                for (NSDictionary *f in adaptive) {
+                    NSString *type = [f objectForKey:@"type"];
+                    NSString *u = [f objectForKey:@"url"];
+                    if (![u isKindOfClass:[NSString class]] || !u.length) continue;
+                    if (![type isKindOfClass:[NSString class]]) type = @"";
+                    if ([type rangeOfString:@"audio" options:NSCaseInsensitiveSearch].location == NSNotFound) continue;
+                    NSInteger br = [[f objectForKey:@"bitrate"] integerValue] / 1000;
+                    if (!bestUrl || (br > 0 && br < bestKbps) || bestKbps == 0) { bestUrl = u; bestKbps = br ?: 128; }
+                }
+            }
+            if (!bestUrl) {
+                NSArray *fmts = [d objectForKey:@"formatStreams"];
+                if ([fmts isKindOfClass:[NSArray class]]) {
+                    for (NSDictionary *f in fmts) {
+                        NSString *u = [f objectForKey:@"url"];
+                        if ([u isKindOfClass:[NSString class]] && u.length) { bestUrl = u; bestKbps = 128; break; }
+                    }
+                }
+            }
+            if (bestUrl.length) {
+                LTLog(@"STREAM Invidious %@ gave direct url for %@ kbps=%ld", host, videoId, (long)bestKbps);
+                if (completion) completion(bestUrl, NO, bestKbps, nil);
+                return;
+            }
+            LTLog(@"STREAM Invidious %@ no usable url for %@", host, videoId);
+            [ss tryInvidiousHosts:hosts index:index+1 videoId:videoId forDownload:forDownload completion:completion];
+        });
+    });
+}
+
+- (void)resolveStreamStep:(NSInteger)step
+               allowCapped:(BOOL)allowCapped
+                   videoId:(NSString *)videoId
+               forDownload:(BOOL)forDownload
+                completion:(void (^)(NSString *streamURL, BOOL muxedStream, NSInteger audioBitrateKbps, NSError *error))completion {
+    if (step < 0) {
+        if (forDownload && !allowCapped) {
+            // Second pass: capped direct URLs beat no download at all; the
+            // downloader slices and re-resolves them.
+            [self resolveStreamStep:0 allowCapped:YES videoId:videoId forDownload:forDownload completion:completion];
+            return;
+        }
+        if (completion) {
+            NSError *err = [self errorWithCode:2 message:@"All playback sources failed."];
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, NO, 0, err); });
+        }
+        return;
+    }
+    if (step == 4) {
+        __unsafe_unretained LTYouTubeClient *weakSelf = self;
+        [self tryInvidiousForVideoId:videoId forDownload:forDownload completion:^(NSString *streamURL, BOOL muxedStream, NSInteger audioBitrateKbps, NSError *error) {
+            LTYouTubeClient *ss = weakSelf;
+            if (!ss) return;
+            if (streamURL.length) {
+                if (completion) completion(streamURL, muxedStream, audioBitrateKbps, nil);
+                return;
+            }
+            [ss resolveStreamStep:[ss streamStepAfter:4 forDownload:forDownload] allowCapped:allowCapped videoId:videoId forDownload:forDownload completion:completion];
+        }];
+        return;
+    }
+    NSString *clientName = [self streamStepName:step];
+    NSMutableDictionary *body = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+        [self streamStepContext:step], @"context",
+        videoId, @"videoId",
+        @YES, @"racyCheckOk",
+        @YES, @"contentCheckOk",
+        nil];
+    if (step == 9) {
+        NSInteger sts = [LTYouTubeAuth signatureTimestamp];
+        NSMutableDictionary *playback = [NSMutableDictionary dictionaryWithObject:@"HTML5_PREF_WANTS" forKey:@"html5Preference"];
+        if (sts > 0) [playback setObject:[NSNumber numberWithInteger:sts] forKey:@"signatureTimestamp"];
+        [body setObject:@{@"contentPlaybackContext": playback} forKey:@"playbackContext"];
+        [body setObject:[LTYouTubeAuth cpn] forKey:@"cpn"];
+    }
+    __unsafe_unretained LTYouTubeClient *weakSelf = self;
+    void (^doPost)(void) = ^{
+        [weakSelf postToHost:@"www.youtube.com" path:@"player" body:body completion:^(id json, NSError *error) {
+        LTYouTubeClient *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        NSArray *candidates = nil;
+        if (json && !error) {
+            candidates = [strongSelf streamCandidatesFromPlayerJSON:json clientName:clientName videoId:videoId];
+        }
+        if (!candidates.count) {
+            NSDictionary *sd = [json isKindOfClass:[NSDictionary class]] ? [json objectForKey:@"streamingData"] : nil;
+            NSArray *fmts = [sd isKindOfClass:[NSDictionary class]] ? [sd objectForKey:@"formats"] : nil;
+            NSArray *af = [sd isKindOfClass:[NSDictionary class]] ? [sd objectForKey:@"adaptiveFormats"] : nil;
+            NSString *hls = [sd isKindOfClass:[NSDictionary class]] ? [sd objectForKey:@"hlsManifestUrl"] : nil;
+            NSString *sabr = [sd isKindOfClass:[NSDictionary class]] ? [sd objectForKey:@"serverAbrStreamingUrl"] : nil;
+            NSString *st = [[json objectForKey:@"playabilityStatus"] objectForKey:@"status"];
+            LTLog(@"STREAM client=%@ yielded no candidates for %@ (status=%@ fmts=%lu adaptive=%lu hls=%d sabr=%d)", clientName, videoId, st, (unsigned long)[fmts count], (unsigned long)[af count], (int)([hls isKindOfClass:[NSString class]] && [hls length]>0), (int)([sabr isKindOfClass:[NSString class]] && [sabr length]>0));
+            [strongSelf resolveStreamStep:[strongSelf streamStepAfter:step forDownload:forDownload]
+                               allowCapped:allowCapped
+                                   videoId:videoId
+                               forDownload:forDownload
+                                completion:completion];
+            return;
+        }
+        [strongSelf tryStreamCandidates:candidates
+                                  index:0
+                                videoId:videoId
+                            forDownload:forDownload
+                            allowCapped:allowCapped
+                             completion:completion
+                        completionBlock:^{
+                            [strongSelf resolveStreamStep:[strongSelf streamStepAfter:step forDownload:forDownload]
+                                               allowCapped:allowCapped
+                                                   videoId:videoId
+                                               forDownload:forDownload
+                                                completion:completion];
+                        }];
+    }];
+    };
+    if (step == 3) {
+        // Don't send serviceIntegrityDimensions.poToken to WEB /player (causes
+        // UNPLAYABLE "The page needs to be reloaded" in our tests). Use POT only
+        // for SABR/stream URLs.
+        doPost();
+    } else {
+        doPost();
+    }
+}
+
+// Builds the ordered candidate list for one player response. ANDROID puts the
+// muxed itag 18 first (the only uncapped direct URL); other clients put the
+// audio adaptive formats first. IOS contributes its HLS manifest last.
+- (NSArray *)streamCandidatesFromPlayerJSON:(id)json clientName:(NSString *)clientName videoId:(NSString *)videoId {
+    if (![json isKindOfClass:[NSDictionary class]]) return [NSArray array];
+    NSDictionary *playability = [json objectForKey:@"playabilityStatus"];
+    NSString *status = [playability objectForKey:@"status"];
+    if (![status isEqualToString:@"OK"]) {
+        NSString *reason = [playability objectForKey:@"reason"];
+        LTLog(@"PLAYER status=%@ reason=%@ videoId=%@ client=%@", status, reason, videoId, clientName);
+        return [NSArray array];
+    }
+    NSDictionary *sd = [json objectForKey:@"streamingData"];
+    if (![sd isKindOfClass:[NSDictionary class]]) return [NSArray array];
+    NSMutableArray *out = [NSMutableArray array];
+    NSDictionary *muxed18 = nil;
+    NSArray *progressive = [sd objectForKey:@"formats"];
+    if ([progressive isKindOfClass:[NSArray class]]) {
+        for (NSDictionary *f in progressive) {
+            if ([[f objectForKey:@"itag"] intValue] == 18 && [[f objectForKey:@"url"] length]) {
+                muxed18 = f;
+                break;
+            }
+        }
+    }
+    BOOL (^hasSource)(NSDictionary *) = ^BOOL(NSDictionary *f){
+        return [[f objectForKey:@"url"] length] > 0 || [[f objectForKey:@"signatureCipher"] length] > 0 || [[f objectForKey:@"cipher"] length] > 0;
+    };
+    // Prefer progressive itag 18 (works as local file; avoids DASH fMP4 playback issues).
+    if (muxed18 && hasSource(muxed18)) {
+        [out addObject:[self streamCandidateFromFormat:muxed18 clientName:clientName]];
+    }
+    // HLS is reliable for playback on iOS 7+ (AVPlayer native). Add before DASH audio.
+    NSString *hls = [sd objectForKey:@"hlsManifestUrl"];
+    if ([hls isKindOfClass:[NSString class]] && hls.length) {
+        [out addObject:@{
+            @"url": hls,
+            @"clientName": clientName ?: @"",
+            @"itag": @0,
+            @"muxed": @YES,
+            @"kbps": @128,
+            @"hls": @YES,
+            @"uncapped": @YES,
+        }];
+    }
+    NSArray *adaptive = [sd objectForKey:@"adaptiveFormats"];
+    if ([adaptive isKindOfClass:[NSArray class]]) {
+        NSArray *order = @[@141, @140, @139];
+        for (NSNumber *itagNum in order) {
+            for (NSDictionary *f in adaptive) {
+                if ([[f objectForKey:@"itag"] intValue] == [itagNum intValue] && hasSource(f)) {
+                    [out addObject:[self streamCandidateFromFormat:f clientName:clientName]];
+                    break;
+                }
+            }
+        }
+    }
+    // SABR: attach the streaming endpoint/config to every candidate from
+    // this response, and append a SABR pseudo-candidate for the best audio
+    // format (present even when the format itself has no direct URL). The
+    // ustreamer config is bound to the client that minted it, so only the
+    // IOS and ANDROID_VR responses are used (with matching clientInfo);
+    // ANDROID's config paired with another client's identity is rejected.
+
+    // SABR candidates disabled for now: googlevideo SABR POST returns 403 in this build.
+    // Keep direct/HLS/muxed URLs (relay handles range/UA).
+
+    return out;
+}
+
+- (NSDictionary *)streamCandidateFromFormat:(NSDictionary *)format clientName:(NSString *)clientName {
+    NSString *mime = [format objectForKey:@"mimeType"] ?: @"";
+    BOOL muxed = ([mime rangeOfString:@"video/"].location != NSNotFound);
+    NSMutableDictionary *d = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+        [format objectForKey:@"url"] ?: @"", @"url",
+        clientName ?: @"", @"clientName",
+        [format objectForKey:@"itag"] ?: @0, @"itag",
+        [format objectForKey:@"lastModified"] ?: @"", @"lastModified",
+        [format objectForKey:@"xtags"] ?: @"", @"xtags",
+        @(muxed), @"muxed",
+        @0, @"kbps",
+        @NO, @"hls",
+        nil];
+    NSString *sc = [format objectForKey:@"signatureCipher"];
+    if (!sc.length) sc = [format objectForKey:@"cipher"];
+    if (sc.length) [d setObject:sc forKey:@"signatureCipher"];
+    return d;
+}
+
+// Probes candidate URLs in order. Direct URLs must answer a bounded Range
+// request; for downloads they must also answer past the 1 MiB boundary (see
+// streamURLForVideo:forDownload:). HLS manifests are accepted unprobed --
+// AVPlayer validates them itself.
+- (NSDictionary *)resolvedCandidateFromCipher:(NSDictionary *)cand {
+    NSString *sc = [cand objectForKey:@"signatureCipher"];
+    if (!sc.length) return cand;
+    // Parse signatureCipher (urlencoded query string)
+    NSMutableDictionary *params = [NSMutableDictionary dictionary];
+    for (NSString *part in [sc componentsSeparatedByString:@"&"]) {
+        NSRange eq = [part rangeOfString:@"="];
+        if (eq.location == NSNotFound) continue;
+        NSString *k = [[part substringToIndex:eq.location] stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding] ?: [part substringToIndex:eq.location];
+        NSString *v = [[part substringFromIndex:eq.location + 1] stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding] ?: [part substringFromIndex:eq.location + 1];
+        if (k) [params setObject:(v ?: @"") forKey:k];
+    }
+    NSString *url = [params objectForKey:@"url"];
+    NSString *s = [params objectForKey:@"s"];
+    NSString *sp = [params objectForKey:@"sp"] ?: @"signature";
+    if (!url.length || !s.length) return cand;
+    [[LTPOToken shared] ensureNReadyWithCompletion:^(BOOL ok) {}];
+    // ensureNReadyWithCompletion is async; try a direct decipher if solver already ready.
+    NSString *sig = [[LTPOToken shared] decipherSignatureSync:s];
+    if (!sig.length) return cand;
+    NSString *sep = ([url rangeOfString:@"?"].location == NSNotFound) ? @"?" : @"&";
+    NSString *finalUrl = [NSString stringWithFormat:@"%@%@%@=%@", url, sep, sp,
+        [sig stringByAddingPercentEscapesUsingEncoding:NSUTF8StringEncoding] ?: sig];
+    NSMutableDictionary *m = [NSMutableDictionary dictionaryWithDictionary:cand];
+    [m setObject:finalUrl forKey:@"url"];
+    [m removeObjectForKey:@"signatureCipher"];
+    return m;
+}
+
+- (void)tryStreamCandidates:(NSArray *)candidates
+                      index:(NSUInteger)index
+                    videoId:(NSString *)videoId
+                forDownload:(BOOL)forDownload
+                allowCapped:(BOOL)allowCapped
+                 completion:(void (^)(NSString *streamURL, BOOL muxedStream, NSInteger audioBitrateKbps, NSError *error))completion
+            completionBlock:(void (^)(void))nextStep {
+    if (index >= [candidates count]) {
+        if (nextStep) nextStep();
+        return;
+    }
+    NSDictionary *cand = [candidates objectAtIndex:index];
+    NSString *url = [cand objectForKey:@"url"];
+    __unsafe_unretained LTYouTubeClient *weakSelf = self;
+    if ([[cand objectForKey:@"hls"] boolValue]) {
+        if (forDownload) {
+            // HLS may be video-only/TS; prefer direct audio/muxed files for offline music.
+            [self tryStreamCandidates:candidates index:index+1 videoId:videoId forDownload:forDownload allowCapped:allowCapped completion:completion completionBlock:nextStep];
+            return;
+        }
+        [self acceptStreamCandidate:cand videoId:videoId completion:completion];
+        return;
+    }
+    if ([[cand objectForKey:@"sabr"] boolValue]) {
+        [self acceptStreamCandidate:cand videoId:videoId completion:completion];
+        return;
+    }
+    if ((!url.length || [url isEqualToString:@""]) && [[cand objectForKey:@"signatureCipher"] length]) {
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            NSDictionary *resolved = [weakSelf resolvedCandidateFromCipher:cand];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                NSString *rurl = [resolved objectForKey:@"url"];
+                if (rurl.length && ![rurl isEqualToString:@""]) {
+                    NSMutableArray *tmp = [candidates mutableCopy];
+                    [tmp replaceObjectAtIndex:index withObject:resolved];
+                    [weakSelf tryStreamCandidates:tmp index:index videoId:videoId forDownload:forDownload allowCapped:allowCapped completion:completion completionBlock:nextStep];
+                } else {
+                    [weakSelf tryStreamCandidates:candidates index:index+1 videoId:videoId forDownload:forDownload allowCapped:allowCapped completion:completion completionBlock:nextStep];
+                }
+            });
+        });
+        return;
+    }
+    if (!url.length) {
+        [self tryStreamCandidates:candidates index:index+1 videoId:videoId forDownload:forDownload allowCapped:allowCapped completion:completion completionBlock:nextStep];
+        return;
+    }
+    // Always learn whether the URL is capped, even for playback: capped URLs
+    // cannot be handed to AVPlayer (it fetches the way googlevideo now
+    // refuses), so the player downloads them slice by slice instead.
+    [self probeStreamURL:url forDownload:YES completion:^(BOOL valid, BOOL uncapped) {
+        LTYouTubeClient *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        // For downloads, capped direct URLs are not usable for full-song save.
+        BOOL suitable = valid && (!forDownload || uncapped);
+        if (suitable) {
+            NSMutableDictionary *annotated = [NSMutableDictionary dictionaryWithDictionary:cand];
+            [annotated setObject:@(uncapped) forKey:@"uncapped"];
+            [strongSelf acceptStreamCandidate:annotated videoId:videoId completion:completion];
+        } else {
+            LTLog(@"STREAM candidate rejected valid=%d uncapped=%d client=%@ itag=%d videoId=%@", valid, uncapped,
+                  [cand objectForKey:@"clientName"], [[cand objectForKey:@"itag"] intValue], videoId);
+            [strongSelf tryStreamCandidates:candidates
+                                      index:index + 1
+                                    videoId:videoId
+                                forDownload:forDownload
+                                allowCapped:allowCapped
+                                 completion:completion
+                            completionBlock:nextStep];
+        }
+    }];
+}
+
+- (void)acceptStreamCandidate:(NSDictionary *)cand
+                      videoId:(NSString *)videoId
+                   completion:(void (^)(NSString *streamURL, BOOL muxedStream, NSInteger audioBitrateKbps, NSError *error))completion {
+    NSString *url = [cand objectForKey:@"url"];
+    NSInteger itag = [[cand objectForKey:@"itag"] intValue];
+    NSInteger kbps = [[cand objectForKey:@"kbps"] intValue];
+    if (!kbps) kbps = [self audioBitrateKbpsForItag:itag];
+    BOOL muxed = [[cand objectForKey:@"muxed"] boolValue];
+    BOOL uncapped = ([[cand objectForKey:@"hls"] boolValue] || [[cand objectForKey:@"sabr"] boolValue]) ? YES : [[cand objectForKey:@"uncapped"] boolValue];
+    self.lastStreamUncapped = uncapped;
+    self.lastSabrInfo = [cand objectForKey:@"sabrUrl"] ? cand : nil;
+    self.lastFormatInfo = @{
         @"videoId": videoId,
+        @"clientName": [cand objectForKey:@"clientName"] ?: @"",
+        @"itag": [cand objectForKey:@"itag"] ?: @0,
+        @"mimeType": muxed ? @"video/mp4" : @"audio/mp4",
+        @"bitrate": @0,
+        @"audioSampleRate": @"",
+        @"muxed": @(muxed),
+        @"uncapped": @(uncapped),
+    };
+    self.lastStreamUserAgent = [self streamUserAgentForClientName:[cand objectForKey:@"clientName"]];
+    LTLog(@"STREAM ACCEPT client=%@ itag=%d kbps=%d muxed=%d hls=%d videoId=%@", [cand objectForKey:@"clientName"], (int)itag, (int)kbps, muxed, [[cand objectForKey:@"hls"] boolValue], videoId);
+    // Callers drive AVPlayer and the download queue from here, and the old
+    // resolver only ever completed on the main queue (via postToHost). The
+    // probe callbacks run on the network queue, so hop back: an AVPlayer
+    // created and played off the main thread never loads its item and the
+    // player sits on the loading spinner forever.
+    if (completion) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(url, muxed, kbps, nil);
+        });
+    }
+}
+
+// Synchronous SABR reload (called on a background queue from LTSabrClient):
+// fresh player response for a reload token, returning the new SABR endpoint
+// and ustreamer config. Uses the IOS context, which needs no signature
+// timestamp and returns both fields.
+- (NSDictionary *)reloadSabrInfoSyncForVideoId:(NSString *)videoId token:(NSString *)token {
+    if (!videoId.length) return nil;
+    NSDictionary *body = @{
+        @"context": [self iosContext],
+        @"videoId": videoId,
+        @"playbackContext": @{@"contentPlaybackContext": @{@"vis": @0, @"reloadPlaybackContext": @{@"reloadPlaybackParams": @{@"token": token ?: @""}}}},
         @"racyCheckOk": @YES,
         @"contentCheckOk": @YES,
     };
-    [self postToHost:@"www.youtube.com" path:@"player" body:body completion:^(id json, NSError *error) {
-        if (error || !json) {
-            if (completion) completion(nil, NO, 0, error);
-            return;
-        }
-        NSDictionary *playability = [json objectForKey:@"playabilityStatus"];
-        NSString *status = [playability objectForKey:@"status"];
-        if (![status isEqualToString:@"OK"]) {
-            NSString *reason = [playability objectForKey:@"reason"];
-            if (!reason.length) reason = @"Playback unavailable";
-            NSLog(@"LTYouTubeClient: player status=%@ reason=%@ for videoId=%@ client=%@", status, reason, videoId, clientName);
-            LTLog(@"PLAYER status=%@ reason=%@ videoId=%@ client=%@", status, reason, videoId, clientName);
-            if (completion) completion(nil, NO, 0, [self errorWithCode:2 message:reason]);
-            return;
-        }
-        NSDictionary *sd = [json objectForKey:@"streamingData"];
-        NSDictionary *best = nil;
-        NSArray *orders = @[
-            @[@141, @140, @139],
-            @[@140, @141, @139],
-            @[@139, @140, @141],
-        ];
-        NSInteger quality = 0;
-        NSArray *adaptive = [sd objectForKey:@"adaptiveFormats"];
-        if ([adaptive isKindOfClass:[NSArray class]]) {
-            NSArray *order = [orders objectAtIndex:(NSUInteger)quality];
-            for (NSNumber *itagNum in order) {
-                for (NSDictionary *f in adaptive) {
-                    if ([[f objectForKey:@"itag"] intValue] == [itagNum intValue] && [[f objectForKey:@"url"] length]) {
-                        best = f;
-                        break;
-                    }
-                }
-                if (best) break;
-            }
-        }
-        if (!best) {
-            NSArray *progressive = [sd objectForKey:@"formats"];
-            if ([progressive isKindOfClass:[NSArray class]]) {
-                for (NSDictionary *f in progressive) {
-                    if ([[f objectForKey:@"itag"] intValue] == 18 && [[f objectForKey:@"url"] length]) {
-                        best = f;
-                        break;
-                    }
-                }
-            }
-        }
-        NSString *url = [best objectForKey:@"url"];
-        if (best && url.length) {
-            NSInteger kbps = [self audioBitrateKbpsForItag:[[best objectForKey:@"itag"] intValue]];
-            NSString *mime = [best objectForKey:@"mimeType"] ?: @"";
-            BOOL muxed = ([mime rangeOfString:@"video/"].location != NSNotFound);
-            BOOL hasN = ([url rangeOfString:@"&n="].location != NSNotFound || [url rangeOfString:@"?n="].location != NSNotFound);
-            self.lastFormatInfo = @{
-                @"videoId": videoId,
-                @"clientName": clientName,
-                @"itag": [best objectForKey:@"itag"] ?: @(0),
-                @"mimeType": mime,
-                @"bitrate": [best objectForKey:@"bitrate"] ?: @(0),
-                @"audioSampleRate": [best objectForKey:@"audioSampleRate"] ?: @"",
-                @"muxed": @(muxed),
+    NSString *urlString = [NSString stringWithFormat:@"https://www.youtube.com/youtubei/v1/player?key=%@&prettyPrint=false", LTAPIKey];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlString]
+                                                       cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                   timeoutInterval:20.0];
+    [req setHTTPMethod:@"POST"];
+    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    [req setValue:LTBrowserUserAgent forHTTPHeaderField:@"User-Agent"];
+    [req setValue:@"https://www.youtube.com/" forHTTPHeaderField:@"Referer"];
+    NSError *serr = nil;
+    NSData *payload = [S6JSON dataWithObject:body error:&serr];
+    if (!payload) return nil;
+    [req setHTTPBody:payload];
+    NSURLResponse *resp = nil;
+    NSError *connErr = nil;
+    NSData *data = [NSURLConnection sendSynchronousRequest:req returningResponse:&resp error:&connErr];
+    if (connErr || !data.length) return nil;
+    NSError *perr = nil;
+    id obj = [S6JSON objectWithData:data error:&perr];
+    if (![obj isKindOfClass:[NSDictionary class]]) return nil;
+    NSString *sabrUrl = LTPath(obj, @"streamingData", @"serverAbrStreamingUrl", nil);
+    NSString *ustreamer = LTPath(obj, @"playerConfig", @"mediaCommonConfig", @"mediaUstreamerRequestConfig", @"videoPlaybackUstreamerConfig", nil);
+    if (![sabrUrl isKindOfClass:[NSString class]] || !sabrUrl.length ||
+        ![ustreamer isKindOfClass:[NSString class]] || !ustreamer.length) return nil;
+    LTLog(@"SABR reload info refreshed for %@", videoId);
+    return @{@"sabrUrl": sabrUrl, @"ustreamerConfigB64": ustreamer, @"sabrClientName": @5, @"sabrClientVersion": @"21.26.4"};
+}
+
+static NSString *LTBase64UrlString(NSData *data) {
+    static const char kChars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const uint8_t *p = (const uint8_t *)[data bytes];
+    NSUInteger len = data.length;
+    NSMutableString *out = [NSMutableString stringWithCapacity:((len + 2) / 3) * 4 + 4];
+    for (NSUInteger i = 0; i < len; i += 3) {
+        NSUInteger rem = len - i;
+        uint32_t n = (uint32_t)p[i] << 16;
+        if (rem > 1) n |= (uint32_t)p[i + 1] << 8;
+        if (rem > 2) n |= p[i + 2];
+        [out appendFormat:@"%C%C%C%C",
+            (unichar)kChars[(n >> 18) & 63], (unichar)kChars[(n >> 12) & 63],
+            (unichar)(rem > 1 ? kChars[(n >> 6) & 63] : '='),
+            (unichar)(rem > 2 ? kChars[n & 63] : '=')];
+    }
+    NSString *s = out;
+    s = [s stringByReplacingOccurrencesOfString:@"+" withString:@"-"];
+    s = [s stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+    return s;
+}
+
+// Builds a SABR info dict (same keys the resolver puts on candidates) from a
+// raw player response. Returns nil when streaming info is incomplete.
+- (NSDictionary *)sabrInfoFromPlayerJSON:(id)json cpn:(NSString *)cpn {
+    if (![json isKindOfClass:[NSDictionary class]]) return nil;
+    NSDictionary *sd = [json objectForKey:@"streamingData"];
+    NSString *sabrUrl = [sd objectForKey:@"serverAbrStreamingUrl"];
+    NSString *ustreamerB64 = LTPath(json, @"playerConfig", @"mediaCommonConfig", @"mediaUstreamerRequestConfig", @"videoPlaybackUstreamerConfig", nil);
+    if (![sabrUrl isKindOfClass:[NSString class]] || !sabrUrl.length ||
+        ![ustreamerB64 isKindOfClass:[NSString class]] || !ustreamerB64.length) return nil;
+    NSMutableArray *allAudio = [NSMutableArray array];
+    NSMutableArray *allVideo = [NSMutableArray array];
+    NSDictionary *bestAudio = nil;
+    NSArray *adaptive = [sd objectForKey:@"adaptiveFormats"];
+    if ([adaptive isKindOfClass:[NSArray class]]) {
+        for (NSDictionary *f in adaptive) {
+            NSString *mime = [f objectForKey:@"mimeType"] ?: @"";
+            NSDictionary *entry = @{
+                @"itag": [f objectForKey:@"itag"] ?: @0,
+                @"lastModified": [f objectForKey:@"lastModified"] ?: @"",
+                @"xtags": [f objectForKey:@"xtags"] ?: @"",
             };
-            LTLog(@"STREAM client=%@ itag=%d kbps=%d muxed=%d videoId=%@ hasN=%d fullurl=%@", clientName, [[best objectForKey:@"itag"] intValue], (int)kbps, muxed, videoId, hasN, url);
-            if (completion) completion(url, muxed, kbps, nil);
-        } else {
-            NSLog(@"LTYouTubeClient: no playable stream found for videoId=%@", videoId);
-            if (completion) completion(nil, NO, 0, [self errorWithCode:3 message:@"No playable stream found"]);
+            if ([mime hasPrefix:@"audio/"]) {
+                [allAudio addObject:entry];
+                NSInteger it = [[f objectForKey:@"itag"] integerValue];
+                if (it == 140 && !bestAudio) bestAudio = f;
+                else if (it == 141 && bestAudio == nil) bestAudio = f;
+            } else if ([mime hasPrefix:@"video/"]) {
+                [allVideo addObject:entry];
+            }
         }
+    }
+    if (!bestAudio) return nil;
+    return @{
+        @"sabrUrl": sabrUrl,
+        @"ustreamerConfigB64": ustreamerB64,
+        @"sabrClientName": @85,
+        @"sabrClientVersion": @"7.20250209.19.00",
+        @"sabrDeviceMake": @"Samsung",
+        @"sabrDeviceModel": @"SmartTV",
+        @"sabrOsName": @"Tizen",
+        @"sabrOsVersion": @"5.0",
+        @"sabrAudioFormats": allAudio,
+        @"sabrVideoFormats": allVideo,
+        @"sabrCpn": cpn ?: @"",
+        @"itag": [bestAudio objectForKey:@"itag"] ?: @140,
+        @"lastModified": [bestAudio objectForKey:@"lastModified"] ?: @"",
+        @"xtags": [bestAudio objectForKey:@"xtags"] ?: @"",
+        @"muxed": @NO,
+        @"kbps": @128,
+    };
+}
+
+// TVHTML5 player for SABR info (the shape Troubadour uses successfully):
+// video-bound PLAYER token in serviceIntegrityDimensions unlocks the TV
+// response, whose streamingData carries the SABR endpoint + config.
+// signatureTimestamp from the current player JS (watch page -> jsUrl ->
+// base.js). Cached process-wide; player versions rotate slowly.
+static NSInteger LTCachedSignatureTimestamp = 0;
+- (void)fetchSignatureTimestampWithCompletion:(void (^)(NSInteger sts))completion {
+    if (LTCachedSignatureTimestamp > 0) {
+        completion(LTCachedSignatureTimestamp);
+        return;
+    }
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://www.youtube.com/watch?v=dQw4w9WgXcQ"]
+                                                      cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                  timeoutInterval:15.0];
+    [req setValue:LTBrowserUserAgent forHTTPHeaderField:@"User-Agent"];
+    LTSendAsyncRequest(req, LTNetworkCallbackQueue(), ^(NSURLResponse *response, NSData *data, NSError *error) {
+        if (error || !data.length) {
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(0); });
+            return;
+        }
+        NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"";
+        html = [html stringByReplacingOccurrencesOfString:@"\\/" withString:@"/"];
+        NSString *jsUrl = nil;
+        NSRange sr = [html rangeOfString:@"/s/player/"];
+        if (sr.location != NSNotFound) {
+            NSUInteger start = sr.location;
+            NSRange endr = [html rangeOfString:@".js" options:0 range:NSMakeRange(start, html.length - start)];
+            if (endr.location != NSNotFound) {
+                jsUrl = [html substringWithRange:NSMakeRange(start, endr.location + 3 - start)];
+            }
+        }
+        if (!jsUrl.length) {
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(0); });
+            return;
+        }
+        NSMutableURLRequest *jreq = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[NSString stringWithFormat:@"https://www.youtube.com%@", jsUrl]]
+                                                            cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                        timeoutInterval:25.0];
+        [jreq setValue:LTBrowserUserAgent forHTTPHeaderField:@"User-Agent"];
+        LTSendAsyncRequest(jreq, LTNetworkCallbackQueue(), ^(NSURLResponse *r2, NSData *d2, NSError *e2) {
+            NSInteger sts = 0;
+            if (!e2 && d2.length) {
+                NSString *js = [[NSString alloc] initWithData:d2 encoding:NSUTF8StringEncoding] ?: @"";
+                NSRange mr = [js rangeOfString:@"signatureTimestamp:"];
+                if (mr.location != NSNotFound) {
+                    NSUInteger i = mr.location + mr.length;
+                    NSUInteger val = 0;
+                    BOOL any = NO;
+                    while (i < js.length) {
+                        unichar c = [js characterAtIndex:i];
+                        if (c >= '0' && c <= '9') { val = val * 10 + (c - '0'); any = YES; i++; }
+                        else break;
+                    }
+                    if (any) sts = (NSInteger)val;
+                }
+            }
+            if (sts > 0) LTCachedSignatureTimestamp = sts;
+            LTLog(@"TV sts=%ld", (long)sts);
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(sts); });
+        });
+    });
+}
+
+- (void)fetchTvSabrInfoForVideoId:(NSString *)videoId completion:(void (^)(NSDictionary *info))completion {
+    if (!completion) completion = ^(NSDictionary *i) {};
+    if (!videoId.length || ![LTPOToken isSupported]) {
+        completion(nil);
+        return;
+    }
+    __unsafe_unretained LTYouTubeClient *ws = self;
+    [self fetchSignatureTimestampWithCompletion:^(NSInteger sts) {
+    LTYouTubeClient *ss0 = ws;
+    if (!ss0) { completion(nil); return; }
+    // PLAYER tokens for TV are session-bound (visitor data), as in
+    // Troubadour's fetchTvPlayer; video-bound gets UNPLAYABLE.
+    NSString *binding = ss0.visitorData.length ? ss0.visitorData : videoId;
+    [[LTPOToken shared] mintPOTForVideoId:binding completion:^(NSData *potData) {
+        LTYouTubeClient *ss = ws;
+        if (!ss) { completion(nil); return; }
+        NSMutableDictionary *client = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+            @"WEB", @"clientName", @"2.20241112.00.00", @"clientVersion",
+            @"en", @"hl", @"US", @"gl", @"DESKTOP", @"platform", nil];
+        if (ss.visitorData.length) [client setObject:ss.visitorData forKey:@"visitorData"];
+        static NSString *const alphabet = @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        NSMutableString *nonce = [NSMutableString stringWithCapacity:16];
+        for (NSUInteger i = 0; i < 16; i++) {
+            [nonce appendFormat:@"%C", [alphabet characterAtIndex:(arc4random() % 64)]];
+        }
+        NSString *cpn = [NSString stringWithString:nonce];
+        NSMutableDictionary *body = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+            @{@"client": client}, @"context",
+            videoId, @"videoId",
+            [NSNumber numberWithBool:YES], @"contentCheckOk",
+            [NSNumber numberWithBool:YES], @"racyCheckOk",
+            cpn, @"cpn",
+            @{@"contentPlaybackContext": @{@"html5Preference": @"HTML5_PREF_WANTS", @"vis": @0}}, @"playbackContext",
+            nil];
+        if (sts > 0) {
+            [body setObject:@{@"contentPlaybackContext": @{@"html5Preference": @"HTML5_PREF_WANTS", @"vis": @0, @"signatureTimestamp": @(sts)}} forKey:@"playbackContext"];
+        }
+        if (potData.length) {
+            [body setObject:@{@"poToken": LTBase64UrlString(potData)} forKey:@"serviceIntegrityDimensions"];
+        }
+        NSString *urlString = [NSString stringWithFormat:@"https://www.youtube.com/youtubei/v1/player?key=%@&prettyPrint=false", LTAPIKey];
+        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlString]
+                                                           cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                       timeoutInterval:15.0];
+        [req setHTTPMethod:@"POST"];
+        [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+        [req setValue:@"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+   forHTTPHeaderField:@"User-Agent"];
+        [req setValue:@"1" forHTTPHeaderField:@"X-YouTube-Client-Name"];
+        [req setValue:@"2.20241112.00.00" forHTTPHeaderField:@"X-YouTube-Client-Version"];
+        [req setValue:@"https://www.youtube.com/" forHTTPHeaderField:@"Referer"];
+        NSError *serr = nil;
+        NSData *payload = [S6JSON dataWithObject:body error:&serr];
+        if (!payload) { completion(nil); return; }
+        [req setHTTPBody:payload];
+        LTSendAsyncRequest(req, LTNetworkCallbackQueue(), ^(NSURLResponse *response, NSData *data, NSError *error) {
+            if (error || !data.length) {
+                dispatch_async(dispatch_get_main_queue(), ^{ completion(nil); });
+                return;
+            }
+            dispatch_async(LTJSONQueue(), ^{
+                @autoreleasepool {
+                    NSError *perr = nil;
+                    id obj = [S6JSON objectWithData:data error:&perr];
+                    NSDictionary *info = nil;
+                    if ([obj isKindOfClass:[NSDictionary class]]) {
+                        NSDictionary *ps = [(NSDictionary *)obj objectForKey:@"playabilityStatus"];
+                        NSString *st = [ps objectForKey:@"status"];
+                        if ([st isEqualToString:@"OK"]) {
+                            info = [ss sabrInfoFromPlayerJSON:obj cpn:cpn];
+                        } else {
+                            LTLog(@"TV SABR player status=%@ reason=%@", st, [ps objectForKey:@"reason"]);
+                        }
+                    }
+                    dispatch_async(dispatch_get_main_queue(), ^{ completion(info); });
+                }
+            });
+        });
     }];
+    }];
+}
+
+// Bounded-Range probe of a googlevideo URL. Status 0 with no transport error
+// counts as valid: on iOS 4 the mbedTLS shim cannot surface the HTTP status,
+// and transport success is the best signal available there.
+- (void)probeStreamURL:(NSString *)urlString
+           forDownload:(BOOL)forDownload
+            completion:(void (^)(BOOL valid, BOOL uncapped))completion {
+    if (!urlString.length) {
+        if (completion) completion(NO, NO);
+        return;
+    }
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlString]
+                                                       cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                   timeoutInterval:10.0];
+    [req setValue:@"bytes=0-2047" forHTTPHeaderField:@"Range"];
+    [req setValue:LTBrowserUserAgent forHTTPHeaderField:@"User-Agent"];
+    LTSendAsyncRequest(req, LTNetworkCallbackQueue(), ^(NSURLResponse *response, NSData *data, NSError *error) {
+        NSInteger status = 0;
+        if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
+            status = [(NSHTTPURLResponse *)response statusCode];
+        }
+        BOOL valid = (!error && (status == 200 || status == 206 || status == 0));
+        if (!valid || !forDownload) {
+            if (completion) completion(valid, valid);
+            return;
+        }
+        NSMutableURLRequest *req2 = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlString]
+                                                            cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                        timeoutInterval:10.0];
+        [req2 setValue:@"bytes=1048576-1048577" forHTTPHeaderField:@"Range"];
+        [req2 setValue:LTBrowserUserAgent forHTTPHeaderField:@"User-Agent"];
+        LTSendAsyncRequest(req2, LTNetworkCallbackQueue(), ^(NSURLResponse *response2, NSData *data2, NSError *error2) {
+            NSInteger status2 = 0;
+            if ([response2 isKindOfClass:[NSHTTPURLResponse class]]) {
+                status2 = [(NSHTTPURLResponse *)response2 statusCode];
+            }
+            // 416 simply means the file really is shorter than 1 MiB.
+            BOOL uncapped = (!error2 && (status2 == 206 || status2 == 416 || status2 == 0));
+            if (completion) completion(YES, uncapped);
+        });
+    });
 }
 
 - (NSInteger)audioBitrateKbpsForItag:(NSInteger)itag {
@@ -3069,6 +3933,18 @@ static const void *kLTArtworkCellTokenKey = &kLTArtworkCellTokenKey;
 - (NSError *)errorWithCode:(NSInteger)code message:(NSString *)message {
     return [NSError errorWithDomain:LTYouTubeDomain code:code
                            userInfo:@{NSLocalizedDescriptionKey: message}];
+}
+
+@end
+
+@implementation LTYouTubeClient (StreamAgents)
+
+- (NSString *)streamUserAgentForClientName:(NSString *)clientName {
+    if ([clientName isEqualToString:@"ANDROID_VR"]) return LTAndroidVRUserAgent;
+    if ([clientName isEqualToString:@"IOS"]) return LTIOSUserAgent;
+    if ([clientName isEqualToString:@"ANDROID"]) return LTAndroidUserAgent;
+    if ([clientName isEqualToString:@"VISIONOS"]) return @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+    return LTBrowserUserAgent;
 }
 
 @end
