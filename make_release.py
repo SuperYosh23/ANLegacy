@@ -83,6 +83,12 @@ def armv7_only_deb(deb_path: Path) -> None:
         thin = Path(str(exe) + ".thin")
         subprocess.run([str(LIPO), str(exe), "-thin", "armv7", "-output", str(thin)], check=True)
         thin.replace(exe)
+        # Lipo strips/invalidates the code signature. Re-sign so in-place
+        # upgrades (dpkg/Zebra) don't leave a binary amfid rejects on iOS 9.
+        ldid = THEOS / "bin" / "ldid"
+        if not ldid.is_file():
+            ldid = Path(shutil.which("ldid") or "ldid")
+        subprocess.run([str(ldid), "-S", str(exe)], check=True)
 
         inner = work / ("new.tar" + ext)
         subprocess.run(["tar", "-cf", str(inner), "-C", str(extract_dir), "Applications"], check=True)

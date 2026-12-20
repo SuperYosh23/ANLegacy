@@ -92,6 +92,10 @@ def build_legacy_ipa(deb: Path, out: Path) -> Path:
         thinned = app / (EXECUTABLE + ".thin")
         run([LIPO, exe, "-thin", "armv7", "-output", thinned])
         thinned.replace(exe)
+        # Lipo strips/invalidates the code signature. Re-sign so in-place
+        # upgrades (dpkg/Zebra) don't leave a binary amfid rejects on iOS 9.
+        ldid = shutil.which("ldid") or str(Path.home() / ".local/bin/ldid")
+        run([ldid, "-S", exe])
         exe.chmod(0o755)
 
         # 2. Patch Info.plist for a 32-bit, non-notched device.
