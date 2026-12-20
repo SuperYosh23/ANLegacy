@@ -1,12 +1,6 @@
 #!/bin/sh
 BIN=/Applications/LegacyMusic.app/LegacyMusic
-if [ -f "$BIN" ]; then
-    /usr/bin/ldid -S "$BIN" >/dev/null 2>&1 || true
-    chmod 755 "$BIN" >/dev/null 2>&1 || true
-fi
-sleep 8
-if [ -f "$BIN" ]; then
-    /usr/bin/ldid -S "$BIN" >/dev/null 2>&1 || true
-    chmod 755 "$BIN" >/dev/null 2>&1 || true
-fi
+[ -f "$BIN" ] && /usr/bin/ldid -S "$BIN" >/dev/null 2>&1 || true
+BIN=/var/jb/Applications/LegacyMusic.app/LegacyMusic
+[ -f "$BIN" ] && /usr/bin/ldid -S "$BIN" >/dev/null 2>&1 || true
 exit 0
