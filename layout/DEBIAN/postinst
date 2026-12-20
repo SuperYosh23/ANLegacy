@@ -1,19 +1,15 @@
 #!/bin/sh
-# Re-sign after install/upgrade. On some iOS 9 jailbreak setups the
-# in-place binary replacement during an upgrade leaves a signature that
-# amfid/LaunchServices rejects (app won't open, no crash report). A
-# clean remove+install worked, so force a local re-sign here.
-for BIN in /Applications/LegacyMusic.app/LegacyMusic /var/jb/Applications/LegacyMusic.app/LegacyMusic; do
-    if [ -f "$BIN" ]; then
-        if command -v ldid >/dev/null 2>&1; then
-            ldid -S "$BIN" >/dev/null 2>&1 || true
-        elif [ -x /usr/bin/ldid ]; then
-            /usr/bin/ldid -S "$BIN" >/dev/null 2>&1 || true
-        fi
-        chmod 755 "$BIN" >/dev/null 2>&1 || true
-    fi
-done
-uicache >/dev/null 2>&1 || true
-su mobile -c uicache >/dev/null 2>&1 || true
-su mobile -c /usr/bin/uicache >/dev/null 2>&1 || true
+# Re-sign after install/upgrade. On some iOS 9 jailbreak setups an in-place
+# upgrade can leave the binary in a state LaunchServices rejects (app won't
+# open, no crash report). Re-signing fixes it.
+BIN=/Applications/LegacyMusic.app/LegacyMusic
+if [ -f "$BIN" ]; then
+    /usr/bin/ldid -S "$BIN" >/dev/null 2>&1 || true
+    chmod 755 "$BIN" >/dev/null 2>&1 || true
+fi
+BIN=/var/jb/Applications/LegacyMusic.app/LegacyMusic
+if [ -f "$BIN" ]; then
+    /usr/bin/ldid -S "$BIN" >/dev/null 2>&1 || true
+    chmod 755 "$BIN" >/dev/null 2>&1 || true
+fi
 exit 0
