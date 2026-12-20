@@ -2,6 +2,7 @@
 #import "S6JSON.h"
 #import "LTArtworkBackground.h"
 #import "LTYouTubeClient.h"
+#import "LTStreamRelay.h"
 #import "LTModel.h"
 #import "LTPlaylistStore.h"
 #import "LTLog.h"
@@ -409,7 +410,12 @@ static const NSInteger kLTWebAudioPort = 3614;
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     [[LTYouTubeClient sharedClient] streamURLForVideo:videoId completion:^(NSString *streamURL, BOOL muxed, NSInteger bitrate, NSError *error) {
         if (streamURL.length) {
-            out = @{@"url": streamURL, @"title": @"", @"duration": @(0)};
+            // The web player is a normal browser too — hand it the loopback
+            // relay so the CDN sees the signing client's User-Agent.
+            NSString *playable = [[LTStreamRelay sharedRelay] relayURLForRemote:streamURL
+                                                                    userAgent:[[LTYouTubeClient sharedClient] lastStreamUserAgent]
+                                                                  contentType:muxed ? @"video/mp4" : @"audio/mp4"] ?: streamURL;
+            out = @{@"url": playable, @"title": @"", @"duration": @(0)};
         } else {
             out = @{@"error": error.localizedDescription ?: @"No audio stream found"};
         }

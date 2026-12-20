@@ -2,8 +2,11 @@
 #import "LTYouTubeClient.h"
 #import "LTPlaylistStore.h"
 #import "LTLog.h"
+#import "LTSabrClient.h"
+#import "LTPOToken.h"
 // For LTTempDirectory(), where the downloaded track is staged before playback.
 #import "LTFilePaths.h"
+#import "LTStreamRelay.h"
 // For isfinite(), used to keep NaN out of the now-playing dictionary.
 #import <math.h>
 #import <objc/message.h>
@@ -41,6 +44,13 @@ static NSString * const LTNowPlayingQueueCountKey = @"MPNowPlayingInfoPropertyPl
 @property (nonatomic, strong) NSMutableData *streamData;
 @property (nonatomic, copy) NSString *streamVideoId;
 @property (nonatomic, assign) NSInteger streamHTTPStatus;
+@property (nonatomic, assign) NSInteger streamSliceRetries;
+@property (nonatomic, assign) NSInteger streamSliceTotal;
+@property (nonatomic, assign) NSUInteger streamSliceStart;
+@property (nonatomic, assign) NSInteger streamCurrentItag;
+@property (nonatomic, copy) NSString *streamSliceURL;
+@property (nonatomic, assign) BOOL streamSliceRetrying;
+@property (nonatomic, assign) BOOL streamSliceGivenUp;
 @property (nonatomic, assign) NSInteger audioBitrateKbps;
 @property (nonatomic, strong) NSTimer *statsTimer;
 @property (nonatomic, strong) NSTimer *nowPlayingTimer;
@@ -247,6 +257,9 @@ static NSString * const LTNowPlayingQueueCountKey = @"MPNowPlayingInfoPropertyPl
 - (void)stopMoviePlayer {
     [[NSNotificationCenter defaultCenter] removeObserver:self
                                                     name:AVPlayerItemDidPlayToEndTimeNotification
+                                                  object:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self
+                                                    name:AVPlayerItemFailedToPlayToEndTimeNotification
                                                   object:nil];
     [self.moviePlayer pause];
     self.moviePlayer = nil;
@@ -918,38 +931,74 @@ static NSString * const LTNowPlayingQueueCountKey = @"MPNowPlayingInfoPropertyPl
 
 - (void)loadLocalFileAtPath:(NSString *)path {
     NSURL *fileURL = [NSURL fileURLWithPath:path];
-    if ([[path pathExtension] caseInsensitiveCompare:@"mp4"] == NSOrderedSame) {
-        LTLog(@"MUXED playing via AVPlayer %@", path);
+    NSString *ext = [path pathExtension];
+    if ([ext caseInsensitiveCompare:@"ts"] == NSOrderedSame) {
+        // Serve local TS over HTTP so AVPlayer treats it like a stream.
+        NSString *local = [[LTStreamRelay sharedRelay] relayURLForLocalFile:path contentType:@"video/mp2t"];
+        if (local.length) {
+            LTLog(@"TS playing via AVPlayer relay %@", local);
+            [self loadMuxedFileAtURL:[NSURL URLWithString:local]];
+            return;
+        }
+    }
+    if ([ext caseInsensitiveCompare:@"m4a"] == NSOrderedSame) {
+        // DASH/fMP4 m4a downloads may parse in AVAudioPlayer but not actually play.
+        NSString *local = [[LTStreamRelay sharedRelay] relayURLForLocalFile:path contentType:@"audio/mp4"];
+        if (local.length) {
+            LTLog(@"M4A playing via AVPlayer relay %@", local);
+            [self loadMuxedFileAtURL:[NSURL URLWithString:local]];
+            return;
+        }
+    }
+    if ([ext caseInsensitiveCompare:@"mp4"] == NSOrderedSame ||
+        [ext caseInsensitiveCompare:@"ts"] == NSOrderedSame ||
+        [ext caseInsensitiveCompare:@"m4v"] == NSOrderedSame ||
+        [ext caseInsensitiveCompare:@"m4a"] == NSOrderedSame) {
+        LTLog(@"MUXED/TS playing via AVPlayer %@", path);
         [self loadMuxedFileAtURL:fileURL];
         return;
     }
     [self stopMoviePlayer];
     NSError *error = nil;
     AVAudioPlayer *player = [[AVAudioPlayer alloc] initWithContentsOfURL:fileURL error:&error];
-    if (!player) {
-        LTLog(@"AUDIOPLAYER init error: %@", error);
-        self.isLoading = NO;
-        [self showError:error];
+    if (player && [player duration] > 0.5) {
+        self.audioPlayer = player;
+        self.audioPlayer.delegate = self;
+        self.audioPlayer.volume = self.volume;
+        self.audioPlayer.meteringEnabled = YES;
+        [self.audioPlayer prepareToPlay];
+        [self updateNowPlayingInfo];
+        [self playMovie];
         return;
     }
-    self.audioPlayer = player;
-    self.audioPlayer.delegate = self;
-    self.audioPlayer.volume = self.volume;
-    self.audioPlayer.meteringEnabled = YES;
-    [self.audioPlayer prepareToPlay];
-    [self updateNowPlayingInfo];
-    [self playMovie];
+    // Fallback: some downloaded audio (e.g. fMP4/DASH m4a) isn't playable by AVAudioPlayer.
+    LTLog(@"AUDIOPLAYER fallback to AVPlayer (err=%@ dur=%.2f) %@", error, player ? [player duration] : -1.0, path);
+    player = nil;
+    NSString *local = [[LTStreamRelay sharedRelay] relayURLForLocalFile:path contentType:@"audio/mp4"];
+    if (local.length) {
+        [self loadMuxedFileAtURL:[NSURL URLWithString:local]];
+    } else {
+        [self loadMuxedFileAtURL:fileURL];
+    }
 }
 
 - (void)loadMuxedFileAtURL:(NSURL *)fileURL {
     [self stopAudioPlayer];
+    [self stopMoviePlayer];
     AVPlayerItem *item = [AVPlayerItem playerItemWithURL:fileURL];
     [[NSNotificationCenter defaultCenter] removeObserver:self
                                                     name:AVPlayerItemDidPlayToEndTimeNotification
                                                   object:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self
+                                                    name:AVPlayerItemFailedToPlayToEndTimeNotification
+                                                  object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(playerItemDidEnd:)
                                                  name:AVPlayerItemDidPlayToEndTimeNotification
+                                               object:item];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(playerItemFailed:)
+                                                 name:AVPlayerItemFailedToPlayToEndTimeNotification
                                                object:item];
     self.moviePlayer = [[AVPlayer alloc] initWithPlayerItem:item];
     if ([self.moviePlayer respondsToSelector:@selector(setVolume:)]) {
@@ -965,6 +1014,20 @@ static NSString * const LTNowPlayingQueueCountKey = @"MPNowPlayingInfoPropertyPl
     [self nextTrack];
 }
 
+// A stream URL can be refused mid-playback (the ANDROID_VR URLs stop serving
+// past the first megabyte without a PO token). Without this the spinner runs
+// forever; surface the failure instead.
+- (void)playerItemFailed:(NSNotification *)notification {
+    if (notification.object != self.moviePlayer.currentItem) return;
+    LTLog(@"PLAYER item failed: %@", notification.userInfo);
+    self.isLoading = NO;
+    NSError *err = [notification.userInfo objectForKey:AVPlayerItemFailedToPlayToEndTimeErrorKey];
+    NSString *msg = err.localizedDescription ?: @"The stream was interrupted. This track may not be available in full right now.";
+    [self showError:[NSError errorWithDomain:NSURLErrorDomain code:(err ? (NSInteger)[err code] : -1)
+                                    userInfo:@{NSLocalizedDescriptionKey: msg}]];
+    [[NSNotificationCenter defaultCenter] postNotificationName:LTPlayerStateDidChangeNotification object:self];
+}
+
 - (void)streamAndPlayURL:(NSString *)urlString videoId:(NSString *)videoId muxed:(BOOL)muxed {
     if (!urlString.length) {
         self.isLoading = NO;
@@ -973,12 +1036,53 @@ static NSString * const LTNowPlayingQueueCountKey = @"MPNowPlayingInfoPropertyPl
     }
     [self stopAudioPlayer];
     [self stopMoviePlayer];
+    // Direct googlevideo URLs refuse the way AVPlayer fetches (open-ended /
+    // large requests get 403 without a PO token). Route through the local
+    // relay which forwards with the correct signed User-Agent and handles
+    // Range requests. HLS manifests go straight to AVPlayer.
+    if ([urlString rangeOfString:@".m3u8"].location == NSNotFound) {
+        NSDictionary *sabrInfo = [[LTYouTubeClient sharedClient] lastSabrInfo];
+        BOOL preferSabr = [LTPOToken isSupported] && sabrInfo != nil;
+        if (preferSabr) {
+            LTLog(@"STREAM SABR source for %@, downloading via SABR", videoId);
+            [self sabrDownloadAndPlayForVideoId:videoId fallbackURL:urlString];
+            return;
+        }
+        NSString *ua = [[LTYouTubeClient sharedClient] streamUserAgentForClientName:[[[LTYouTubeClient sharedClient] lastFormatInfo] objectForKey:@"clientName"]] ?: [[LTYouTubeClient sharedClient] lastStreamUserAgent] ?: LTBrowserUserAgent;
+        NSString *vid = videoId ?: @"";
+        NSString *local = [[LTStreamRelay sharedRelay] relayURLForRemote:urlString userAgent:ua contentType:(muxed ? @"video/mp4" : @"audio/mp4") refreshBlock:^NSString *(NSString **outUA) {
+            __block NSString *fresh = nil;
+            __block NSString *freshUA = nil;
+            dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+            [[LTYouTubeClient sharedClient] streamURLForVideo:vid forDownload:NO completion:^(NSString *s, BOOL m, NSInteger k, NSError *e) {
+                fresh = [s copy];
+                freshUA = [[[LTYouTubeClient sharedClient] lastStreamUserAgent] copy];
+                dispatch_semaphore_signal(sem);
+            }];
+            dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20 * NSEC_PER_SEC)));
+            if (outUA) *outUA = freshUA;
+            return fresh;
+        }];
+        if (local.length) {
+            LTLog(@"STREAM relay local=%@ for %@ (ua=%@)", local, videoId, ua);
+            urlString = local;
+        } else {
+            LTLog(@"STREAM relay unavailable for %@, falling back to slice download", videoId);
+            [self downloadAndPlayURL:urlString videoId:videoId];
+            return;
+        }
+    }
     NSURL *url = [NSURL URLWithString:urlString];
     AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
     [[NSNotificationCenter defaultCenter] removeObserver:self name:AVPlayerItemDidPlayToEndTimeNotification object:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:AVPlayerItemFailedToPlayToEndTimeNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(playerItemDidEnd:)
                                                  name:AVPlayerItemDidPlayToEndTimeNotification
+                                               object:item];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(playerItemFailed:)
+                                                 name:AVPlayerItemFailedToPlayToEndTimeNotification
                                                object:item];
     self.moviePlayer = [[AVPlayer alloc] initWithPlayerItem:item];
     if ([self.moviePlayer respondsToSelector:@selector(setVolume:)]) {
@@ -990,22 +1094,290 @@ static NSString * const LTNowPlayingQueueCountKey = @"MPNowPlayingInfoPropertyPl
     LTLog(@"STREAM started videoId=%@", videoId);
 }
 
+static NSData *LTPlayerDataFromBase64(NSString *s) {
+    static int table[256];
+    static BOOL initDone = NO;
+    if (!initDone) {
+        initDone = YES;
+        for (int i = 0; i < 256; i++) table[i] = -1;
+        const char *chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        for (int i = 0; chars[i]; i++) table[(unsigned char)chars[i]] = i;
+        table[(unsigned char)'-'] = 62; // URL-safe alphabet (ustreamer configs)
+        table[(unsigned char)'_'] = 63;
+    }
+    NSMutableData *out = [NSMutableData data];
+    int val = 0, valb = -8;
+    for (NSUInteger i = 0; i < s.length; i++) {
+        unsigned char c = (unsigned char)[s characterAtIndex:i];
+        if (c == '=') break;
+        int v = table[c];
+        if (v < 0) continue;
+        val = (val << 6) | v;
+        valb += 6;
+        if (valb >= 0) {
+            unsigned char b = (unsigned char)((val >> valb) & 0xFF);
+            [out appendBytes:&b length:1];
+            val &= (1 << valb) - 1;
+            valb -= 8;
+        }
+    }
+    return out;
+}
+
+// Downloads the whole audio track over SABR (the only uncapped path for
+// SABR-only/capped sources), then plays the temp file. Falls back to the
+// sliced plain-HTTP download when handed a direct URL and SABR fails.
+- (void)sabrDownloadAndPlayForVideoId:(NSString *)videoId fallbackURL:(NSString *)fallbackURL {
+    // Prefer TVHTML5 SABR info (bare UMP, like the working Troubadour flow);
+    // fall back to whatever the resolver captured (ANDROID_VR).
+    if ([LTPOToken isSupported]) {
+        __unsafe_unretained LTPlayerController *ws = self;
+        [[LTYouTubeClient sharedClient] fetchTvSabrInfoForVideoId:videoId completion:^(NSDictionary *tvInfo) {
+            LTPlayerController *ss = ws;
+            if (!ss) return;
+            if (![ss.pendingVideoId isEqualToString:videoId]) return;
+            NSDictionary *info = tvInfo ?: [[LTYouTubeClient sharedClient] lastSabrInfo];
+            [ss startSabrWithInfo:info videoId:videoId fallbackURL:fallbackURL];
+        }];
+        return;
+    }
+    [self startSabrWithInfo:[[LTYouTubeClient sharedClient] lastSabrInfo] videoId:videoId fallbackURL:fallbackURL];
+}
+
+- (void)startSabrWithInfo:(NSDictionary *)info videoId:(NSString *)videoId fallbackURL:(NSString *)fallbackURL {
+    NSString *sabrUrl = [info objectForKey:@"sabrUrl"];
+    NSString *ustreamerB64 = [info objectForKey:@"ustreamerConfigB64"];
+    if (![sabrUrl isKindOfClass:[NSString class]] || !sabrUrl.length ||
+        ![ustreamerB64 isKindOfClass:[NSString class]] || !ustreamerB64.length) {
+        LTLog(@"SABR no streaming info for %@", videoId);
+        if (fallbackURL.length && [fallbackURL rangeOfString:@"sabr://"].location == NSNotFound) {
+            [self downloadAndPlayURL:fallbackURL videoId:videoId];
+        } else {
+            self.isLoading = NO;
+            [self showError:[NSError errorWithDomain:NSURLErrorDomain code:-1 userInfo:@{NSLocalizedDescriptionKey: @"No playable stream found."}]];
+            [[NSNotificationCenter defaultCenter] postNotificationName:LTPlayerStateDidChangeNotification object:self];
+        }
+        return;
+    }
+    LTSabrClient *client = [[LTSabrClient alloc] init];
+    client.videoId = videoId;
+    client.serverAbrStreamingUrl = sabrUrl;
+    client.ustreamerConfig = LTPlayerDataFromBase64(ustreamerB64);
+    client.audioItag = [[info objectForKey:@"itag"] integerValue];
+    id lm = [info objectForKey:@"lastModified"];
+    if ([lm isKindOfClass:[NSNumber class]]) client.audioLastModified = [NSString stringWithFormat:@"%.0f", [lm doubleValue]];
+    else if ([lm isKindOfClass:[NSString class]]) client.audioLastModified = lm;
+    id xt = [info objectForKey:@"xtags"];
+    client.audioXtags = [xt isKindOfClass:[NSString class]] ? xt : nil;
+    client.clientVersion = @"2.20241112.00.00";
+    id cpnId = [info objectForKey:@"sabrCpn"];
+    if ([cpnId isKindOfClass:[NSString class]] && [cpnId length]) client.cpnNonce = cpnId;
+    client.sabrClientName = [[info objectForKey:@"sabrClientName"] integerValue];
+    id scv = [info objectForKey:@"sabrClientVersion"];
+    client.sabrClientVersion = [scv isKindOfClass:[NSString class]] ? scv : nil;
+    id sMake = [info objectForKey:@"sabrDeviceMake"];
+    client.sabrDeviceMake = [sMake isKindOfClass:[NSString class]] ? sMake : nil;
+    id sModel = [info objectForKey:@"sabrDeviceModel"];
+    client.sabrDeviceModel = [sModel isKindOfClass:[NSString class]] ? sModel : nil;
+    id sOsName = [info objectForKey:@"sabrOsName"];
+    client.sabrOsName = [sOsName isKindOfClass:[NSString class]] ? sOsName : nil;
+    id sOsVer = [info objectForKey:@"sabrOsVersion"];
+    client.sabrOsVersion = [sOsVer isKindOfClass:[NSString class]] ? sOsVer : nil;
+    id sAudio = [info objectForKey:@"sabrAudioFormats"];
+    client.audioFormats = [sAudio isKindOfClass:[NSArray class]] ? sAudio : nil;
+    id sVideo = [info objectForKey:@"sabrVideoFormats"];
+    client.videoFormats = [sVideo isKindOfClass:[NSArray class]] ? sVideo : nil;
+    __unsafe_unretained LTPlayerController *weakSelf = self;
+    __unsafe_unretained LTSabrClient *weakClient = client;
+    client.poTokenProvider = ^{
+        // Troubadour uses stream/session IP binding for SABR/stream PO token.
+        NSString *binding = nil;
+        NSString *u = weakClient.serverAbrStreamingUrl;
+        NSRange ip = [u rangeOfString:@"&ip="];
+        if (ip.location != NSNotFound) {
+            NSString *tail = [u substringFromIndex:NSMaxRange(ip)];
+            NSRange stop = [tail rangeOfString:@"&"];
+            binding = stop.location == NSNotFound ? tail : [tail substringToIndex:stop.location];
+        }
+        if (!binding.length) binding = [[LTYouTubeClient sharedClient] visitorData];
+        if (!binding.length) binding = videoId;
+        LTLog(@"POT SABR binding=%@", binding.length > 16 ? [[binding substringToIndex:16] stringByAppendingString:@"..."] : binding);
+        return [[LTPOToken shared] mintPOTForVideoIdSync:binding];
+    };
+    client.urlFixBlock = ^NSString *(NSString *u) {
+        return [[LTPOToken shared] transformUrlSync:u];
+    };
+    client.reloadBlock = ^BOOL(NSString *token) {
+        NSDictionary *fresh = [[LTYouTubeClient sharedClient] reloadSabrInfoSyncForVideoId:videoId token:token];
+        if (!fresh) return NO;
+        weakClient.serverAbrStreamingUrl = [fresh objectForKey:@"sabrUrl"];
+        weakClient.ustreamerConfig = LTPlayerDataFromBase64([fresh objectForKey:@"ustreamerConfigB64"] ?: @"");
+        id scn = [fresh objectForKey:@"sabrClientName"];
+        if ([scn respondsToSelector:@selector(integerValue)]) weakClient.sabrClientName = [scn integerValue];
+        id scv = [fresh objectForKey:@"sabrClientVersion"];
+        if ([scv isKindOfClass:[NSString class]]) weakClient.sabrClientVersion = scv;
+        return YES;
+    };
+    client.cancelCheckBlock = ^BOOL(void) {
+        LTPlayerController *ss = weakSelf;
+        return (ss && [ss.pendingVideoId isEqualToString:videoId]) ? NO : YES;
+    };
+    client.progressBlock = ^(NSInteger received, NSInteger total) {
+        LTLog(@"SABR progress %@ bytes=%ld", videoId, (long)received);
+    };
+    NSString *path = [LTTempDirectory() stringByAppendingPathComponent:@"lt_sabr.m4a"];
+    [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+    NSString *fallback = [fallbackURL copy];
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        NSError *err = nil;
+        BOOL ok = [client downloadAudioToFile:path error:&err];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LTPlayerController *ss = weakSelf;
+            if (!ss) return;
+            if (![ss.pendingVideoId isEqualToString:videoId]) return;
+            if (ok) {
+                LTLog(@"SABR download complete for %@, playing", videoId);
+                ss.pendingMuxed = NO;
+                [ss loadLocalFileAtPath:path];
+            } else {
+                LTLog(@"SABR failed for %@: %@ (falling back)", videoId, err);
+                if (fallback.length && [fallback rangeOfString:@"sabr://"].location == NSNotFound) {
+                    [ss downloadAndPlayURL:fallback videoId:videoId];
+                } else {
+                    ss.isLoading = NO;
+                    [ss showError:err ?: [NSError errorWithDomain:NSURLErrorDomain code:-1 userInfo:@{NSLocalizedDescriptionKey: @"Stream download failed."}]];
+                    [[NSNotificationCenter defaultCenter] postNotificationName:LTPlayerStateDidChangeNotification object:ss];
+                }
+            }
+        });
+    });
+}
+
+// Bounded-slice download for capped googlevideo URLs. Each slice is a
+// 512 KiB Range request -- the shape googlevideo still answers without a PO
+// token -- and a 403 re-resolves a fresh URL for the same byte range (each
+// URL only carries a limited serving budget). Plays the temp file once the
+// whole track is in.
 - (void)downloadAndPlayURL:(NSString *)urlString videoId:(NSString *)videoId {
     self.streamVideoId = self.pendingVideoId;
     self.streamHTTPStatus = 0;
+    self.streamSliceRetries = 0;
+    self.streamSliceTotal = 0;
+    self.streamSliceRetrying = NO;
+    self.streamSliceGivenUp = NO;
+    self.streamCurrentItag = [[[[LTYouTubeClient sharedClient] lastFormatInfo] objectForKey:@"itag"] integerValue];
     [self.streamConnection cancel];
     self.streamConnection = nil;
     self.streamData = [NSMutableData data];
     NSString *path = [LTTempDirectory() stringByAppendingPathComponent:(self.pendingMuxed ? @"lt_track.mp4" : @"lt_track.m4a")];
     [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+    NSString *fixed = [[LTPOToken shared] transformUrlSync:urlString];
+    if (fixed.length) urlString = fixed;
+    if ([urlString rangeOfString:@"pot="].location == NSNotFound) {
+        // Try videoId-bound PO token (Troubadour SABR/content token uses videoId).
+        NSString *binding = videoId.length ? videoId : [[LTYouTubeClient sharedClient] visitorData];
+        __unsafe_unretained LTPlayerController *ws = self;
+        NSString *urlCopy = urlString;
+        NSString *vidCopy = videoId;
+        [[LTPOToken shared] mintPOTStringForVideoId:binding completion:^(NSString *potStr) {
+            NSString *u = urlCopy;
+            if (potStr.length && [u rangeOfString:@"pot="].location == NSNotFound) {
+                // URL param form (base64url, no padding) - iOS4-safe base64.
+                static int b64dec[256]; static BOOL b64inited = NO;
+                if (!b64inited) { for (int i=0;i<256;i++) b64dec[i]=-1; for(int i='A';i<='Z';i++) b64dec[i]=i-'A'; for(int i='a';i<='z';i++) b64dec[i]=26+(i-'a'); for(int i='0';i<='9';i++) b64dec[i]=52+(i-'0'); b64dec[(unsigned char)'+']=62; b64dec[(unsigned char)'/']=63; b64inited=YES; }
+                NSData *d = nil;
+                const char *cstr = [potStr UTF8String];
+                if (cstr) {
+                    size_t slen = strlen(cstr); NSMutableData *md=[NSMutableData dataWithCapacity:(slen*3)/4+4];
+                    int val=0,valb=-8; for(size_t i=0;i<slen;i++){ unsigned char ch=(unsigned char)cstr[i]; if(ch=='=') break; int dv=b64dec[ch]; if(dv<0) continue; val=(val<<6)+dv; valb+=6; if(valb>=0){ unsigned char bb=(unsigned char)((val>>valb)&0xFF); [md appendBytes:&bb length:1]; valb-=8; } }
+                    d = md;
+                }
+                NSString *b64 = nil;
+                if (d.length) {
+                    static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                    const unsigned char *bytes=(const unsigned char*)[d bytes]; NSUInteger len=[d length];
+                    NSMutableString *mo=[NSMutableString stringWithCapacity:((len+2)/3)*4];
+                    for(NSUInteger i=0;i<len;i+=3){ unsigned long n=((unsigned long)bytes[i]<<16); n|=(i+1<len)?((unsigned long)bytes[i+1]<<8):0; n|=(i+2<len)?(unsigned long)bytes[i+2]:0; [mo appendFormat:@"%c",tbl[(n>>18)&63]]; [mo appendFormat:@"%c",tbl[(n>>12)&63]]; [mo appendFormat:@"%c",(i+1<len)?tbl[(n>>6)&63]:'=']; [mo appendFormat:@"%c",(i+2<len)?tbl[n&63]:'=']; }
+                    b64 = mo;
+                } else { b64 = potStr; }
+                b64 = [[b64 stringByReplacingOccurrencesOfString:@"+" withString:@"-"] stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+                b64 = [b64 stringByReplacingOccurrencesOfString:@"=" withString:@""];
+                if (b64.length) u = [u stringByAppendingFormat:@"&pot=%@", b64];
+            }
+            LTLog(@"SLICED download start videoId=%@ host=%@ hasPot=%d hasN=%d", vidCopy, [[NSURL URLWithString:u] host], [u rangeOfString:@"pot="].location!=NSNotFound, [u rangeOfString:@"n="].location!=NSNotFound);
+            LTPlayerController *ss = ws;
+            if (!ss) return;
+            [ss startStreamSliceWithURL:u];
+        }];
+        return;
+    }
+    LTLog(@"SLICED download start videoId=%@ host=%@ hasPot=%d hasN=%d", videoId, [[NSURL URLWithString:urlString] host], [urlString rangeOfString:@"pot="].location!=NSNotFound, [urlString rangeOfString:@"n="].location!=NSNotFound);
+    [self startStreamSliceWithURL:urlString];
+}
 
+- (void)startStreamSliceWithURL:(NSString *)urlString {
+    self.streamSliceURL = urlString;
+    self.streamSliceStart = self.streamData.length;
+    self.streamHTTPStatus = 0;
+    const NSUInteger sliceSize = 524288;
+    NSUInteger start = self.streamSliceStart;
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlString]
                                                            cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                                                       timeoutInterval:120.0];
-    [request setValue:@"bytes=0-" forHTTPHeaderField:@"Range"];
-    BOOL hasN = ([urlString rangeOfString:@"&n="].location != NSNotFound || [urlString rangeOfString:@"?n="].location != NSNotFound);
-    LTLog(@"START_DOWNLOAD videoId=%@ host=%@ hasN=%d fullurl=%@", self.streamVideoId, [request.URL host], hasN, urlString);
+                                                       timeoutInterval:60.0];
+    [request setValue:[NSString stringWithFormat:@"bytes=%lu-%lu", (unsigned long)start, (unsigned long)(start + sliceSize - 1)]
+   forHTTPHeaderField:@"Range"];
+    [request setValue:LTBrowserUserAgent forHTTPHeaderField:@"User-Agent"];
     self.streamConnection = [[NSURLConnection alloc] initWithRequest:request delegate:self startImmediately:YES];
+    LTLog(@"SLICE bytes=%lu host=%@", (unsigned long)start, [request.URL host]);
+}
+
+- (void)retryStreamSliceAfter403 {
+    if (self.streamSliceRetrying) return;
+    if (self.streamSliceRetries >= 2) {
+        if (self.streamSliceGivenUp) return;
+        self.streamSliceGivenUp = YES;
+        // The cap is per IP+video, not per URL: re-resolution cannot lift it,
+        // and neither player tolerates the truncated MP4 a partial download
+        // would produce. Fail honestly instead of spinning.
+        self.isLoading = NO;
+        LTLog(@"SLICE giving up after retries for %@", self.streamVideoId);
+        [self showError:[NSError errorWithDomain:NSURLErrorDomain code:403
+                                        userInfo:@{NSLocalizedDescriptionKey: @"Stream download failed (HTTP 403).\nThis usually clears after a few minutes."}]];
+        [[NSNotificationCenter defaultCenter] postNotificationName:LTPlayerStateDidChangeNotification object:self];
+        return;
+    }
+    self.streamSliceRetries++;
+    self.streamSliceRetrying = YES;
+    [self.streamConnection cancel];
+    self.streamConnection = nil;
+    __unsafe_unretained LTPlayerController *weakSelf = self;
+    NSString *videoId = self.streamVideoId;
+    [[LTYouTubeClient sharedClient] streamURLForVideo:videoId completion:^(NSString *freshURL, BOOL muxed, NSInteger kbps, NSError *error) {
+        LTPlayerController *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.streamSliceRetrying = NO;
+        if (![strongSelf.streamVideoId isEqualToString:strongSelf.pendingVideoId]) return;
+        if (error || !freshURL.length || [freshURL rangeOfString:@".m3u8"].location != NSNotFound) {
+            // No fresh URL: fall through to the give-up path.
+            strongSelf.streamSliceRetries = 2;
+            [strongSelf retryStreamSliceAfter403];
+            return;
+        }
+        NSInteger itag = [[[[LTYouTubeClient sharedClient] lastFormatInfo] objectForKey:@"itag"] integerValue];
+        if (itag != strongSelf.streamCurrentItag) {
+            // Encoding changed under us: restart the file from zero rather
+            // than splicing two different encodes together.
+            strongSelf.streamCurrentItag = itag;
+            strongSelf.pendingMuxed = muxed;
+            strongSelf.audioBitrateKbps = kbps;
+            [strongSelf.streamData setLength:0];
+            strongSelf.streamSliceTotal = 0;
+            strongSelf.streamSliceRetries = 0;
+        }
+        NSString *fixedFresh = [[LTPOToken shared] transformUrlSync:freshURL];
+        if (fixedFresh.length) freshURL = fixedFresh;
+        [strongSelf startStreamSliceWithURL:freshURL];
+    }];
 }
 
 #pragma mark - NSURLConnectionDataDelegate
@@ -1014,7 +1386,26 @@ static NSString * const LTNowPlayingQueueCountKey = @"MPNowPlayingInfoPropertyPl
     NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
     LTLog(@"DL_RESPONSE status=%d expected=%lld", (int)[http statusCode], [response expectedContentLength]);
     self.streamHTTPStatus = [http statusCode];
-    [self.streamData setLength:0];
+    if (self.streamHTTPStatus == 403) {
+        [self retryStreamSliceAfter403];
+        return;
+    }
+    if (self.streamHTTPStatus == 200 && self.streamSliceStart > 0) {
+        // Server ignored the Range and is sending the whole file: restart.
+        [self.streamData setLength:0];
+        self.streamSliceTotal = (NSInteger)[response expectedContentLength];
+    } else {
+        NSString *range = [[http allHeaderFields] objectForKey:@"Content-Range"] ?: [[http allHeaderFields] objectForKey:@"content-range"];
+        NSRange slash = [range rangeOfString:@"/"];
+        if (slash.location != NSNotFound) {
+            self.streamSliceTotal = (NSInteger)[[range substringFromIndex:slash.location + 1] longLongValue];
+        } else if (self.streamHTTPStatus == 200) {
+            self.streamSliceTotal = (NSInteger)[response expectedContentLength];
+        }
+        if (self.streamSliceStart == 0 && self.streamData.length == 0) {
+            // First slice: streamData already empty; nothing to clear.
+        }
+    }
 }
 
 - (void)connection:(NSURLConnection *)connection didReceiveData:(NSData *)data {
@@ -1025,6 +1416,10 @@ static NSString * const LTNowPlayingQueueCountKey = @"MPNowPlayingInfoPropertyPl
 }
 
 - (void)connection:(NSURLConnection *)connection didFailWithError:(NSError *)error {
+    if ([error code] == NSURLErrorCancelled && self.streamSliceRetrying) {
+        self.streamSliceRetrying = NO;
+        return;
+    }
     LTLog(@"DL_ERROR %@", error);
     self.streamConnection = nil;
     self.isLoading = NO;
@@ -1037,6 +1432,17 @@ static NSString * const LTNowPlayingQueueCountKey = @"MPNowPlayingInfoPropertyPl
     self.streamConnection = nil;
     if (![self.streamVideoId isEqualToString:self.pendingVideoId]) {
         LTLog(@"DL_STALE ignoring");
+        return;
+    }
+    if (self.streamHTTPStatus == 403) {
+        [self retryStreamSliceAfter403];
+        return;
+    }
+    if (self.streamHTTPStatus < 400 && self.streamSliceTotal > 0 &&
+        self.streamData.length < (NSUInteger)self.streamSliceTotal) {
+        // Slice landed but the file is incomplete: fetch the next one.
+        self.streamSliceRetries = 0;
+        [self startStreamSliceWithURL:self.streamSliceURL];
         return;
     }
     if (self.streamHTTPStatus >= 400 || !self.streamData.length) {

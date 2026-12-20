@@ -7,6 +7,7 @@
 #import "LTPlayerViewController.h"
 #import "LTPlayerController.h"
 #import "LTListenBrainzScrobbler.h"
+#import "LTYouTubeAuth.h"
 #import "LTPlaylistStore.h"
 #import "LTTabBarController.h"
 #import "LTSplitContainerViewController.h"
@@ -108,6 +109,7 @@ static void LTUncaughtExceptionHandler(NSException *e) {
     [self lt_makeRemoteResponderFirst];
     [LTAppDelegate applyDisplayModeAnimated:NO];
     [LTAppDelegate installQuickActions];
+    [LTYouTubeAuth restore];
     [LTListenBrainzScrobbler sharedScrobbler];
     [[LTListenBrainzScrobbler sharedScrobbler] flushPendingScrobbles];
     [self logRootHierarchy];

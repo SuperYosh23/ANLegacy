@@ -20,6 +20,31 @@ extern NSString *const LTBrowserUserAgent;
 // mimeType, bitrate (bps), audioSampleRate, muxed.
 @property (nonatomic, copy) NSDictionary *lastFormatInfo;
 
+// User-Agent of the client that signed the URL in the last successful
+// streamURLForVideo: call. The CDN verifies it on every request, so anyone
+// fetching the bytes (AVPlayer through LTStreamRelay, or the downloader) must
+// send this exact value rather than a generic browser/system agent.
+@property (nonatomic, copy) NSString *lastStreamUserAgent;
+// Whether the last accepted stream URL probed as serving past the 1 MiB
+// boundary (uncapped). Capped URLs (ANDROID_VR without a PO token) need
+// sliced fetching with re-resolution; see LTPlayerController/LTPlaylistStore.
+@property (nonatomic, assign) BOOL lastStreamUncapped;
+// SABR streaming info from the accepted candidate's player response:
+// sabrUrl, ustreamerConfigB64, itag, lastModified, xtags. Nil when the
+// response carried no SABR endpoint.
+@property (nonatomic, strong) NSDictionary *lastSabrInfo;
+
+// Synchronous SABR reload: fresh player response for a reload token.
+// Returns @{sabrUrl, ustreamerConfigB64} or nil. Call on a bg queue.
+- (NSDictionary *)reloadSabrInfoSyncForVideoId:(NSString *)videoId token:(NSString *)token;
+
+// Fetches SABR streaming info from a TVHTML5 player response (the endpoint
+// shape Troubadour uses successfully: full TV client identity + PO token in
+// the request). Mints a video-bound PLAYER token first via LTPOToken.
+// Completion on the main queue with an info dict (same keys as lastSabrInfo
+// plus sabrCpn) or nil.
+- (void)fetchTvSabrInfoForVideoId:(NSString *)videoId completion:(void (^)(NSDictionary *info))completion;
+
 - (void)fetchRadioForTrack:(LTTrack *)track completion:(void (^)(NSArray *tracks, NSError *error))completion;
 - (void)fetchRadioForArtist:(NSString *)artist completion:(void (^)(NSArray *tracks, NSError *error))completion;
 
@@ -54,6 +79,13 @@ extern NSString *const LTBrowserUserAgent;
 - (void)fetchTrendingSongsWithCompletion:(void (^)(NSArray *tracks, NSError *error))completion;
 
 - (void)streamURLForVideo:(NSString *)videoId
+               completion:(void (^)(NSString *streamURL, BOOL muxedStream, NSInteger audioBitrateKbps, NSError *error))completion;
+
+// Download variant: only URLs probed to serve the whole file are returned
+// (ANDROID_VR URLs 403 past the first megabyte without a PO token, and HLS
+// manifests are not downloadable files).
+- (void)streamURLForVideo:(NSString *)videoId
+              forDownload:(BOOL)forDownload
                completion:(void (^)(NSString *streamURL, BOOL muxedStream, NSInteger audioBitrateKbps, NSError *error))completion;
 
 - (void)trackMetadataForVideoId:(NSString *)videoId
@@ -115,4 +147,8 @@ extern NSString *const LTBrowserUserAgent;
 
 - (NSString *)channelAvatarURL:(NSString *)urlString size:(NSInteger)size;
 
+@end
+
+@interface LTYouTubeClient (StreamAgents)
+- (NSString *)streamUserAgentForClientName:(NSString *)clientName;
 @end

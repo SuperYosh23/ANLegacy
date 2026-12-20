@@ -24,6 +24,12 @@ LegacyMusic_FILES = main.m \
 	LTSleepTimerPickerViewController.m \
 	LTLoadingTimePickerViewController.m \
 	LTAppIconPickerViewController.m \
+	LTSabrClient.m \
+	YTProto.m \
+	LTPOToken.m \
+	LTYouTubeAuth.m \
+	LTYouTubeLoginViewController.m \
+	LTStreamRelay.m \
 	LTLog.m \
 	LTTextPrompt.m \
 	LTAppIcon.m \
@@ -100,9 +106,12 @@ LegacyMusic_FILES += $(wildcard src/*.m) \
                     $(wildcard src/Util/*.m) $(wildcard src/Util/*.c) \
                     $(wildcard src/Audio/*.m) $(wildcard src/Audio/*.c) \
                     vendor/mbedtls_glue.c vendor/s6_stb_vorbis.c vendor/qrcodegen/qrcodegen.c \
+                    vendor/quickjs/quickjs-amalgam.c \
                     $(wildcard vendor/mbedtls/library/*.c)
 
 include $(THEOS_MAKE_PATH)/application.mk
 
 ADDITIONAL_CFLAGS += -Wno-error=unguarded-availability -Wno-error=unguarded-availability-new
+ADDITIONAL_CFLAGS += -DLT_HAS_QUICKJS=1 -Wno-unused-function
+ADDITIONAL_OBJCFLAGS += -DLT_HAS_QUICKJS=1
 ADDITIONAL_OBJCFLAGS += -Wno-error=unguarded-availability -Wno-error=unguarded-availability-new

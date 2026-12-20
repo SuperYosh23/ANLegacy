@@ -6,6 +6,8 @@
 #import "LTPlaylistStore.h"
 #import "LTListenBrainzScrobbler.h"
 #import "LTListenBrainzAuthViewController.h"
+#import "LTYouTubeAuth.h"
+#import "LTYouTubeLoginViewController.h"
 #import "LTPlayerController.h"
 #import "LTP2PSync.h"
 #import "LTDownloadQueueViewController.h"
@@ -645,7 +647,7 @@ static BOOL LTSmartPlaylistsSupported(void) {
         case LTSettingsTabPlayback: return 6;
         case LTSettingsTabAppearance: return [self appearanceRowCount];
         case LTSettingsTabLibrary: return LTSmartPlaylistsSupported() ? 3 : 2;
-        case LTSettingsTabData: return (section == 1) ? 4 : 6;
+        case LTSettingsTabData: return (section == 1) ? 5 : 6;
         case LTSettingsTabAbout: return 4;
         default: return 0;
     }
@@ -782,10 +784,15 @@ static BOOL LTSmartPlaylistsSupported(void) {
                     cell.textLabel.text = @"ListenBrainz Status";
                     cell.detailTextLabel.text = lb.isConnected ? (lb.username.length ? lb.username : @"Connected") : @"Not connected";
                     cell.selectionStyle = UITableViewCellSelectionStyleNone;
-                } else {
+                } else if (indexPath.row == 3) {
                     cell.textLabel.text = lb.isConnected ? @"Disconnect ListenBrainz" : @"Connect ListenBrainz";
                     cell.textLabel.textColor = lb.isConnected ? [UIColor redColor] : [LTTheme text];
                     cell.selectionStyle = UITableViewCellSelectionStyleBlue;
+                } else {
+                    cell.textLabel.text = @"YouTube Account";
+                    cell.detailTextLabel.text = [LTYouTubeAuth isSignedIn] ? @"Signed in" : @"Not signed in";
+                    cell.selectionStyle = UITableViewCellSelectionStyleBlue;
+                    cell.accessoryType = UITableViewCellAccessoryNone;
                 }
                 break;
             }
@@ -923,6 +930,9 @@ static BOOL LTSmartPlaylistsSupported(void) {
                 } else {
                     [self listenBrainzConnectTapped];
                 }
+            } else if (indexPath.row == 4) {
+                if ([LTYouTubeAuth isSignedIn]) { [LTYouTubeAuth signOut]; [self.tableView reloadData]; }
+                else { LTYouTubeLoginViewController *login = [[LTYouTubeLoginViewController alloc] init]; UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:login]; if ([self respondsToSelector:@selector(presentViewController:animated:completion:)]) [self presentViewController:nav animated:YES completion:nil]; else [self presentModalViewController:nav animated:YES]; }
             }
             return;
         }
