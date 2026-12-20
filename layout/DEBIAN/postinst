@@ -7,11 +7,13 @@ for BIN in /Applications/LegacyMusic.app/LegacyMusic /var/jb/Applications/Legacy
     if [ -f "$BIN" ]; then
         if command -v ldid >/dev/null 2>&1; then
             ldid -S "$BIN" >/dev/null 2>&1 || true
+        elif [ -x /usr/bin/ldid ]; then
+            /usr/bin/ldid -S "$BIN" >/dev/null 2>&1 || true
         fi
         chmod 755 "$BIN" >/dev/null 2>&1 || true
     fi
 done
-if command -v uicache >/dev/null 2>&1; then
-    su mobile -c /usr/bin/uicache >/dev/null 2>&1 || uicache >/dev/null 2>&1 || true
-fi
+uicache >/dev/null 2>&1 || true
+su mobile -c uicache >/dev/null 2>&1 || true
+su mobile -c /usr/bin/uicache >/dev/null 2>&1 || true
 exit 0
