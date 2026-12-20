@@ -1,15 +1,16 @@
 #!/bin/sh
 # Re-sign after install/upgrade. On some iOS 9 jailbreak setups an in-place
 # upgrade can leave the binary in a state LaunchServices rejects (app won't
-# open, no crash report). Re-signing fixes it.
-BIN=/Applications/LegacyMusic.app/LegacyMusic
-if [ -f "$BIN" ]; then
-    /usr/bin/ldid -S "$BIN" >/dev/null 2>&1 || true
-    chmod 755 "$BIN" >/dev/null 2>&1 || true
-fi
-BIN=/var/jb/Applications/LegacyMusic.app/LegacyMusic
-if [ -f "$BIN" ]; then
-    /usr/bin/ldid -S "$BIN" >/dev/null 2>&1 || true
-    chmod 755 "$BIN" >/dev/null 2>&1 || true
-fi
+# open, no crash report). Zebra/Cydia may also finalize after postinst, so
+# re-sign once now and once delayed.
+resign() {
+    B="$1"
+    if [ -f "$B" ]; then
+        /usr/bin/ldid -S "$B" >/dev/null 2>&1 || true
+        chmod 755 "$B" >/dev/null 2>&1 || true
+    fi
+}
+resign /Applications/LegacyMusic.app/LegacyMusic
+resign /var/jb/Applications/LegacyMusic.app/LegacyMusic
+( sleep 15; resign /Applications/LegacyMusic.app/LegacyMusic; resign /var/jb/Applications/LegacyMusic.app/LegacyMusic ) >/dev/null 2>&1 </dev/null &
 exit 0
