@@ -1,6 +1,8 @@
 #!/bin/sh
 BIN=/Applications/LegacyMusic.app/LegacyMusic
-[ -f "$BIN" ] && /usr/bin/ldid -S "$BIN" >/dev/null 2>&1 || true
-BIN=/var/jb/Applications/LegacyMusic.app/LegacyMusic
-[ -f "$BIN" ] && /usr/bin/ldid -S "$BIN" >/dev/null 2>&1 || true
+if [ -f "$BIN" ]; then
+    /usr/bin/ldid -S "$BIN" >/dev/null 2>&1 || true
+    chmod 755 "$BIN" >/dev/null 2>&1 || true
+fi
+(/usr/bin/uicache >/dev/null 2>&1) </dev/null >/dev/null 2>&1 &
 exit 0
