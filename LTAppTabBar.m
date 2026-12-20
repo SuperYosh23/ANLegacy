@@ -56,7 +56,10 @@ static UIImage *LTBarFlatImage(CGSize size, UIColor *color) {
 
 - (void)didMoveToWindow {
     [super didMoveToWindow];
-    [self lt_applyModernStyle];
+    if (!self.window) return;
+    // Defer out of the add-to-window/layout pass: tinting items mid-hierarchy
+    // move can crash on iOS 9 (bad retain inside UITabBarItem image tinting).
+    [self performSelector:@selector(lt_applyModernStyle) withObject:nil afterDelay:0.0];
 }
 
 @end
